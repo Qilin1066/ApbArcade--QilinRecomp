@@ -6,7 +6,7 @@ A static recompilation of **APB — All Points Bulletin** (Atari Games, Atari Sy
 
 ## Status
 
-The recompiled game runs from attract mode through credited games, with music, speech, saved high scores and a settings menu, and matches MAME's CPU cores frame for frame. It has not yet been tried on real wheels and pedals or played to the end.
+The recompiled game runs from attract mode through credited games, with music, speech, saved high scores and a settings menu, and matches MAME's CPU cores frame for frame. It is finished; small improvements may still come. It has not yet been tried on real wheels and pedals.
 
 | Part | State |
 |---|---|
