@@ -11,6 +11,9 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 ## [Unreleased]
 
+### Added
+- **A crash says what happened**: a fault in native code leaves a line with what it was and where (the exception code and address on Windows; the signal and address on Linux and macOS), and an error nobody handled leaves its message, on stderr, which the launcher keeps as `work/run.log`. Before, the window just closed. `recomp/runtime/app/crash.cpp`, from Toy Commander (whose Windows half is Metropolis Street Racer's); on Windows the C runtime's own filter is still called after ours, since that is what turns an uncaught C++ exception into `std::terminate` (theirs ends the program before it). Tests `qilin_crash_report_exception` and `qilin_crash_report_fault` end badly on purpose and check the line (`tools/check/crash_report.cmake`).
+
 ### Changed
 - A graphics failure names the Vulkan result (`VK_ERROR_DEVICE_LOST`, not only `-4`) on stderr and in the message box (Mario Kart: Double Dash!!'s list).
 
