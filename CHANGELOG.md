@@ -19,6 +19,7 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 - CI job `linux-x64-asan-ubsan`: every test with AddressSanitizer, LeakSanitizer and UndefinedBehaviorSanitizer (`-DQILIN_SANITIZE=address,undefined`, our own code; the first report fails the run), the renderer test on Mesa's lavapipe (as Mario Kart: Double Dash!!'s job, with its `tools/check/lsan.supp`).
 
 ### Changed
+- **The players' launcher is launcher 6** (copied from Toy Commander's): Play on iPad builds an app that asks for entitlements again without them when a free team can't sign them, and says what that may cost; this game's iPad app asks for none, so nothing changes for it.
 - A graphics failure names the Vulkan result (`VK_ERROR_DEVICE_LOST`, not only `-4`) on stderr and in the message box (Mario Kart: Double Dash!!'s list).
 - The Visual Studio build (`tools/build-apb.ps1`, `Play APB.bat`) compiles at most six lifted files at once (`QILIN_MSVC_MP`), where a bare `/MP` started a compiler for every logical processor (as The Simpsons: Road Rage's and Mario Kart: Double Dash!!'s builds).
 - `CMAKE_CXX_SCAN_FOR_MODULES` is off: a Ninja build with zig's Clang no longer needs it given by hand (Toy Commander's).
