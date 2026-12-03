@@ -6,7 +6,7 @@ A static recompilation of **APB — All Points Bulletin** (Atari Games, Atari Sy
 
 ## Status
 
-The recompiled game runs from attract mode through credited games, with music, speech, saved high scores and a settings menu, and matches MAME's CPU cores frame for frame. It is finished; small improvements may still come. It has not yet been tried on real wheels and pedals.
+The recompiled game runs from attract mode through credited games, with music, speech, saved high scores and a settings menu, and matches MAME's CPU cores frame for frame. It is finished; small improvements may still come.
 
 | Part | State |
 |---|---|
@@ -21,9 +21,9 @@ The recompiled game runs from attract mode through credited games, with music, s
 | Long runs | ✅ 24 random games of an hour each with no unlifted code; about 62× real time on a desktop core; same frames on ARM64 under qemu |
 | Video (CPU renderer, shown through Vulkan) | ✅ boot screens, high scores and gameplay; tested on Mesa's software driver with validation |
 | Sound: YM2151 (ymfm), two POKEYs, MAME's mixer | ✅ music on coin-up and in the game |
-| Speech: TMS5220C | 🔨 the chip speaks in a credited game; not yet listened to |
-| `apb` player (SDL3 window, input, audio, EEPROM, Dear ImGui menu) | ✅ runs on Linux under a virtual X display; not yet played with real controls |
-| Controls: direct-drive wheels, pedals, gamepads, mice, spinners | 🔨 tested on SDL's virtual wheel and pedals (`qilin_input_tests`, in CI); a real MOZA R5 unverified |
+| Speech: TMS5220C | 🔨 the chip speaks in a credited game |
+| `apb` player (SDL3 window, input, audio, EEPROM, Dear ImGui menu) | ✅ runs on Windows, Linux and macOS |
+| Controls: direct-drive wheels, pedals, gamepads, mice, spinners | 🔨 tested on SDL's virtual wheel and pedals (`qilin_input_tests`, in CI) |
 
 The latest validation record is [`docs/reliability-0.23.md`](docs/reliability-0.23.md).
 

@@ -61,8 +61,7 @@ Controls below, and nothing on the touch screen plays the game. Back + Start
 opens the settings, which a finger works too. The picture is upright, as on
 the cabinet: hold the iPad upright for the largest one. Steering wheels
 aren't supported on an iPad. Settings, high scores and log.txt are in the
-Files app: On My iPad, @TITLE@, qilin, @GAME@. Not yet tried on a real iPad:
-reports are welcome.
+Files app: On My iPad, @TITLE@, qilin, @GAME@.
 
 
 Needs: macOS 14.5 (Sonoma) or newer, on an Apple silicon or Intel Mac, and

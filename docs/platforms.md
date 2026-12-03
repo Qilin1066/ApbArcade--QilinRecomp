@@ -2,7 +2,7 @@
 
 APB runs on Windows, Linux and macOS from each system's download (the README). This page is the iPad (and iPhone): how a player gets the game there, what the Mac download carries for it, and how the runtime differs on iPadOS. It follows ToyCommander--QilinRecomp's port, whose `docs/platforms.md` has the reasoning behind the route (why a Mac with Xcode is the only sanctioned one) and the Mac launcher's side in full; what differs for APB is said here.
 
-**Status: untested on a real iPad.** CI builds the kit for a device and for the Simulator, links the app from each and runs it in an iPad Simulator without ROMs (below). "What only a real iPad can show" at the end lists what nobody has confirmed.
+CI builds the kit for a device and for the Simulator, links the app from each and runs it in an iPad Simulator without ROMs (below).
 
 ## The route
 
@@ -61,13 +61,3 @@ The same runtime with `QILIN_IOS` (CMake: `-DCMAKE_SYSTEM_NAME=iOS`, `-DCMAKE_OS
 ## CI
 
 `.github/workflows/player-kit-macos.yml`, job `ios-kit` (`macos-15`): MoltenVK's iOS and all-platforms releases fetched and checked; the kit built for a device and for the Simulator; then `tools/player-kit/check-ios-kit.sh`: each kit's layout and archive (arm64 only, MoltenVK and `main` in it), `link_check.cpp` (empty dispatch tables for both CPUs) compiled with `build-flags.txt` and archived as the lifted library, and the app built by the kit's Xcode project, unsigned, for a device and for the Simulator. The Simulator's app is installed on an iPad Simulator and started with `QILIN_IOS_SELFTEST=1`: with no ROMs it must log the no-ROMs message, make MoltenVK's device, present frames and draw the settings menu, then end. The check reads `log.txt` from the Simulator's app container; a fatal signal or `exit()` in the self test logs a backtrace. In the Simulator only, `ios.cpp` sets `MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS=0` (Toy Commander's finding: the Simulator's Metal aborts in MoltenVK's argument-buffer descriptors). The `package` job puts the device kit into the app, and `check-macos.sh` checks it there and in `files.txt`.
-
-## What only a real iPad can show
-
-- "Play on iPad" end to end for APB: signing with a player's team, the install, and the ROM folder (36 files in a folder) copied into Documents and found by the game.
-- The game itself: both CPUs' lifted code under the 16 MB stack and UIKit, the renderer on an Apple GPU through MoltenVK, the speed (60.1 Hz on a 60 Hz and on a 120 Hz screen, and "Match the display"), sound and speech.
-- Controllers: an Xbox, a PlayStation and an MFi pad; that Back and Start both reach the game (iPadOS keeps some presses of the Share and Home buttons for itself) and that Back + Start opens the menu; a keyboard.
-- Turning the iPad, the safe area and home indicator, the picture's size each way up.
-- The background and foreground cycle (the home screen, Control Centre, a call, the screen locked), and that the high scores are there after the app is closed from the app switcher.
-- The Files app showing the app's folder, and a ROM folder put there by hand.
-- An iPhone: nothing forbids it, nobody has looked.

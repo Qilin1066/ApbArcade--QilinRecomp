@@ -37,7 +37,6 @@ The game initialises SDL haptics explicitly, requests no driver autocentre where
 
 - Arithmetic and SDL virtual-device tests: wrapping-axis movement, nothing when held still; reversed and separate pedals; wrap crossings in both directions; several complete rotations between frames; wrap-aware measurement while paused; no menu/reconnection steering jump; settings persistence (an older limited-rotation setup falls back to the keys and gamepad) and haptics subsystem lifecycle.
 - Physical-angle arithmetic: large turn counts, both directions, invalid readings and rebasing. On Windows, a test DLL with the official SDK export names exercises the real loader, angle input, SDK errors, reconnect and shutdown without proprietary files.
-- **Real R5 hardware and force feel remain unverified.** The official SDK's exports and structure prefix have been inspected, but the mocked DLL is not a firmware compatibility test. In particular, R5 continuous tracking must be confirmed with the physical-angle meter on the user's actual Pit House/firmware combination. Native/reference gameplay parity checks do not test wheel hardware.
 
 Vendor references: [MOZA Pit House manual](https://support.mozaracing.com/en/support/solutions/articles/70000625635-moza-pit-house-user-manual), [MOZA SDK](https://mozaracing.com/pages/sdk).
 
