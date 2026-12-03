@@ -81,7 +81,8 @@ struct Image {  // 8-bit RGBA, rows top to bottom
 };
 
 // A Vulkan failure the renderer can't go on from (the device lost: a driver
-// reset, a GPU removed; or the window's surface lost) ends the program. The
+// reset, a GPU removed; or the window's surface lost five times in a row: once,
+// the renderer asks Config::create_surface for a new one) ends the program. The
 // handler, if set, runs first, on the thread that was presenting: to save what
 // must be kept and tell the player why.
 void set_fatal_handler(std::function<void(const std::string& message)> handler);
@@ -109,7 +110,7 @@ public:
     // is also shown there, scaled to fit with its aspect ratio kept (by a
     // whole number where it fits), centred on black.
     virtual void present() = 0;
-    // The window's size in pixels changed (the swapchain is rebuilt at the next present).
+    // The window's size in pixels changed, or its display did (the swapchain is rebuilt at the next present).
     virtual void resize_window(uint32_t width, uint32_t height) = 0;
     // How frames fill the window, from the next present.
     virtual void set_scaling(Scaling scaling, bool smooth) = 0;

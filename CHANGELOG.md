@@ -11,6 +11,9 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 ## [Unreleased]
 
+### Fixed
+- **The window survives what used to stop it or freeze it** (from Mario Kart: Double Dash!!'s host). A lost window surface (the display driver restarted, the window moved to a display another graphics adapter drives) is made again; only five losses in a row end APB with the message it had. Getting the next picture from the system waits a quarter of a second at most, so a compositor that stops handing pictures out (a covered window on some Wayland ones, a display asleep) drops a picture instead of freezing the game and the window. A swapchain the system keeps calling suboptimal is rebuilt three times, then used as it is, not rebuilt every frame. A change of display, or of the display's mode, rebuilds it as a new size does.
+
 ## [0.24.2] - 2026-11-29
 
 ### Added
