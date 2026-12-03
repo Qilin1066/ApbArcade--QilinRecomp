@@ -22,6 +22,7 @@ trap 'hdiutil detach "$mnt" -force >/dev/null 2>&1 || true; rm -rf "$scratch"' E
 app="$mnt/$TITLE.app"
 contents="$app/Contents"
 kit="$contents/Resources/kit"
+ios_kit="$contents/Resources/ios-kit"
 
 # The layout.
 for f in "$mnt/README.txt" "$contents/Info.plist" "$contents/MacOS/Play $TITLE" "$contents/Frameworks/libMoltenVK.dylib" \
@@ -30,10 +31,16 @@ for f in "$mnt/README.txt" "$contents/Info.plist" "$contents/MacOS/Play $TITLE" 
          "$contents/Resources/LICENSES/$PACKAGE/LICENSE.txt" "$contents/Resources/LICENSES/SDL3/LICENSE.txt" \
          "$contents/Resources/LICENSES/ymfm/LICENSE" "$contents/Resources/LICENSES/mame-tms5220/LICENSE" \
          "$contents/Resources/LICENSES/MoltenVK/LICENSE.txt" "$contents/Resources/LICENSES/MoltenVK/SPIRV-Cross-LICENSE.txt" \
-         "$contents/Resources/LICENSES/MoltenVK/cereal-LICENSE.txt"; do
+         "$contents/Resources/LICENSES/MoltenVK/cereal-LICENSE.txt" \
+         "$ios_kit/lib/lib${game}_ios_kit.a" "$ios_kit/include/qilin_board.hpp" "$ios_kit/build-flags.txt" "$ios_kit/README-ios.txt" \
+         "$ios_kit/VERSION" "$ios_kit/xcode/QilinGame.xcodeproj/project.pbxproj" "$ios_kit/xcode/Info.plist" \
+         "$ios_kit/xcode/Game.xcconfig" "$ios_kit/xcode/Assets.xcassets/AppIcon.appiconset/AppIcon.png"; do
     [ -f "$f" ] || fail "missing: ${f#"$mnt/"}"
 done
-[ ! -e "$contents/Resources/ios-kit" ] || fail "an iOS kit, which this download doesn't have yet"
+# The iOS kit: arm64 devices (tools/player-kit/check-ios-kit.sh builds an app from it in CI).
+[ "$(lipo -archs "$ios_kit/lib/lib${game}_ios_kit.a")" = arm64 ] || fail "the iOS kit's archive isn't arm64 only"
+grep -qx 'sdk = iphoneos' "$ios_kit/build-flags.txt" || fail "the iOS kit isn't the device's"
+cmp -s "$ios_kit/VERSION" "$kit/VERSION" || fail "the iOS kit is from another version"
 [ -L "$mnt/Applications" ] && [ "$(readlink "$mnt/Applications")" = /Applications ] || fail "no link to /Applications"
 [ -x "$contents/MacOS/Play $TITLE" ] && [ -x "$kit/qilin" ] || fail "the launcher or qilin isn't executable"
 plutil -lint "$contents/Info.plist" >/dev/null
@@ -58,8 +65,8 @@ codesign -dv "$app" 2>&1 | grep -q 'Signature=adhoc' || fail "the app isn't sign
 
 # files.txt names every file the release holds, and nothing else, in the kit and the licences.
 (cd "$app" && while IFS= read -r f; do [ -f "$f" ] || fail "files.txt names $f, which isn't there"; done < "$kit/files.txt")
-(cd "$app" && find Contents/Resources/kit Contents/Resources/LICENSES -type f | LC_ALL=C sort) > "$scratch/found.txt"
-grep -E '^Contents/Resources/(kit|LICENSES)/' "$kit/files.txt" > "$scratch/listed.txt"
+(cd "$app" && find Contents/Resources/kit Contents/Resources/ios-kit Contents/Resources/LICENSES -type f | LC_ALL=C sort) > "$scratch/found.txt"
+grep -E '^Contents/Resources/(kit|ios-kit|LICENSES)/' "$kit/files.txt" > "$scratch/listed.txt"
 diff "$scratch/listed.txt" "$scratch/found.txt" || fail "files.txt and the app disagree"
 
 # The recompiler, and the identify contract on a stand-in ROM folder: one of

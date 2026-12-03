@@ -18,6 +18,9 @@
 //   F1 or Escape       the settings menu       (Back + Start; Start alone closes it)
 //   F3                 frame times (on/off)
 //   F11 or Alt+Enter   full screen (on/off)
+// iPadOS and iOS (QILIN_IOS; docs/platforms.md): no command line, the ROM
+// folder found in the app's Documents, the whole screen always, and a
+// controller or a keyboard to play with (main, at the end of this file).
 // The menu sets up wheels (any: a direct-drive wheel that spins freely, as
 // the cabinet's did, or one that stops at a lock), pedals and extra button
 // bindings, and the display: full screen, which display, the picture's size
@@ -58,6 +61,9 @@
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
+#if defined(QILIN_IOS)
+#include "ios.hpp"
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -197,6 +203,12 @@ const std::string& data_folder() {
 #if defined(_WIN32)
         const char sep = '\\';
         const std::string base = env("LOCALAPPDATA"), old_base = env("APPDATA");
+#elif defined(QILIN_IOS)
+        // iPadOS: the app's Documents, which the Files app shows (On My
+        // iPad, APB) and backups keep; there was never an older folder.
+        const char sep = '/';
+        const std::string home = env("HOME");
+        const std::string base = home.empty() ? std::string() : home + "/Documents", old_base;
 #elif defined(__APPLE__)
         const char sep = '/';
         const std::string home = env("HOME");
@@ -233,7 +245,12 @@ std::string pref_path(const char* file) { return data_folder() + file; }
 
 } // namespace
 
+#if defined(QILIN_IOS)
+// iPadOS: started by main at the end, with the ROM folder found in Documents.
+static int run(int argc, char** argv) {
+#else
 int main(int argc, char** argv) {
+#endif
     const CommandLine command_line(argc, argv);
     argc = command_line.count(); argv = command_line.values();
     app::report_crashes();   // a fault or an uncaught exception says what it was (crash.hpp)
@@ -286,6 +303,11 @@ int main(int argc, char** argv) {
     // The window: the cabinet's monitor turned upright, scaled by a whole
     // number, on the display it was last on; or full screen there.
     constexpr int width = sys2::Frame::height, height = sys2::Frame::width;   // 384 x 512 after ROT270
+#if defined(QILIN_IOS)
+    // iPadOS: the whole screen, always, with a Metal view (ios.cpp).
+    SDL_Window* window = app::ios::open_window("APB");
+    if (!window) fail(std::string("can't open a window: ") + SDL_GetError());
+#else
     SDL_DisplayID display = app::display_named(saved.display.monitor);
     if (!display) display = SDL_GetPrimaryDisplay();
     int scale = options.scale;
@@ -306,6 +328,7 @@ int main(int argc, char** argv) {
         SDL_RestoreWindow(window);
         SDL_SyncWindow(window);
     }
+#endif
 
     gfx::Config config;
     config.width = width;
@@ -320,6 +343,9 @@ int main(int argc, char** argv) {
     config.scanlines = saved.display.scanlines;
     config.mask = saved.display.mask;
     config.upright_tube = true;   // the cabinet's monitor is turned upright (ROT270)
+#if defined(QILIN_IOS)
+    app::ios::use_metal_surface(window, config);   // MoltenVK is linked in: SDL's Vulkan isn't used
+#else
     Uint32 count = 0;
     const char* const* extensions = SDL_Vulkan_GetInstanceExtensions(&count);
     if (!extensions) fail(std::string("SDL has no Vulkan: ") + SDL_GetError());
@@ -329,6 +355,7 @@ int main(int argc, char** argv) {
         if (!SDL_Vulkan_CreateSurface(window, static_cast<VkInstance>(instance), nullptr, &surface)) return 0;
         return reinterpret_cast<std::uint64_t>(surface);
     };
+#endif
     int pw = 0, ph = 0;
     SDL_GetWindowSizeInPixels(window, &pw, &ph);
     config.window_width = static_cast<std::uint32_t>(pw);
@@ -396,7 +423,12 @@ int main(int argc, char** argv) {
     if (options.replay.empty()) menu.eeprom_path = nv;
     if (!menu.ok()) fail("the settings menu couldn't start on this window's Vulkan device");
     for (const auto& d : input.devices()) menu.notify("Controller: " + d.name);
+#if defined(QILIN_IOS)
+    // iPadOS: nothing on the screen plays the game.
+    if (input.devices().empty()) menu.notify("Connect a controller to play (a keyboard works too)");
+#else
     if (input.devices().empty()) menu.notify("No controller found yet (the keyboard works)");
+#endif
     if (sound && !sound->ok()) menu.notify("Audio device unavailable; retrying automatically");
     if (files_moved) menu.notify("Settings and high scores moved to the qilin/apb folder (Game page)");
     if (loaded_eeprom == persist::Eeprom::Loaded::backup) menu.notify("Recovered high scores and audits from the EEPROM backup");
@@ -439,6 +471,14 @@ int main(int argc, char** argv) {
     std::uint64_t lock_since = 0;
     bool lock_failed = false;
     bool quit = false;
+#if defined(QILIN_IOS)
+    // iPadOS: the app isn't in front (the home screen, Control Centre, a
+    // call). It's paused as when a desktop window loses the focus (the EEPROM
+    // saved, the sound paused), and nothing is drawn: iOS allows no GPU work
+    // in the background. Every submit has finished by the time it returns
+    // (renderer.cpp waits on its fence), so there's nothing to wait for.
+    bool background = false;
+#endif
     Uint64 audio_retry_at = 0;
     auto audio_state = sound ? sound->state() : app::AudioOutput::State::unavailable;
     // The window's events, a frame at a time: the controls', the menu's, apb's own.
@@ -489,9 +529,31 @@ int main(int argc, char** argv) {
             case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
                 renderer->resize_window(static_cast<std::uint32_t>(e.window.data1), static_cast<std::uint32_t>(e.window.data2));
                 break;
+#if defined(QILIN_IOS)
+            case SDL_EVENT_WILL_ENTER_BACKGROUND:
+            case SDL_EVENT_DID_ENTER_BACKGROUND:
+                if (!background) std::fprintf(stderr, "apb: the app is in the background: the game is paused\n");
+                background = true;
+                break;
+            case SDL_EVENT_DID_ENTER_FOREGROUND:
+                if (background) {
+                    // The window's images made again at the next present (they may be out of date, or another size).
+                    int w = 0, h = 0;
+                    SDL_GetWindowSizeInPixels(window, &w, &h);
+                    renderer->resize_window(static_cast<std::uint32_t>(w), static_cast<std::uint32_t>(h));
+                    std::fprintf(stderr, "apb: the app is in front again: the game goes on\n");
+                }
+                background = false;
+                break;
+#endif
             default: break;
             }
         }
+#if defined(QILIN_IOS)
+        // The app's only window has the controls whenever the app is in
+        // front, whatever SDL's window focus says.
+        if (input.focused() == background) input.set_focused(!background);
+#endif
         if (sound) {
             sound->set_volume(input.settings.sound.volume);   // the menu's slider
             if (SDL_GetTicks() >= audio_retry_at && !(SDL_WasInit(SDL_INIT_AUDIO) & SDL_INIT_AUDIO)) {
@@ -556,7 +618,11 @@ int main(int argc, char** argv) {
         while ((menu.is_open() || !input.focused()) && !quit) {
             // Away from the window, the picture stays with a note that the
             // game is paused (nothing is drawn while it's minimised).
+#if defined(QILIN_IOS)
+            if (!background && !(SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED)) {
+#else
             if (!(SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED)) {
+#endif
                 renderer->write_back_buffer(pixels.data());
                 menu.frame(!input.focused());
                 renderer->present();
@@ -662,6 +728,9 @@ int main(int argc, char** argv) {
     if (!input.settings.save(settings_path)) std::fprintf(stderr, "apb: couldn't write the settings to %s\n", settings_path.c_str());
     input_owner.reset();
     renderer.reset();
+#if defined(QILIN_IOS)
+    app::ios::close_window_view();
+#endif
     SDL_DestroyWindow(window);
     if (!quit && stop.reason != game::Stop::frames) {
         const char* reasons[] = {"the frame count", "the watchdog", "unlifted main-CPU code", "unlifted sound-CPU code"};
@@ -670,3 +739,92 @@ int main(int argc, char** argv) {
     SDL_Quit();
     return 0;
 }
+
+#if defined(QILIN_IOS)
+// iPadOS and iOS: SDL's own main starts UIKit and calls this file's main
+// (renamed SDL_main) on the main thread, which then runs the game as on a
+// desktop (docs/platforms.md, the iPad).
+#include <SDL3/SDL_main.h>
+
+namespace {
+
+// The ROM folder: iPadOS has no command line, so it's the one folder in the
+// app's Documents that holds a verified rev 7 set, where the Mac app's "Play
+// on iPad" copies the player's (Documents/<the folder's name>) and the Files
+// app shows it (On My iPad, APB); the 36 files loose in Documents count too.
+// None, or more than one: a message saying what to do, and "Check again".
+// Empty in the self test. (apb.ini's folder isn't used: an app's container
+// moves when it is installed again.)
+std::string rom_folder_in_documents() {
+    namespace fs = std::filesystem;
+    const fs::path documents = app::ios::documents();
+    for (;;) {
+        std::vector<fs::path> folders{documents}, good;
+        std::error_code ec;
+        for (fs::directory_iterator it(documents, ec), end; !ec && it != end; it.increment(ec)) {
+            const std::string name = qilin::utf8_path(it->path().filename());
+            // Not the data folder, nor hidden ones (the Mac's "._" files, the Files app's .Trash).
+            if (!name.empty() && name[0] != '.' && name != "qilin" && it->is_directory(ec)) folders.push_back(it->path());
+        }
+        std::sort(folders.begin() + 1, folders.end());
+        std::string incomplete;
+        for (const fs::path& folder : folders) {
+            auto set = rom::RomSet::load(folder);
+            if (set) {
+                good.push_back(folder);
+            } else if (folder != documents) {
+                const std::string& error = set.error();
+                incomplete += "\n\n" + qilin::utf8_path(folder.filename()) + ": " + error.substr(0, error.find('\n'));
+            }
+        }
+        if (good.size() == 1) {
+            std::fprintf(stderr, "apb: the ROMs: %s\n", qilin::utf8_path(good[0]).c_str());
+            return qilin::utf8_path(good[0]);
+        }
+        std::string text;
+        if (good.empty()) {
+            text = "No APB ROMs here yet. APB is built from your own: MAME's apb set (revision 7, 36 files), unzipped into a folder. "
+                   "The Mac app's \"Play on iPad\" copies that folder to this iPad; or put it here with the Files app (On My iPad, APB). "
+                   "Then press Check again.";
+            if (!incomplete.empty()) text += "\n\nFolders here that aren't a complete set:" + incomplete;
+        } else {
+            text = "There's more than one ROM set in this app's folder:";
+            for (const auto& f : good) text += "\n" + (f == documents ? std::string("(the files beside the folders)") : qilin::utf8_path(f.filename()));
+            text += "\n\nLeave only one there (the Files app: On My iPad, APB), then press Check again.";
+        }
+        if (app::ios::self_test()) {
+            std::fprintf(stderr, "QILIN_IOS_SELFTEST: no ROMs: %s\n", text.c_str());
+            return {};
+        }
+        if (!app::ios::ask(good.empty() ? "APB: no ROMs" : "APB: more than one ROM set", text.c_str(), "Check again", "Quit")) {
+            SDL_Quit();
+            std::exit(0);
+        }
+    }
+}
+
+std::string g_program, g_roms;
+char* g_args[3];
+
+} // namespace
+
+int main(int argc, char** argv) {
+    app::ios::start();
+    g_roms = rom_folder_in_documents();
+    if (app::ios::self_test()) app::ios::self_test_display();
+    g_program = argc > 0 && argv[0] ? argv[0] : "apb";
+    g_args[0] = g_program.data();
+    g_args[1] = g_roms.data();
+    g_args[2] = nullptr;
+    // On a stack of 16 MB (iOS gives the main thread 1 MB).
+    return app::ios::run_on_big_stack([](void*) -> int {
+        try {
+            return run(2, g_args);
+        } catch (const std::exception& e) {   // nothing may be thrown past the stack's switch
+            fail(e.what());
+        } catch (...) {
+            fail("an exception nobody caught");
+        }
+    }, nullptr, 16u << 20);
+}
+#endif

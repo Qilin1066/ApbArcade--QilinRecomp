@@ -36,6 +36,10 @@
 #endif
 
 namespace qilin::gfx {
+#if defined(QILIN_IOS)
+// iPadOS and iOS: MoltenVK's own vkGetInstanceProcAddr (moltenvk.cpp).
+PFN_vkGetInstanceProcAddr moltenvk_loader();
+#endif
 namespace {
 
 // The effects' shaders (shaders/*.glsl, compiled by shaders/compile.sh).
@@ -316,10 +320,14 @@ private:
 };
 
 bool VulkanRenderer::create_instance(std::string* error) {
+#if defined(QILIN_IOS)
+    volkInitializeCustom(moltenvk_loader());   // MoltenVK, linked in: nothing to look for
+#else
     if (volkInitialize() != VK_SUCCESS) {
         *error = "no Vulkan library found: install a graphics driver with Vulkan 1.3 (on macOS, MoltenVK)";
         return false;
     }
+#endif
     if (volkGetInstanceVersion() < VK_API_VERSION_1_3) {
         *error = "the Vulkan library is older than Vulkan 1.3: update the graphics driver";
         return false;

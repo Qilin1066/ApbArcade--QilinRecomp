@@ -63,6 +63,28 @@ void meter(const char* label, double value, bool centred) {
     ImGui::ProgressBar(fraction, ImVec2(-1, 0), strf("%s %+.3f", label, value).c_str());
 }
 
+#if defined(QILIN_IOS)
+// iPadOS: where the menu, the hint and the frame times draw: the window less
+// what the system covers (the rounded corners, the home indicator's strip:
+// SDL's safe area), in ImGui's coordinates (the window's). A desktop's is the
+// main viewport's work area.
+struct Area {
+    ImVec2 WorkPos, WorkSize;
+};
+Area safe_area(SDL_Window* window) {
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    Area a{vp->WorkPos, vp->WorkSize};
+    SDL_Rect safe{};
+    if (!window || !SDL_GetWindowSafeArea(window, &safe) || safe.w <= 0 || safe.h <= 0) return a;
+    const float x0 = std::max(a.WorkPos.x, vp->Pos.x + static_cast<float>(safe.x));
+    const float y0 = std::max(a.WorkPos.y, vp->Pos.y + static_cast<float>(safe.y));
+    const float x1 = std::min(a.WorkPos.x + a.WorkSize.x, vp->Pos.x + static_cast<float>(safe.x + safe.w));
+    const float y1 = std::min(a.WorkPos.y + a.WorkSize.y, vp->Pos.y + static_cast<float>(safe.y + safe.h));
+    if (x1 > x0 && y1 > y0) a = {ImVec2(x0, y0), ImVec2(x1 - x0, y1 - y0)};
+    return a;
+}
+#endif
+
 }  // namespace
 
 SDL_DisplayID display_named(const std::string& name) {
@@ -148,6 +170,11 @@ void Menu::apply_scale() {
     float scale = SDL_GetWindowDisplayScale(window_);
     const float density = SDL_GetWindowPixelDensity(window_);
     if (density > 0.0f) scale /= density;
+#if defined(QILIN_IOS)
+    // UIKit's window is in points already: what's left of the display's
+    // scale is at most a little; never smaller than the desktops' menu.
+    if (scale < 1.0f) scale = 1.0f;
+#endif
     if (!(scale > 0.0f)) scale = 1.0f;
     if (scale == scale_) return;
     scale_ = scale;
@@ -217,10 +244,12 @@ void Menu::handle(const SDL_Event& e) {
         if (e.key.key == SDLK_F1) toggle();
         if (open_ && ok_ && (e.key.key == SDLK_PAGEUP || e.key.key == SDLK_PAGEDOWN) && listening_button_ < 0 && !ImGui::GetIO().WantTextInput)
             select_page_ = (page_ + (e.key.key == SDLK_PAGEDOWN ? 1 : 2)) % 3;
+#if !defined(QILIN_IOS)   // iPadOS: the whole screen, always
         if (e.key.key == SDLK_F11 || (e.key.key == SDLK_RETURN && (e.key.mod & SDL_KMOD_ALT))) {
             set_fullscreen(!input_.settings.display.fullscreen);
             save();
         }
+#endif
         // Escape opens the menu, or closes it (unless a control is being set:
         // then it gives up waiting for one).
         if (e.key.key == SDLK_ESCAPE) {
@@ -313,7 +342,12 @@ void Menu::frame(bool away) {
     ImGui_ImplVulkan_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
+#if defined(QILIN_IOS)
+    const Area safe = safe_area(window_);
+    const Area* view = &safe;
+#else
     const ImGuiViewport* view = ImGui::GetMainViewport();
+#endif
     if (!open_) {
         if (away) {
             ImGui::SetNextWindowPos(ImVec2(view->WorkPos.x + view->WorkSize.x / 2, view->WorkPos.y + view->WorkSize.y / 2), ImGuiCond_Always,
@@ -395,7 +429,12 @@ void Menu::frame(bool away) {
 // The lows are the frame rates of the slowest 1% and 0.1% of frames over the
 // last 20 s.
 void Menu::draw_frame_times() {
+#if defined(QILIN_IOS)
+    const Area safe = safe_area(window_);
+    const Area* view = &safe;
+#else
     const ImGuiViewport* view = ImGui::GetMainViewport();
+#endif
     ImGui::SetNextWindowPos(ImVec2(view->WorkPos.x + 8.0f, view->WorkPos.y + 8.0f), ImGuiCond_Always);
     ImGui::SetNextWindowBgAlpha(0.55f);
     ImGui::Begin("##frame times", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs |
@@ -735,6 +774,7 @@ void Menu::display_tab() {
         renderer_.set_effect(d.effect, d.scanlines, d.mask);
         renderer_.set_vsync(d.vsync && !no_vsync);
     };
+#if !defined(QILIN_IOS)   // iPadOS: the whole screen, always
     ImGui::SeparatorText("Window");
     bool fullscreen = d.fullscreen;
     if (ImGui::Checkbox("Full screen (F11 or Alt+Enter)", &fullscreen)) set_fullscreen(fullscreen);
@@ -752,6 +792,7 @@ void Menu::display_tab() {
         ImGui::EndCombo();
     }
     SDL_free(displays);
+#endif
 
     ImGui::SeparatorText("Picture");
     bool changed = false;

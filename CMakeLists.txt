@@ -3,6 +3,12 @@ cmake_minimum_required(VERSION 3.25)
 # macOS a Vulkan 1.3 MoltenVK runs on, so it avoids std::format, which Apple's
 # libc++ only has from 13.3. The developer tools (qilin, the tests) need 13.3
 # and are built for it.
+# iPadOS and iOS (-DCMAKE_SYSTEM_NAME=iOS, tools/player-kit/ios.cmake): iOS
+# 16.3, the first with Apple's std::format, which the ROM check (qilin_core,
+# built for macOS 13.3, its twin) uses.
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS" AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+    set(CMAKE_OSX_DEPLOYMENT_TARGET 16.3 CACHE STRING "oldest iOS the runtime runs on")
+endif()
 if(APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET 10.15 CACHE STRING "oldest macOS the runtime runs on")
 endif()
@@ -40,6 +46,16 @@ elseif(MSVC AND MSVC_VERSION LESS 1940)
 endif()
 
 option(QILIN_WERROR "Treat warnings in our own code as errors" OFF)
+# iPadOS and iOS: the player only (the iOS kit, apb_ios_kit), for a device or
+# the Simulator, as Toy Commander's. QILIN_IOS is defined for every compile:
+# the app's iOS side (recomp/runtime/app/ios.cpp), MoltenVK linked in
+# (recomp/runtime/gfx/moltenvk.cpp), the ROMs from the app's Documents (apb.cpp).
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    set(QILIN_IOS ON)
+    add_compile_definitions(QILIN_IOS=1)
+else()
+    set(QILIN_IOS OFF)
+endif()
 
 # ---- Warnings for our own targets ----
 add_library(qilin_warnings INTERFACE)
@@ -73,7 +89,7 @@ endif()
 
 # Developer tools on macOS: macOS 13.3 or later (std::format).
 function(qilin_tool target)
-    if(APPLE)
+    if(APPLE AND NOT QILIN_IOS)   # (iOS: 16.3 for everything, above)
         target_compile_options(${target} PRIVATE -mmacosx-version-min=13.3)
         target_link_options(${target} PRIVATE -mmacosx-version-min=13.3)
     endif()
@@ -222,12 +238,39 @@ if(Python3_Interpreter_FOUND)
 endif()
 
 # ---- Renderer: Vulkan 1.3, loaded at run time through volk (no SDK or link-time Vulkan needed) ----
-add_library(qilin_volk STATIC third_party/volk/volk.c)
-target_include_directories(qilin_volk PUBLIC third_party/volk third_party/vulkan-headers/include)
-target_link_libraries(qilin_volk PUBLIC ${CMAKE_DL_LIBS})
+if(NOT QILIN_IOS)
+    add_library(qilin_volk STATIC third_party/volk/volk.c)
+    target_include_directories(qilin_volk PUBLIC third_party/volk third_party/vulkan-headers/include)
+    target_link_libraries(qilin_volk PUBLIC ${CMAKE_DL_LIBS})
+else()
+    # iPadOS and iOS, as Toy Commander's: MoltenVK is linked in statically
+    # (an app can't load a library of its own there), and its library defines
+    # every Vulkan function under its own name, which volk's pointers share.
+    # So volk's pointers go into namespace volk (VOLK_NAMESPACE, which compiles
+    # volk.c as C++), and volk is given MoltenVK's vkGetInstanceProcAddr
+    # (recomp/runtime/gfx/moltenvk.cpp). The vendored volk predates
+    # VOLK_NAMESPACE: here volk and the Vulkan headers are Toy Commander's,
+    # fetched at the same pinned SDK tag. The window's surface is a Metal
+    # layer's (VK_EXT_metal_surface).
+    include(FetchContent)
+    FetchContent_Declare(VulkanHeaders GIT_REPOSITORY https://github.com/KhronosGroup/Vulkan-Headers
+                         GIT_TAG vulkan-sdk-1.4.363.0 GIT_SHALLOW ON)
+    # volk is one C file: fetched without its own CMake project (SOURCE_SUBDIR points nowhere).
+    FetchContent_Declare(volk GIT_REPOSITORY https://github.com/zeux/volk GIT_TAG vulkan-sdk-1.4.363.0 GIT_SHALLOW ON
+                         SOURCE_SUBDIR no-cmake)
+    FetchContent_MakeAvailable(VulkanHeaders volk)
+    add_library(qilin_volk STATIC ${volk_SOURCE_DIR}/volk.c)
+    set_source_files_properties(${volk_SOURCE_DIR}/volk.c PROPERTIES LANGUAGE CXX)
+    target_include_directories(qilin_volk PUBLIC ${volk_SOURCE_DIR})
+    target_link_libraries(qilin_volk PUBLIC Vulkan::Headers)
+    target_compile_definitions(qilin_volk PUBLIC VK_NO_PROTOTYPES VOLK_NAMESPACE VK_USE_PLATFORM_METAL_EXT)
+endif()
 add_library(qilin_gfx STATIC recomp/runtime/gfx/renderer.cpp recomp/runtime/gfx/png.cpp)
 target_include_directories(qilin_gfx PUBLIC recomp/runtime/gfx)
 target_link_libraries(qilin_gfx PUBLIC qilin_volk PRIVATE qilin_warnings)
+if(QILIN_IOS)
+    target_sources(qilin_gfx PRIVATE recomp/runtime/gfx/moltenvk.cpp)
+endif()
 add_executable(qilin_gfx_tests recomp/runtime/gfx/gfx_tests.cpp)
 target_link_libraries(qilin_gfx_tests PRIVATE qilin_gfx qilin_warnings)
 add_test(NAME qilin_gfx_tests COMMAND qilin_gfx_tests)
@@ -336,7 +379,9 @@ option(QILIN_FETCH_SDL3 "Fetch SDL3 (pinned release, linked statically) when no 
 # linked statically, else no apb (with a message). The controls layer and the
 # menu are built without your ROMs too, so CI compiles them and tests the
 # controls on SDL's virtual joysticks.
-find_package(SDL3 CONFIG QUIET)
+if(NOT QILIN_IOS)   # iOS: always the fetched one (never a Mac's own SDL3)
+    find_package(SDL3 CONFIG QUIET)
+endif()
 if(NOT SDL3_FOUND AND QILIN_FETCH_SDL3)
     include(FetchContent)
     set(SDL_SHARED OFF CACHE BOOL "" FORCE)
@@ -344,6 +389,15 @@ if(NOT SDL3_FOUND AND QILIN_FETCH_SDL3)
     set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
     set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
     set(SDL_TESTS OFF CACHE BOOL "" FORCE)
+    if(QILIN_IOS)
+        # Not used on iPadOS, as Toy Commander's: OpenGL ES (no OpenGL
+        # anywhere), the camera, and HIDAPI, whose Bluetooth controllers would
+        # need a Bluetooth permission; controllers come through Apple's
+        # GameController framework.
+        set(SDL_OPENGLES OFF CACHE BOOL "" FORCE)
+        set(SDL_CAMERA OFF CACHE BOOL "" FORCE)
+        set(SDL_HIDAPI OFF CACHE BOOL "" FORCE)
+    endif()
     FetchContent_Declare(SDL3 GIT_REPOSITORY https://github.com/libsdl-org/SDL.git GIT_TAG release-3.4.20 GIT_SHALLOW TRUE)
     FetchContent_MakeAvailable(SDL3)
     set(SDL3_FOUND TRUE)
@@ -378,6 +432,9 @@ if(SDL3_FOUND)
                            LIBRARIES qilin_imgui qilin_volk SDL3::SDL3 Threads::Threads)
     # The controls (any wheel, pedals, gamepads, mice) and the settings menu.
     add_library(qilin_app STATIC recomp/runtime/app/audio_output.cpp recomp/runtime/app/crash.cpp recomp/runtime/app/input.cpp recomp/runtime/app/menu.cpp recomp/runtime/app/moza.cpp)
+    if(QILIN_IOS)
+        target_sources(qilin_app PRIVATE recomp/runtime/app/ios.cpp)   # iPadOS: start-up, the window, the self test
+    endif()
     target_include_directories(qilin_app PUBLIC recomp/runtime/app)
     target_compile_definitions(qilin_app PRIVATE QILIN_APP_VERSION="${PROJECT_VERSION}")
     target_link_libraries(qilin_app PUBLIC qilin_board qilin_gfx qilin_imgui qilin_persistence qilin_input_movie qilin_profile SDL3::SDL3 PRIVATE qilin_warnings)
@@ -421,10 +478,22 @@ endif()
 # link uses (package-linux.sh). macOS: universal, merged by Apple's libtool
 # (macos.cmake, package-macos.sh). Needs SDL3 linked statically (the fetched one).
 option(QILIN_PLAYER_KIT "Build the player kit (tools/player-kit)" OFF)
-if(APPLE)
+# The iOS kit (iPadOS and iOS, a device or the Simulator) is the Mac
+# download's too, but built for iOS: tools/player-kit/ios.cmake.
+if(QILIN_IOS)
+    include(tools/player-kit/ios.cmake)
+elseif(APPLE)
     include(tools/player-kit/macos.cmake)
 endif()
-if(QILIN_PLAYER_KIT)
+if(QILIN_PLAYER_KIT AND QILIN_IOS)
+    if(NOT TARGET SDL3-static OR NOT TARGET qilin_app)
+        message(FATAL_ERROR "the iOS kit needs SDL3 linked statically: configure with QILIN_FETCH_SDL3=ON")
+    endif()
+    add_library(qilin_kit_main OBJECT recomp/runtime/app/apb.cpp recomp/runtime/game/game.cpp)
+    target_include_directories(qilin_kit_main PRIVATE recomp/runtime/game)
+    target_link_libraries(qilin_kit_main PRIVATE qilin_app qilin_core qilin_video qilin_audio qilin_gfx qilin_board SDL3::SDL3 qilin_warnings)
+    qilin_player_kit_ios()   # tools/player-kit/ios.cmake; the app is linked by its Xcode project (tools/player-kit/ios)
+elseif(QILIN_PLAYER_KIT)
     if(NOT TARGET SDL3-static OR NOT TARGET qilin_app)
         message(FATAL_ERROR "the player kit needs SDL3 linked statically: configure with QILIN_FETCH_SDL3=ON and no installed SDL3")
     endif()
