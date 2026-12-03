@@ -1226,6 +1226,65 @@ void test_persistence() {
     CHECK(unicode_store.save(next));
     CHECK(unicode_store.load(loaded) == Eeprom::Loaded::primary && loaded == next);
 
+    // The EEPROM's history: a copy a run, only when it differs from the
+    // newest; five kept; a chosen copy put back at the next start with what
+    // was there kept in its place; a bad request set aside, the EEPROM untouched.
+    {
+        namespace persist = qilin::persist;
+        const fs::path folder = dir / u8"history-é";
+        fs::create_directories(folder);
+        const auto u8 = [](const fs::path& p) { const auto s = p.u8string(); return std::string(s.begin(), s.end()); };
+        const std::string nv = u8(folder / "eeprom.bin");
+        const auto bytes_of = [](std::uint8_t value) { Eeprom::Bytes b; b.fill(value); return b; };
+        std::string error;
+        CHECK(persist::eeprom_copies(nv).empty());
+        CHECK(persist::apply_eeprom_restore(nv, &error) == persist::Restore::none && error.empty());
+        CHECK(persist::keep_eeprom_copy(nv, bytes_of(1), &error) && persist::eeprom_copies(nv).size() == 1);
+        CHECK(persist::keep_eeprom_copy(nv, bytes_of(1), &error) && persist::eeprom_copies(nv).size() == 1);   // the same again: not kept twice
+        for (std::uint8_t value = 2; value <= 7; ++value) CHECK(persist::keep_eeprom_copy(nv, bytes_of(value), &error));
+        auto copies = persist::eeprom_copies(nv);
+        CHECK(copies.size() == 5);   // 7, 6, 5, 4, 3: newest first
+        if (copies.size() == 5) {
+            CHECK(copies[0].file > copies[4].file && copies[0].label.size() == 19 && copies[0].label[4] == '-');
+            Eeprom store_here(nv);
+            CHECK(store_here.save(bytes_of(0x99)));
+            // The oldest copy (3) is chosen; putting it back keeps the present
+            // EEPROM (0x99), which prunes that very copy from the history.
+            CHECK(persist::request_eeprom_restore(nv, copies[4].file, &error));
+            CHECK(fs::exists(folder / "restore-save.txt"));
+            CHECK(persist::apply_eeprom_restore(nv, &error) == persist::Restore::done && error.empty());
+            CHECK(!fs::exists(folder / "restore-save.txt"));
+            Eeprom::Bytes now;
+            CHECK(Eeprom(nv).load(now) == Eeprom::Loaded::primary && now == bytes_of(3));
+            copies = persist::eeprom_copies(nv);
+            CHECK(copies.size() == 5);
+            Eeprom::Bytes kept;
+            std::ifstream newest(folder / "eeprom.bin.history" / copies[0].file, std::ios::binary);
+            CHECK(newest.read(reinterpret_cast<char*>(kept.data()), 512) && kept == bytes_of(0x99));
+            CHECK(persist::apply_eeprom_restore(nv, &error) == persist::Restore::none);
+        }
+        // Requests that can't be carried out: a name that isn't a copy's (a
+        // path out of the folder), a copy that isn't 512 bytes, a missing one.
+        CHECK(!persist::request_eeprom_restore(nv, "../eeprom.bin", &error) && !error.empty());
+        CHECK(!persist::request_eeprom_restore(nv, "00000000000000000001.bin", &error));
+        { std::ofstream out(folder / "restore-save.txt", std::ios::binary); out << "\xEF\xBB\xBF..\\eeprom.bin\r\n"; }
+        CHECK(persist::apply_eeprom_restore(nv, &error) == persist::Restore::failed && !error.empty());
+        CHECK(!fs::exists(folder / "restore-save.txt") && fs::exists(folder / "restore-save.failed.txt"));
+        { std::ofstream out(folder / "eeprom.bin.history" / "00000000000000000002.bin", std::ios::binary); out << "short"; }
+        { std::ofstream out(folder / "restore-save.txt", std::ios::binary); out << "00000000000000000002.bin\n"; }
+        CHECK(persist::apply_eeprom_restore(nv, &error) == persist::Restore::failed);
+        Eeprom::Bytes after;
+        CHECK(Eeprom(nv).load(after) == Eeprom::Loaded::primary && after == bytes_of(3));   // untouched by the failures
+        // A request with a byte-order mark and CR LF, as a Windows editor saves it.
+        copies = persist::eeprom_copies(nv);
+        CHECK(!copies.empty());
+        if (!copies.empty()) {
+            { std::ofstream out(folder / "restore-save.txt", std::ios::binary); out << "\xEF\xBB\xBF" << copies[0].file << "\r\n"; }
+            CHECK(persist::apply_eeprom_restore(nv, &error) == persist::Restore::done);
+            CHECK(Eeprom(nv).load(after) == Eeprom::Loaded::primary && after == bytes_of(0x99));
+        }
+    }
+
     // An older data folder brought into the current one (apb's move from
     // Qilin/apb to qilin/apb): files the current folder lacks come across,
     // its own are never overwritten, and the emptied old folders go.

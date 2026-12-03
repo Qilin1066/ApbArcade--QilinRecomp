@@ -342,8 +342,19 @@ int main(int argc, char** argv) {
     // The board, its saved EEPROM, the video and the scheduler.
     sys2::Machine machine(set->region(rom::Region::main_cpu), set->region(rom::Region::sound_cpu));
     const std::string nv = pref_path("eeprom.bin");
+    // Earlier high scores chosen in the menu's Game page are put back first;
+    // then a copy of the EEPROM as this run finds it joins that list
+    // (persistence.hpp). A replay has its own EEPROM and touches neither.
+    std::string restore_error;
+    const auto restored = options.replay.empty() ? persist::apply_eeprom_restore(nv, &restore_error) : persist::Restore::none;
+    if (restored == persist::Restore::failed) std::fprintf(stderr, "apb: %s\n", restore_error.c_str());
     persist::Eeprom eeprom(nv);
     const auto loaded_eeprom = options.replay.empty() ? eeprom.load(machine.eeprom()) : persist::Eeprom::Loaded::fresh;
+    // (Just put back, it is a copy the list had: only what it replaced was new.)
+    if (restored != persist::Restore::done && (loaded_eeprom == persist::Eeprom::Loaded::primary || loaded_eeprom == persist::Eeprom::Loaded::backup)) {
+        std::string history_error;
+        if (!persist::keep_eeprom_copy(nv, machine.eeprom(), &history_error)) std::fprintf(stderr, "apb: %s\n", history_error.c_str());
+    }
     movie::Reader replay;
     movie::Writer recording;
     if (!options.replay.empty()) {
@@ -382,6 +393,7 @@ int main(int argc, char** argv) {
     auto menu_owner = std::make_unique<app::Menu>(window, *renderer, input, settings_path);
     app::Menu& menu = *menu_owner;
     menu.no_vsync = !options.vsync;
+    if (options.replay.empty()) menu.eeprom_path = nv;
     if (!menu.ok()) fail("the settings menu couldn't start on this window's Vulkan device");
     for (const auto& d : input.devices()) menu.notify("Controller: " + d.name);
     if (input.devices().empty()) menu.notify("No controller found yet (the keyboard works)");
@@ -389,6 +401,8 @@ int main(int argc, char** argv) {
     if (files_moved) menu.notify("Settings and high scores moved to the qilin/apb folder (Game page)");
     if (loaded_eeprom == persist::Eeprom::Loaded::backup) menu.notify("Recovered high scores and audits from the EEPROM backup");
     if (loaded_eeprom == persist::Eeprom::Loaded::invalid) menu.notify(eeprom.error());
+    if (restored == persist::Restore::done) menu.notify("The earlier high scores were put back (the ones they replaced are in the Game page's list)");
+    if (restored == persist::Restore::failed) menu.notify(restore_error);
     if (!options.replay.empty()) menu.notify(replay.interrupted() ? "Replaying validated inputs from an interrupted recording" : "Playing recorded inputs; controller input is ignored");
     if (recording.active()) menu.notify("Recording this input session");
     auto record_frame = [&](std::uint64_t frame) {
