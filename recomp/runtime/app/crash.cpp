@@ -1,9 +1,13 @@
 #include "crash.hpp"
+#include "path.hpp"
 
+#include <atomic>
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
 #include <initializer_list>
+#include <system_error>
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -22,6 +26,13 @@
 namespace qilin::app {
 namespace {
 
+// The log file (open_log), and on Linux and macOS its descriptor, for the
+// signal handler.
+std::atomic<std::FILE*> g_log_file{nullptr};
+#if !defined(_WIN32)
+int g_log_fd = -1;
+#endif
+
 #if defined(_WIN32)
 // The filter this one replaced: the C runtime's own. A C++ exception nobody
 // caught reaches the filter first, as a Windows exception (Microsoft's code,
@@ -36,8 +47,11 @@ LONG WINAPI crashed(EXCEPTION_POINTERS* e) {
     const DWORD code = e->ExceptionRecord->ExceptionCode;
     const bool cpp_exception = code == 0xE06D7363 || (code & 0x20FFFFFF) == 0x20474343;
     if (!cpp_exception) {
-        std::fprintf(stderr, "apb: crashed: exception %08lX at host %p\n", static_cast<unsigned long>(code), e->ExceptionRecord->ExceptionAddress);
-        std::fflush(stderr);
+        for (std::FILE* out : {stderr, log_file()}) {   // (and into the log file)
+            if (!out) continue;
+            std::fprintf(out, "apb: crashed: exception %08lX at host %p\n", static_cast<unsigned long>(code), e->ExceptionRecord->ExceptionAddress);
+            std::fflush(out);
+        }
     }
     return runtime_filter ? runtime_filter(e) : EXCEPTION_CONTINUE_SEARCH;
 }
@@ -61,6 +75,7 @@ void crashed(int sig, siginfo_t* info, void*) {
     hex(reinterpret_cast<unsigned long long>(info ? info->si_addr : nullptr), 16);
     text("\n");
     (void)!write(2, line, n);
+    if (g_log_fd >= 0) (void)!write(g_log_fd, line, n);   // (the log file is unbuffered: nothing of it is waiting)
 }
 #endif
 
@@ -72,18 +87,56 @@ void crashed(int sig, siginfo_t* info, void*) {
         try {
             std::rethrow_exception(e);
         } catch (const std::exception& x) {
-            std::fprintf(stderr, "apb: stopped by an exception nobody caught: %s\n", x.what());
+            log("apb: stopped by an exception nobody caught: %s", x.what());
         } catch (...) {
-            std::fprintf(stderr, "apb: stopped by an exception nobody caught\n");
+            log("apb: stopped by an exception nobody caught");
         }
     } else {
-        std::fprintf(stderr, "apb: std::terminate was called\n");
+        log("apb: std::terminate was called");
     }
-    std::fflush(stderr);
+    std::fflush(nullptr);
     std::abort();
 }
 
 } // namespace
+
+bool open_log(const std::filesystem::path& folder) {
+    const std::filesystem::path file = folder / "apb.log";
+    std::error_code ec;
+    std::filesystem::rename(file, folder / "apb.old.log", ec);
+#if defined(_WIN32)
+    std::FILE* f = _wfopen(file.c_str(), L"w");   // (by its wide name: a user's folder may be outside the code page)
+#else
+    std::FILE* f = std::fopen(file.c_str(), "w");
+#endif
+    if (!f) {
+        std::fprintf(stderr, "apb: the log %s can't be written: only here\n", qilin::utf8_path(file).c_str());
+        return false;
+    }
+    std::setvbuf(f, nullptr, _IONBF, 0);
+#if !defined(_WIN32)
+    g_log_fd = fileno(f);
+#endif
+    g_log_file.store(f, std::memory_order_release);   // open until the process ends
+    return true;
+}
+
+std::FILE* log_file() { return g_log_file.load(std::memory_order_acquire); }
+
+void log(const char* format, ...) {
+    va_list args;
+    va_start(args, format);
+    if (std::FILE* f = log_file()) {
+        va_list again;
+        va_copy(again, args);
+        std::vfprintf(f, format, again);
+        std::fputc('\n', f);
+        va_end(again);
+    }
+    std::vfprintf(stderr, format, args);
+    std::fputc('\n', stderr);
+    va_end(args);
+}
 
 void report_crashes() {
     std::set_terminate(terminated);

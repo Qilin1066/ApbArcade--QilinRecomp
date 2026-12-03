@@ -88,7 +88,8 @@ page.
 
 Settings and high scores are kept in ~/Library/Application
 Support/qilin/@GAME@, with the ROM folder you chose, the build (work) and
-its cache of compiled files (build-cache).
+its cache of compiled files (build-cache). The game's log is there too:
+@GAME@.log, and @GAME@.old.log the run before.
 
 Checking a wheel and performance: once the game is built, start it in
 Terminal with an input recording, performance timings and a controller

@@ -1,6 +1,8 @@
 // crash.hpp's reports, by ending badly on purpose (CMake checks the line on stderr):
 //   qilin_crash_test exception    an exception nobody catches
 //   qilin_crash_test fault        an access violation (raised, so no sanitizer or optimiser has a say)
+// With a folder after it, the log is opened there first (open_log), and
+// CMake checks apb.log there has the line too.
 #include "crash.hpp"
 
 #include <cstdio>
@@ -26,6 +28,7 @@ int main(int argc, char** argv) {
 #endif
 #endif
     qilin::app::report_crashes();
+    if (argc > 2 && !qilin::app::open_log(argv[2])) return 4;
     if (argc > 1 && std::strcmp(argv[1], "exception") == 0) throw std::runtime_error("the test's own exception");
     if (argc > 1 && std::strcmp(argv[1], "fault") == 0) {
 #if defined(_WIN32)
@@ -35,6 +38,6 @@ int main(int argc, char** argv) {
         return 3;
 #endif
     }
-    std::fprintf(stderr, "usage: qilin_crash_test exception|fault\n");
+    std::fprintf(stderr, "usage: qilin_crash_test exception|fault [log folder]\n");
     return 2;
 }

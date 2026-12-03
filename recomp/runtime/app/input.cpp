@@ -1,4 +1,5 @@
 #include "input.hpp"
+#include "crash.hpp"
 #include "path.hpp"
 #include "persistence.hpp"
 #include "profile.hpp"
@@ -342,7 +343,7 @@ void Input::add(SDL_JoystickID id) {
     d.joystick = SDL_OpenJoystick(id);
     if (!d.joystick) {
         const char* name = SDL_GetJoystickNameForID(id);
-        std::fprintf(stderr, "apb: couldn't open the controller %s: %s\n", name ? name : "(no name)", SDL_GetError());
+        app::log("apb: couldn't open the controller %s: %s", name ? name : "(no name)", SDL_GetError());
         return;
     }
     if (SDL_IsGamepad(id)) d.gamepad = SDL_OpenGamepad(id);

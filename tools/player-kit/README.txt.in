@@ -54,7 +54,8 @@ page.
 
 Settings and high scores are kept in %LOCALAPPDATA%\qilin\@GAME@ (the Game
 page of the menu shows the folder), with the ROM folder you chose and the
-build's cache of compiled files (build-cache).
+build's cache of compiled files (build-cache). The game's log is there too:
+@GAME@.log, and @GAME@.old.log the run before.
 
 
 Checking a wheel and performance

@@ -445,13 +445,16 @@ if(SDL3_FOUND)
     target_include_directories(qilin_player_link_check PRIVATE recomp/runtime/game)
     target_link_libraries(qilin_player_link_check PRIVATE qilin_app qilin_core qilin_video
         qilin_audio qilin_gfx qilin_board SDL3::SDL3 qilin_warnings)
-    # The crash reports (crash.hpp): an uncaught exception and a fault each leave their line.
+    # The crash reports (crash.hpp): an uncaught exception and a fault each leave their line,
+    # on stderr and in the log file (apb.log, the one before kept as apb.old.log).
     add_executable(qilin_crash_test recomp/runtime/app/crash_test.cpp)
     target_link_libraries(qilin_crash_test PRIVATE qilin_app qilin_warnings)
     add_test(NAME qilin_crash_report_exception COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=$<TARGET_FILE:qilin_crash_test>" -DMODE=exception
-        "-DEXPECT=nobody caught: the test's own exception" -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/check/crash_report.cmake")
+        "-DEXPECT=nobody caught: the test's own exception" "-DLOG_DIR=${CMAKE_CURRENT_BINARY_DIR}/crash_log_exception"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/check/crash_report.cmake")
     add_test(NAME qilin_crash_report_fault COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=$<TARGET_FILE:qilin_crash_test>" -DMODE=fault
-        "-DEXPECT=apb: crashed: (exception C0000005|signal 0B)" -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/check/crash_report.cmake")
+        "-DEXPECT=apb: crashed: (exception C0000005|signal 0B)" "-DLOG_DIR=${CMAKE_CURRENT_BINARY_DIR}/crash_log_fault"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/check/crash_report.cmake")
     # The controls on SDL's virtual joysticks: a wheel and pedals (no window or device needed).
     add_executable(qilin_input_tests recomp/runtime/app/input_tests.cpp)
     target_link_libraries(qilin_input_tests PRIVATE qilin_app qilin_warnings)

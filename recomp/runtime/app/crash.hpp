@@ -2,10 +2,32 @@
 // stderr (the launcher's run.log) saying what it was and where, before the
 // system ends the program as it would have. Toy Commander's, whose Windows
 // half is Metropolis Street Racer's.
+//
+// The game's own log (the desktops): apb.log in the data folder for this run
+// and apb.old.log for the run before, so that starting APB again after a
+// crash keeps what the crash said, and a game started without the launcher
+// leaves one too. log() writes a line to it as well as to stderr, and so do
+// the crash lines (from Toy Commander's, after Punch-Out's and Ridge Racer
+// 7's). The iPad keeps its log.txt (ios.cpp), where stderr goes there.
 #pragma once
+
+#include <cstdio>
+#include <filesystem>
 
 namespace qilin::app {
 // Once, at the start of main: Windows' unhandled-exception filter; elsewhere
 // one-shot handlers for SIGSEGV, SIGBUS, SIGILL and SIGFPE; and std::terminate's.
 void report_crashes();
+
+// Opens <folder>/apb.log, unbuffered and until the process ends (a crash
+// loses none of it); the one there before becomes apb.old.log. False, with
+// a line on stderr, if it can't be written: the log is then stderr alone.
+bool open_log(const std::filesystem::path& folder);
+// The log file, or null (not opened; the iPad).
+std::FILE* log_file();
+// A line, its newline added, to stderr and the log file.
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((format(printf, 1, 2)))
+#endif
+void log(const char* format, ...);
 } // namespace qilin::app

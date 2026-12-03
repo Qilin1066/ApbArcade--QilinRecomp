@@ -1,4 +1,5 @@
 #include "menu.hpp"
+#include "crash.hpp"
 #include "path.hpp"
 #include "persistence.hpp"
 #include <filesystem>
@@ -29,7 +30,7 @@ constexpr const char* hint_text = "F1 or Esc (controller: Back + Start): setting
 VkFormat window_format = VK_FORMAT_UNDEFINED;
 
 void check_vk(VkResult r) {
-    if (r != VK_SUCCESS) std::fprintf(stderr, "apb: Vulkan error %d in the menu\n", static_cast<int>(r));
+    if (r != VK_SUCCESS) app::log("apb: Vulkan error %d in the menu", static_cast<int>(r));
 }
 
 // A widget's label: beside it, as ImGui puts it, where the page is wide
@@ -158,7 +159,7 @@ Menu::Menu(SDL_Window* window, gfx::Renderer& renderer, Input& input, std::strin
     if (!ImGui_ImplVulkan_Init(&info)) return;
     ok_ = true;
     hint_until_ = SDL_GetTicks() + 8000;
-    std::fprintf(stderr, "apb: %s\n", hint_text);
+    app::log("apb: %s", hint_text);
     // Steering by mouse or spinner: it's captured while playing.
     SDL_SetWindowRelativeMouseMode(window_, input_.settings.steering == Steering::mouse);
 }
@@ -215,7 +216,7 @@ void Menu::set_open(bool open) {
 }
 
 void Menu::save() {
-    if (!input_.settings.save(path_)) std::fprintf(stderr, "apb: couldn't write the settings to %s\n", path_.c_str());
+    if (!input_.settings.save(path_)) app::log("apb: couldn't write the settings to %s", path_.c_str());
 }
 
 void Menu::handle(const SDL_Event& e) {
@@ -754,7 +755,7 @@ void Menu::buttons_section() {
 
 void Menu::set_fullscreen(bool fullscreen) {
     input_.settings.display.fullscreen = fullscreen;
-    if (!SDL_SetWindowFullscreen(window_, fullscreen)) std::fprintf(stderr, "apb: full screen: %s\n", SDL_GetError());
+    if (!SDL_SetWindowFullscreen(window_, fullscreen)) app::log("apb: full screen: %s", SDL_GetError());
 }
 
 void Menu::move_to_display(SDL_DisplayID display) {

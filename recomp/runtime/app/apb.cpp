@@ -43,6 +43,9 @@
 // The game stops with a message when it can't go on: control reaching code
 // the lifter never saw (which would be a bug). A crash in native code or an
 // exception nobody caught leaves a line on stderr first (crash.hpp).
+// What apb says goes to stderr (the launcher's run.log) and, on the
+// desktops, to its own log in the data folder: apb.log, and apb.old.log for
+// the run before (crash.hpp).
 
 #include "command_line.hpp"
 #include "crash.hpp"
@@ -122,7 +125,7 @@ bool parse(int argc, char** argv, Options& o) {
 }
 
 [[noreturn]] void fail(const std::string& message) {
-    std::fprintf(stderr, "apb: %s\n", message.c_str());
+    app::log("apb: %s", message.c_str());
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "APB", message.c_str(), nullptr);
     SDL_Quit();
     std::exit(1);
@@ -174,7 +177,7 @@ std::optional<std::string> pick_rom_folder(const std::string& why, const std::st
         SDL_Delay(10);
     }
     if (!pick.error.empty()) {
-        std::fprintf(stderr, "apb: no folder picker: %s\n", pick.error.c_str());
+        app::log("apb: no folder picker: %s", pick.error.c_str());
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "APB", ("No folder picker could be shown (" + pick.error +
                                  "). Give the ROM folder on the command line: apb <rom-dir>").c_str(), nullptr);
     }
@@ -223,17 +226,17 @@ const std::string& data_folder() {
         std::error_code ec;
         std::filesystem::create_directories(qilin::native_path(current), ec);
         if (ec) {
-            std::fprintf(stderr, "apb: can't create %s (%s)\n", current.c_str(), ec.message().c_str());
+            app::log("apb: can't create %s (%s)", current.c_str(), ec.message().c_str());
             return sdl_folder();
         }
         if (!old_base.empty()) {
             const std::string old = old_base + sep + "Qilin" + sep + "apb";
             std::string error;
             if (!persist::adopt_folder(old, current, &files_moved, &error)) {
-                std::fprintf(stderr, "apb: %s; the settings and high scores stay in %s\n", error.c_str(), old.c_str());
+                app::log("apb: %s; the settings and high scores stay in %s", error.c_str(), old.c_str());
                 return old + sep;
             }
-            if (files_moved) std::fprintf(stderr, "apb: moved the settings and high scores from %s to %s\n", old.c_str(), current.c_str());
+            if (files_moved) app::log("apb: moved the settings and high scores from %s to %s", old.c_str(), current.c_str());
         }
         return current + sep;
     }();
@@ -254,6 +257,9 @@ int main(int argc, char** argv) {
     const CommandLine command_line(argc, argv);
     argc = command_line.count(); argv = command_line.values();
     app::report_crashes();   // a fault or an uncaught exception says what it was (crash.hpp)
+#if !defined(QILIN_IOS)   // (iPadOS: stderr is the data folder's log.txt already, ios.cpp)
+    app::open_log(qilin::native_path(data_folder()));   // apb.log, and apb.old.log the run before
+#endif
     Options options;
     if (!parse(argc, argv, options)) {
         std::fprintf(stderr, "usage: apb [rom-dir] [--scale N] [--no-vsync] [--gpu N] [--frames N] [--mute]\n"
@@ -268,11 +274,11 @@ int main(int argc, char** argv) {
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     SDL_SetHint(SDL_HINT_APP_NAME, "APB");   // what the system's sound mixer and the like call it
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
-        std::fprintf(stderr, "apb: SDL: %s\n", SDL_GetError());
+        app::log("apb: SDL: %s", SDL_GetError());
         return 1;
     }
     if (!options.mute && !SDL_InitSubSystem(SDL_INIT_AUDIO))
-        std::fprintf(stderr, "apb: audio unavailable, will retry: %s\n", SDL_GetError());
+        app::log("apb: audio unavailable, will retry: %s", SDL_GetError());
     // The player's settings: the controls (for the input below), the display and the ROM folder.
     const std::string settings_path = pref_path("apb.ini");
     app::Settings saved;
@@ -297,7 +303,7 @@ int main(int argc, char** argv) {
     }
     if (rom_dir != saved.rom_dir) {
         saved.rom_dir = rom_dir;
-        if (!saved.save(settings_path)) std::fprintf(stderr, "apb: couldn't write the settings to %s\n", settings_path.c_str());
+        if (!saved.save(settings_path)) app::log("apb: couldn't write the settings to %s", settings_path.c_str());
     }
 
     // The window: the cabinet's monitor turned upright, scaled by a whole
@@ -320,7 +326,7 @@ int main(int argc, char** argv) {
                                           SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN);
     if (!window) fail(std::string("can't open a window: ") + SDL_GetError());
     SDL_SetWindowPosition(window, static_cast<int>(SDL_WINDOWPOS_CENTERED_DISPLAY(display)), static_cast<int>(SDL_WINDOWPOS_CENTERED_DISPLAY(display)));
-    if (saved.display.fullscreen && !SDL_SetWindowFullscreen(window, true)) std::fprintf(stderr, "apb: full screen: %s\n", SDL_GetError());
+    if (saved.display.fullscreen && !SDL_SetWindowFullscreen(window, true)) app::log("apb: full screen: %s", SDL_GetError());
     SDL_ShowWindow(window);
     SDL_SyncWindow(window);
     // Started minimised (a shortcut set to Run: Minimized): the renderer and the menu need a window with a size.
@@ -374,13 +380,13 @@ int main(int argc, char** argv) {
     // (persistence.hpp). A replay has its own EEPROM and touches neither.
     std::string restore_error;
     const auto restored = options.replay.empty() ? persist::apply_eeprom_restore(nv, &restore_error) : persist::Restore::none;
-    if (restored == persist::Restore::failed) std::fprintf(stderr, "apb: %s\n", restore_error.c_str());
+    if (restored == persist::Restore::failed) app::log("apb: %s", restore_error.c_str());
     persist::Eeprom eeprom(nv);
     const auto loaded_eeprom = options.replay.empty() ? eeprom.load(machine.eeprom()) : persist::Eeprom::Loaded::fresh;
     // (Just put back, it is a copy the list had: only what it replaced was new.)
     if (restored != persist::Restore::done && (loaded_eeprom == persist::Eeprom::Loaded::primary || loaded_eeprom == persist::Eeprom::Loaded::backup)) {
         std::string history_error;
-        if (!persist::keep_eeprom_copy(nv, machine.eeprom(), &history_error)) std::fprintf(stderr, "apb: %s\n", history_error.c_str());
+        if (!persist::keep_eeprom_copy(nv, machine.eeprom(), &history_error)) app::log("apb: %s", history_error.c_str());
     }
     movie::Reader replay;
     movie::Writer recording;
@@ -390,8 +396,8 @@ int main(int argc, char** argv) {
         replay.apply(0, machine.inputs);
     }
     if (!options.record.empty() && !recording.open(options.record, machine.eeprom(), machine.inputs)) fail(recording.error());
-    if (loaded_eeprom == persist::Eeprom::Loaded::backup) std::fprintf(stderr, "apb: recovered EEPROM from backup\n");
-    if (loaded_eeprom == persist::Eeprom::Loaded::invalid) std::fprintf(stderr, "apb: %s\n", eeprom.error().c_str());
+    if (loaded_eeprom == persist::Eeprom::Loaded::backup) app::log("apb: recovered EEPROM from backup");
+    if (loaded_eeprom == persist::Eeprom::Loaded::invalid) app::log("apb: %s", eeprom.error().c_str());
     const sys2::Graphics graphics(*set);
     sys2::Video video(graphics);
     video.profiler = profiler.get();
@@ -447,7 +453,7 @@ int main(int argc, char** argv) {
     auto report_save_failure = [&] {
         if (save_notice != eeprom.error()) {
             save_notice = eeprom.error();
-            std::fprintf(stderr, "apb: EEPROM: %s\n", save_notice.c_str());
+            app::log("apb: EEPROM: %s", save_notice.c_str());
             menu.notify("High scores could not be saved: " + save_notice);
         }
     };
@@ -455,6 +461,7 @@ int main(int argc, char** argv) {
     // The graphics device or the window's surface lost: keep the high scores
     // and the recording, and say so, before the program ends.
     gfx::set_fatal_handler([&](const std::string& message) {
+        app::log("apb: %s", message.c_str());   // (the renderer's own line is on stderr only)
         if (options.replay.empty()) (void)eeprom.save(machine.eeprom());
         if (recording.active()) (void)recording.finish(machine.frames());
         const std::string text = message + "\n\nHigh scores were saved. Start APB again; if it keeps happening, update the graphics driver.";
@@ -532,7 +539,7 @@ int main(int argc, char** argv) {
 #if defined(QILIN_IOS)
             case SDL_EVENT_WILL_ENTER_BACKGROUND:
             case SDL_EVENT_DID_ENTER_BACKGROUND:
-                if (!background) std::fprintf(stderr, "apb: the app is in the background: the game is paused\n");
+                if (!background) app::log("apb: the app is in the background: the game is paused");
                 background = true;
                 break;
             case SDL_EVENT_DID_ENTER_FOREGROUND:
@@ -541,7 +548,7 @@ int main(int argc, char** argv) {
                     int w = 0, h = 0;
                     SDL_GetWindowSizeInPixels(window, &w, &h);
                     renderer->resize_window(static_cast<std::uint32_t>(w), static_cast<std::uint32_t>(h));
-                    std::fprintf(stderr, "apb: the app is in front again: the game goes on\n");
+                    app::log("apb: the app is in front again: the game goes on");
                 }
                 background = false;
                 break;
@@ -588,7 +595,7 @@ int main(int argc, char** argv) {
             machine.advance_speech(machine.sound_time);
             if (!audio->submit(machine.sound_time)) {
                 machine.sound_sink = nullptr;
-                std::fprintf(stderr, "apb: audio stopped: %s\n", audio->error().c_str());
+                app::log("apb: audio stopped: %s", audio->error().c_str());
                 menu.notify("Audio mixer failed; restart APB");
             }
         }
@@ -612,7 +619,7 @@ int main(int argc, char** argv) {
         if (options.replay.empty() && (menu.is_open() || !input.focused()) && !eeprom.save(machine.eeprom())) report_save_failure();
         if ((menu.is_open() || !input.focused()) && audio) {
             audio->drain();
-            if (!sound->pause()) std::fprintf(stderr, "apb: audio pause: %s\n", SDL_GetError());
+            if (!sound->pause()) app::log("apb: audio pause: %s", SDL_GetError());
         }
         const bool paused = menu.is_open() || !input.focused();
         while ((menu.is_open() || !input.focused()) && !quit) {
@@ -659,7 +666,7 @@ int main(int argc, char** argv) {
                     lock_failed = true;
                     menu.speed_note = app::strf("Locking didn't hold: this display took %.1f frames a second, not %.2f. The exact speed is used.",
                                                 measured, expected);
-                    std::fprintf(stderr, "apb: %s\n", menu.speed_note.c_str());
+                    app::log("apb: %s", menu.speed_note.c_str());
                 }
                 lock_frames = 0;
                 lock_since = now;
@@ -681,12 +688,12 @@ int main(int argc, char** argv) {
     // The watchdog ran out (the game stuck): the board resets, as the
     // cabinet's does, and the game starts again; the EEPROM is kept.
     while (stop.reason == game::Stop::watchdog && !quit) {
-        std::fprintf(stderr, "apb: %s: the board resets\n", stop.detail.c_str());
+        app::log("apb: %s: the board resets", stop.detail.c_str());
         menu.notify("The game stopped responding; the board was reset, as the cabinet's watchdog does");
         machine.reset();
         stop = scheduler.run(frames_to_run);
     }
-    if (recording.active() && !recording.finish(machine.frames())) std::fprintf(stderr, "apb: %s\n", recording.error().c_str());
+    if (recording.active() && !recording.finish(machine.frames())) app::log("apb: %s", recording.error().c_str());
 
     if (options.replay.empty() && !eeprom.save(machine.eeprom())) {
         report_save_failure();
@@ -725,7 +732,7 @@ int main(int argc, char** argv) {
     sound.reset();
     machine.on_vblank = nullptr;
     menu_owner.reset();
-    if (!input.settings.save(settings_path)) std::fprintf(stderr, "apb: couldn't write the settings to %s\n", settings_path.c_str());
+    if (!input.settings.save(settings_path)) app::log("apb: couldn't write the settings to %s", settings_path.c_str());
     input_owner.reset();
     renderer.reset();
 #if defined(QILIN_IOS)
@@ -778,7 +785,7 @@ std::string rom_folder_in_documents() {
             }
         }
         if (good.size() == 1) {
-            std::fprintf(stderr, "apb: the ROMs: %s\n", qilin::utf8_path(good[0]).c_str());
+            app::log("apb: the ROMs: %s", qilin::utf8_path(good[0]).c_str());
             return qilin::utf8_path(good[0]);
         }
         std::string text;

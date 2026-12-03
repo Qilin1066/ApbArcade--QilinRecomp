@@ -95,7 +95,7 @@ The Display page has presets (*Original*, *Arcade monitor*, *Smooth*), full scre
 
 ### Settings and saves
 
-Settings go in `apb.ini` and the EEPROM (high scores, audits, the game's own settings) in `eeprom.bin`, in `%LOCALAPPDATA%\qilin\apb` on Windows, `~/Library/Application Support/qilin/apb` on macOS, and `$XDG_DATA_HOME` or `~/.local/share/qilin/apb` on Linux (on an iPad, the app's own folder in the Files app: `qilin/apb`). Files in the older `%APPDATA%\Qilin\apb` are moved across on the first run. Saves are atomic; the EEPROM is saved every five seconds, on opening the menu and on exit, with the previous save kept as `eeprom.bin.bak` and used if the primary is incomplete. The EEPROM as each of the last five starts found it is kept in `eeprom.bin.history`; the menu's Game page lists them and puts one back at the next start.
+Settings go in `apb.ini` and the EEPROM (high scores, audits, the game's own settings) in `eeprom.bin`, in `%LOCALAPPDATA%\qilin\apb` on Windows, `~/Library/Application Support/qilin/apb` on macOS, and `$XDG_DATA_HOME` or `~/.local/share/qilin/apb` on Linux (on an iPad, the app's own folder in the Files app: `qilin/apb`). Files in the older `%APPDATA%\Qilin\apb` are moved across on the first run. Saves are atomic; the EEPROM is saved every five seconds, on opening the menu and on exit, with the previous save kept as `eeprom.bin.bak` and used if the primary is incomplete. The EEPROM as each of the last five starts found it is kept in `eeprom.bin.history`; the menu's Game page lists them and puts one back at the next start. The game's log is there too (not on an iPad, which keeps `log.txt`): `apb.log` for the last run and `apb.old.log` for the one before.
 
 ### Checking real hardware
 

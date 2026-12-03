@@ -83,7 +83,8 @@ page.
 
 Settings and high scores are kept in ~/.local/share/qilin/@GAME@ (or
 $XDG_DATA_HOME/qilin/@GAME@), with the ROM folder you chose and the build's
-cache of compiled files (build-cache).
+cache of compiled files (build-cache). The game's log is there too:
+@GAME@.log, and @GAME@.old.log the run before.
 
 Checking a wheel and performance: once the game is built, start it from
 the download's folder with an input recording, performance timings and a
