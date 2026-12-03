@@ -459,7 +459,16 @@ int main(int argc, char** argv) {
                 break;
             case SDL_EVENT_WINDOW_RESTORED:
                 input.set_focused((SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0);
+                [[fallthrough]];
+            // Back from minimised, on another display, or the display's mode
+            // changed under it: a new swapchain, as for a new size.
+            case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
+            case SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED: {
+                int w = 0, h = 0;
+                if (SDL_GetWindowSizeInPixels(window, &w, &h) && w > 0 && h > 0)
+                    renderer->resize_window(static_cast<std::uint32_t>(w), static_cast<std::uint32_t>(h));
                 break;
+            }
             case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
                 renderer->resize_window(static_cast<std::uint32_t>(e.window.data1), static_cast<std::uint32_t>(e.window.data2));
                 break;
