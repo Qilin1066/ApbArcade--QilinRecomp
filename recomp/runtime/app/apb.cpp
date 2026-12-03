@@ -37,10 +37,12 @@
 // writes it and queued to SDL at 55,930 Hz, SDL resampling for the device.
 // The queue is kept between one and four frames ahead.
 //
-// The game stops with a message when it can't go on: the watchdog, or
-// control reaching code the lifter never saw (which would be a bug).
+// The game stops with a message when it can't go on: control reaching code
+// the lifter never saw (which would be a bug). A crash in native code or an
+// exception nobody caught leaves a line on stderr first (crash.hpp).
 
 #include "command_line.hpp"
+#include "crash.hpp"
 #include "game.hpp"
 #include "gfx.hpp"
 #include "input.hpp"
@@ -234,6 +236,7 @@ std::string pref_path(const char* file) { return data_folder() + file; }
 int main(int argc, char** argv) {
     const CommandLine command_line(argc, argv);
     argc = command_line.count(); argv = command_line.values();
+    app::report_crashes();   // a fault or an uncaught exception says what it was (crash.hpp)
     Options options;
     if (!parse(argc, argv, options)) {
         std::fprintf(stderr, "usage: apb [rom-dir] [--scale N] [--no-vsync] [--gpu N] [--frames N] [--mute]\n"
