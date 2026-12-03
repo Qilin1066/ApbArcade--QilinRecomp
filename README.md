@@ -81,9 +81,10 @@ tools/build-apb.sh "/path/to/APB ROMs" --run
 | Settings menu (pauses the game) | F1 or Escape | Back + Start (Start alone closes it) |
 | Menu pages | Page Up / Page Down | LB / RB |
 | Frame times (on/off) | F3 | |
+| Capture the next pictures for a bug report | F9 | |
 | Full screen (on/off) | F11 or Alt+Enter | |
 
-The settings menu has Controls, Display and Game pages. Back counts as a coin only once held for 50 ms without Start, so Back + Start doesn't drop a coin in. Switching away from the window pauses the game and its sound.
+F9 captures the next four pictures shown, with the log and the settings, in one `.tar` in `captures` in the data folder (below): send it with a bug report. The settings menu has Controls, Display and Game pages. Back counts as a coin only once held for 50 ms without Start, so Back + Start doesn't drop a coin in. Switching away from the window pauses the game and its sound.
 
 ### Wheels, pedals and spinners
 

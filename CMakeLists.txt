@@ -280,6 +280,11 @@ set(QILIN_GRAPHICS_TEST_ENV "" CACHE STRING "Extra environment for the tests tha
 if(QILIN_GRAPHICS_TEST_ENV)
     set_property(TEST qilin_gfx_tests APPEND PROPERTY ENVIRONMENT ${QILIN_GRAPHICS_TEST_ENV})
 endif()
+# F9's capture: its files, the PNG and tar writers (recomp/runtime/app/capture.cpp), read
+# back by an independent reading of each format (Ridge Racer 7's and Mario Kart: Double Dash!!'s).
+add_executable(qilin_capture_test recomp/runtime/app/capture_test.cpp recomp/runtime/app/capture.cpp)
+target_link_libraries(qilin_capture_test PRIVATE qilin_warnings)
+add_test(NAME qilin_capture_test COMMAND qilin_capture_test)
 
 # Independent chip/mixer checks from MAME's timestamped bus traffic; no ROMs.
 add_executable(qilin_audio_trace tools/audio_trace/audio_trace.cpp)
@@ -431,7 +436,7 @@ if(SDL3_FOUND)
     qilin_launcher_program(IMGUI_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui
                            LIBRARIES qilin_imgui qilin_volk SDL3::SDL3 Threads::Threads)
     # The controls (any wheel, pedals, gamepads, mice) and the settings menu.
-    add_library(qilin_app STATIC recomp/runtime/app/audio_output.cpp recomp/runtime/app/crash.cpp recomp/runtime/app/input.cpp recomp/runtime/app/menu.cpp recomp/runtime/app/moza.cpp)
+    add_library(qilin_app STATIC recomp/runtime/app/audio_output.cpp recomp/runtime/app/capture.cpp recomp/runtime/app/crash.cpp recomp/runtime/app/input.cpp recomp/runtime/app/menu.cpp recomp/runtime/app/moza.cpp)
     if(QILIN_IOS)
         target_sources(qilin_app PRIVATE recomp/runtime/app/ios.cpp)   # iPadOS: start-up, the window, the self test
     endif()

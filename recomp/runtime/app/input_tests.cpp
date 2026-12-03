@@ -232,6 +232,9 @@ int main(int argc, char** argv) {
         CHECK(app::Binding::parse(bad).empty());
     }
     CHECK(app::Binding::parse("key:4").index == 4);
+    // The program's own keys can't be bound: F9 among them (a capture for a report).
+    CHECK(app::Binding::parse("key:" + std::to_string(SDL_SCANCODE_F9)).empty());
+    CHECK(app::Binding::parse("key:" + std::to_string(SDL_SCANCODE_F11)).empty());
     CHECK(app::Binding::parse("axis:device:0:-1").value == -1);
     CHECK(app::Binding::parse("hat:device:0:8").value == SDL_HAT_LEFT);
     CHECK(input.read({app::Binding::Kind::key, {}, {}, -1, 0}) == 0);

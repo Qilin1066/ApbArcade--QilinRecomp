@@ -118,6 +118,7 @@ struct Settings : ControlSettings {
 
     bool load(const std::string& path);
     bool save(const std::string& path) const;
+    [[nodiscard]] std::string text() const;   // the file's contents, as save writes them (F9's capture has them too)
 };
 
 class Input {

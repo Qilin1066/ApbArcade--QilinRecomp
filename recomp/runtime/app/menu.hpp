@@ -2,7 +2,10 @@
 // The recomp's own settings menu, over the game (F1 or Escape, or a
 // controller's Back + Start, as in the other recomps): the controls and the
 // display. F11 or Alt+Enter switches full screen whether it's open or not;
-// F3 shows frame times.
+// F3 shows frame times. F9 captures the next frames shown for a report: the
+// pictures as PNG, the log and the settings, in one tar in the data folder's
+// captures/ (from Mario Kart: Double Dash!!'s and Ridge Racer 7's, as Toy
+// Commander has it).
 // Dear ImGui (third_party/imgui, MIT) drawn by its Vulkan backend in the
 // renderer's overlay pass, with its SDL3 backend for mouse, keys and pads.
 // While it's open the game is paused.
@@ -14,6 +17,7 @@
 #include <SDL3/SDL.h>
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -67,6 +71,16 @@ public:
     // The window to full screen (borderless, on its display) or back.
     void set_fullscreen(bool fullscreen);
 
+    // F9's capture for a report (captures/capture-<date>-<time>.tar in the
+    // data folder: the next frames as PNG, the log so far, the settings and
+    // what the program knows of the machine). The source gives the game's
+    // last picture as RGBA8, or false when there is none yet; the main loop
+    // calls frame_shown() after each new one is shown.
+    void set_frame_source(std::function<bool(std::vector<std::uint8_t>& rgba, std::uint32_t& width, std::uint32_t& height)> source) {
+        frame_source_ = std::move(source);
+    }
+    void frame_shown();
+
 private:
     void controls_tab();
     void display_tab();
@@ -78,6 +92,14 @@ private:
     void save();
     void draw_frame_times();
     void apply_scale();
+    void take_capture_frame();
+    void finish_capture();
+    // The frame times over the last 20 s (F3's, and F9's info.txt); frames 0 while there are too few.
+    struct FrameSummary {
+        double fps = 0, average_ms = 0, low1_fps = 0, low01_fps = 0, worst_ms = 0;
+        std::size_t frames = 0;
+    };
+    [[nodiscard]] FrameSummary frame_summary() const;
 
     // F3: the last 20 s of intervals between frames shown, in ms.
     static constexpr std::size_t frame_history = 1200;
@@ -108,6 +130,17 @@ private:
     std::vector<persist::EepromCopy> copies_;   // the Game page's list, read when the page first shows
     bool copies_loaded_ = false;
     std::string restore_note_;              // what choosing a copy did
+    // F9: the frames still to take, those taken (PNG), and where the capture
+    // went (shown in the hint's place, and in the open menu, until banner_until_).
+    std::function<bool(std::vector<std::uint8_t>&, std::uint32_t&, std::uint32_t&)> frame_source_;
+    unsigned frames_wanted_ = 0;
+    std::vector<std::vector<std::uint8_t>> frames_;
+    std::string banner_;
+    std::uint64_t banner_until_ = 0;
+    // When F9 was pressed, and the frames shown by then: with no new frame a
+    // second later (the game stuck), the picture as it is, once.
+    std::uint64_t capture_asked_ms_ = 0, frames_shown_ = 0, capture_asked_frame_ = 0;
+    bool capture_stuck_ = false;
 };
 
 } // namespace qilin::app

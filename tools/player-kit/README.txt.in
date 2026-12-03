@@ -51,6 +51,8 @@ picture (presets, size, a CRT look, smoothed pixel art), full screen, the
 volume. F3: frame times. F11 or Alt+Enter: full screen. Wheels: a
 direct-drive (free-turning) wheel, a mouse or a spinner; see the Controls
 page.
+F9: captures the next pictures for a bug report, with the log and the
+settings, in one file in captures (in the folder below). Send it.
 
 Settings and high scores are kept in %LOCALAPPDATA%\qilin\@GAME@ (the Game
 page of the menu shows the folder), with the ROM folder you chose and the

@@ -85,6 +85,8 @@ volume. F3: frame times. F11, Option+Return or the window's green button:
 full screen. On a Mac keyboard the F keys may need the fn key. Wheels: a
 direct-drive (free-turning) wheel, a mouse or a spinner; see the Controls
 page.
+F9 (fn+F9): captures the next pictures for a bug report, with the log and
+the settings, in one file in captures (in the folder below). Send it.
 
 Settings and high scores are kept in ~/Library/Application
 Support/qilin/@GAME@, with the ROM folder you chose, the build (work) and

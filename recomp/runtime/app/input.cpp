@@ -80,8 +80,8 @@ Binding Binding::parse(std::string_view text) {
     if (parts[0] == "key" && parts.size() == 2) {
         const auto index = num(1);
         if (!index || *index <= SDL_SCANCODE_UNKNOWN || *index >= SDL_SCANCODE_COUNT) return {};
-        switch (*index) {   // the program's own keys: Escape, F1, F2, F3, F11
-        case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_F1: case SDL_SCANCODE_F2: case SDL_SCANCODE_F3: case SDL_SCANCODE_F11: return {};
+        switch (*index) {   // the program's own keys: Escape, F1, F2, F3, F9, F11
+        case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_F1: case SDL_SCANCODE_F2: case SDL_SCANCODE_F3: case SDL_SCANCODE_F9: case SDL_SCANCODE_F11: return {};
         default: break;
         }
         b.kind = Kind::key;
@@ -265,7 +265,9 @@ bool Settings::select_profile(const std::string& guid) {
     static_cast<ControlSettings&>(*this) = it->second;
     return true;
 }
-bool Settings::save(const std::string& path) const {
+bool Settings::save(const std::string& path) const { return persist::replace(path, text()); }
+
+std::string Settings::text() const {
     std::ostringstream out;
     out << "# apb settings, written by the game's settings menu (F1).\n";
     write_controls(out, *this, "");
@@ -282,7 +284,7 @@ bool Settings::save(const std::string& path) const {
     if (steering == Steering::wheel && wheel_axis.device.size() == 32 && wheel_axis.device.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos)
         saved_profiles[wheel_axis.device] = static_cast<const ControlSettings&>(*this);
     for (const auto& [guid, profile] : saved_profiles) write_controls(out, profile, "profile." + guid + ".");
-    return out && persist::replace(path, out.str());
+    return out.str();
 }
 
 // ---- Devices ----------------------------------------------------------------
@@ -542,10 +544,11 @@ void Input::handle(const SDL_Event& e) {
         if (playing) mouse_dx_ += e.motion.xrel;
         break;
     case SDL_EVENT_KEY_DOWN:
-        // Escape, F1, F2, F3 and F11 are the program's (the menu, the test
-        // switch, frame times, full screen), never a cabinet button.
+        // Escape, F1, F2, F3, F9 and F11 are the program's (the menu, the test
+        // switch, frame times, a capture for a report, full screen), never a cabinet button.
         if (listen_ == Listen::button && !e.key.repeat && e.key.scancode != SDL_SCANCODE_ESCAPE && e.key.scancode != SDL_SCANCODE_F1 &&
-            e.key.scancode != SDL_SCANCODE_F2 && e.key.scancode != SDL_SCANCODE_F3 && e.key.scancode != SDL_SCANCODE_F11) {
+            e.key.scancode != SDL_SCANCODE_F2 && e.key.scancode != SDL_SCANCODE_F3 && e.key.scancode != SDL_SCANCODE_F9 &&
+            e.key.scancode != SDL_SCANCODE_F11) {
             heard_ = Binding{Binding::Kind::key, {}, {}, static_cast<int>(e.key.scancode), 0};
             listen_ = Listen::none;
         }

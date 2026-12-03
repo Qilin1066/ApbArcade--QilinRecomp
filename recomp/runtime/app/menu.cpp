@@ -1,4 +1,5 @@
 #include "menu.hpp"
+#include "capture.hpp"
 #include "crash.hpp"
 #include "path.hpp"
 #include "persistence.hpp"
@@ -14,7 +15,9 @@
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
+#include <ctime>
 #include <functional>
+#include <system_error>
 
 #ifndef QILIN_APP_VERSION
 #define QILIN_APP_VERSION "?"
@@ -25,6 +28,8 @@ namespace qilin::app {
 namespace {
 
 constexpr const char* hint_text = "F1 or Esc (controller: Back + Start): settings";
+constexpr std::uint64_t banner_ms = 6000;   // how long a capture's file name shows
+constexpr unsigned capture_frames = 4;      // F9: this many pictures in a row
 
 // The window's format, which ImGui's pipeline info points at for as long as it lives.
 VkFormat window_format = VK_FORMAT_UNDEFINED;
@@ -242,6 +247,10 @@ void Menu::handle(const SDL_Event& e) {
             input_.settings.display.performance_overlay = !input_.settings.display.performance_overlay;
             save();
         }
+        if (e.key.key == SDLK_F9 && ok_ && !frames_wanted_) {   // a capture of the next frames, for a report
+            frames_wanted_ = capture_frames, frames_.clear();
+            capture_asked_ms_ = SDL_GetTicks(), capture_asked_frame_ = frames_shown_;
+        }
         if (e.key.key == SDLK_F1) toggle();
         if (open_ && ok_ && (e.key.key == SDLK_PAGEUP || e.key.key == SDLK_PAGEDOWN) && listening_button_ < 0 && !ImGui::GetIO().WantTextInput)
             select_page_ = (page_ + (e.key.key == SDLK_PAGEDOWN ? 1 : 2)) % 3;
@@ -314,8 +323,19 @@ void Menu::frame(bool away) {
     }
     last_frame_ns_ = paused ? 0 : ns;   // a paused game's frames aren't the game's
     std::erase_if(notices_, [&](const Notice& n) { return n.until <= now; });
+    // F9 with the game paused under the menu: its picture, once. With the
+    // game showing no new frame a second after F9 (stuck: what a report most
+    // needs), the picture as it is, with the log so far.
+    if (ok_ && frames_wanted_ && (open_ || (now - capture_asked_ms_ > 1000 && frames_shown_ == capture_asked_frame_))) {
+        capture_stuck_ = !open_;
+        if (capture_stuck_) app::log("apb: F9: the game has shown no new frame since it was pressed: capturing the picture as it is");
+        take_capture_frame();
+        finish_capture();
+        capture_stuck_ = false;
+    }
     away = away && !open_;
-    const bool hint = !open_ && (now < hint_until_ || !notices_.empty());
+    const bool banner = now < banner_until_;
+    const bool hint = !open_ && (now < hint_until_ || !notices_.empty() || banner);
     const bool times = !open_ && !away && input_.settings.display.performance_overlay;
     if (!ok_ || (!open_ && !hint && !times && !away) || (open_ && peek_)) {
         if (drawing_) {
@@ -368,7 +388,8 @@ void Menu::frame(bool away) {
             ImGui::Begin("##hint", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs |
                                                 ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoSavedSettings);
             for (const auto& n : notices_) ImGui::TextUnformatted(n.text.c_str());
-            if (now < hint_until_) ImGui::TextUnformatted(hint_text);
+            if (banner) ImGui::TextUnformatted(banner_.c_str());   // where F9's capture went, in the hint's place
+            else if (now < hint_until_) ImGui::TextUnformatted(hint_text);
             ImGui::End();
         }
         if (times) draw_frame_times();
@@ -417,6 +438,7 @@ void Menu::frame(bool away) {
         }
         ImGui::PopTextWrapPos();
         ImGui::PopItemWidth();
+        if (banner) ImGui::TextWrapped("%s", banner_.c_str());
         ImGui::End();
     }
     ImGui::Render();
@@ -426,9 +448,95 @@ void Menu::frame(bool away) {
     }
 }
 
-// F3: how evenly frames reach the screen, top left, as in the other recomps.
+void Menu::frame_shown() {
+    ++frames_shown_;
+    if (!ok_ || !frames_wanted_) return;
+    take_capture_frame();
+    if (--frames_wanted_ == 0) finish_capture();
+}
+
+void Menu::take_capture_frame() {
+    std::vector<std::uint8_t> rgba;
+    std::uint32_t w = 0, h = 0;
+    if (frame_source_ && frame_source_(rgba, w, h) && !rgba.empty()) frames_.push_back(host::png_rgb(rgba.data(), w, h));
+}
+
+// captures/capture-<date>-<time>.tar in the data folder: the pictures, the
+// log so far, the settings, and what the program knows of the machine (from
+// Mario Kart: Double Dash!!'s and Ridge Racer 7's, as Toy Commander has it).
+void Menu::finish_capture() {
+    frames_wanted_ = 0;
+    std::fflush(nullptr);   // the log, as far as it has got
+    char stamp[32] = "unknown";
+    const std::time_t now = std::time(nullptr);
+    if (const std::tm* local = std::localtime(&now)) std::strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", local);
+    const std::filesystem::path folder = qilin::native_path(path_).parent_path();
+    const std::filesystem::path dir = folder / "captures";
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    const std::string name = std::string("capture-") + stamp;
+    const std::filesystem::path file = dir / (name + ".tar");
+    host::TarWriter tar(file);
+    for (std::size_t i = 0; i < frames_.size(); ++i)
+        tar.add(name + "/frame_" + std::to_string(i + 1) + ".png", frames_[i].data(), frames_[i].size());
+    const std::string settings = input_.settings.text();
+    tar.add(name + "/apb.ini", settings.data(), settings.size());
+#if defined(QILIN_IOS)
+    tar.add_file(name + "/log.txt", folder / "log.txt");   // (stderr, there: ios.cpp)
+#else
+    tar.add_file(name + "/apb.log", folder / "apb.log");   // (crash.hpp's open_log)
+#endif
+    std::string info = std::string("APB QilinRecomp ") + QILIN_APP_VERSION + "\n";
+    info += "graphics device: " + renderer_.device_name() + "\n";
+    const gfx::Config& c = renderer_.config();
+    info += strf("internal resolution: 1x (%u x %u, the board's own)\n", static_cast<unsigned>(c.width), static_cast<unsigned>(c.height));
+    const FrameSummary ft = frame_summary();
+    info += strf("frame times: %.1f fps (%.2f ms), 1%% low %.1f, 0.1%% low %.1f, worst %.1f ms over %u frames\n", ft.fps, ft.average_ms,
+                 ft.low1_fps, ft.low01_fps, ft.worst_ms, static_cast<unsigned>(ft.frames));
+    info += "frames captured: " + std::to_string(frames_.size()) +
+            (open_            ? " (the settings menu was open: the paused picture)\n"
+             : capture_stuck_ ? " (the game showed no new frame for a second after F9: stuck? the picture as it was)\n"
+                              : "\n");
+    info += "frames shown so far: " + std::to_string(frames_shown_) + "\n";
+    tar.add(name + "/info.txt", info.data(), info.size());
+    const bool ok = tar.close();
+    frames_.clear();
+    banner_ = ok ? "Captured for a report: " + qilin::utf8_path(file) : "The capture couldn't be written to " + qilin::utf8_path(file);
+    banner_until_ = SDL_GetTicks() + banner_ms;
+    app::log("apb: %s", banner_.c_str());
+}
+
 // The lows are the frame rates of the slowest 1% and 0.1% of frames over the
 // last 20 s.
+Menu::FrameSummary Menu::frame_summary() const {
+    FrameSummary s;
+    if (frame_count_ < 2) return s;
+    std::vector<float> sorted;
+    sorted.reserve(frame_count_);
+    double total = 0;
+    for (std::size_t i = 0; i < frame_count_; ++i) {
+        const float ms = frame_ms_[(frame_next_ + frame_history - 1 - i) % frame_history];
+        sorted.push_back(ms);
+        total += ms;
+    }
+    std::ranges::sort(sorted, std::greater<>());
+    const auto low = [&](double share) {   // the frame rate of the slowest share of frames
+        const auto n = std::max<std::size_t>(1, static_cast<std::size_t>(static_cast<double>(sorted.size()) * share));
+        double sum = 0;
+        for (std::size_t i = 0; i < n; ++i) sum += sorted[i];
+        return 1000.0 / (sum / static_cast<double>(n));
+    };
+    s.average_ms = total / static_cast<double>(frame_count_);
+    s.fps = 1000.0 / s.average_ms;
+    s.low1_fps = low(0.01);
+    s.low01_fps = low(0.001);
+    s.worst_ms = static_cast<double>(sorted.front());
+    s.frames = frame_count_;
+    return s;
+}
+
+// F3: how evenly frames reach the screen, top left, as in the other recomps
+// (frame_summary).
 void Menu::draw_frame_times() {
 #if defined(QILIN_IOS)
     const Area safe = safe_area(window_);
@@ -440,28 +548,13 @@ void Menu::draw_frame_times() {
     ImGui::SetNextWindowBgAlpha(0.55f);
     ImGui::Begin("##frame times", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs |
                                                ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoSavedSettings);
-    if (frame_count_ < 2) {
+    const FrameSummary ft = frame_summary();
+    if (ft.frames == 0) {
         ImGui::TextUnformatted("frame times: waiting for frames");
     } else {
-        std::vector<float> sorted;
-        sorted.reserve(frame_count_);
-        double total = 0;
-        for (std::size_t i = 0; i < frame_count_; ++i) {
-            const float ms = frame_ms_[(frame_next_ + frame_history - 1 - i) % frame_history];
-            sorted.push_back(ms);
-            total += ms;
-        }
-        std::ranges::sort(sorted, std::greater<>());
-        const double average = total / static_cast<double>(frame_count_);
-        const auto low = [&](double share) {   // the frame rate of the slowest share of frames
-            const auto n = std::max<std::size_t>(1, static_cast<std::size_t>(static_cast<double>(sorted.size()) * share));
-            double sum = 0;
-            for (std::size_t i = 0; i < n; ++i) sum += sorted[i];
-            return 1000.0 / (sum / static_cast<double>(n));
-        };
-        ImGui::Text("%.1f fps  %.2f ms", 1000.0 / average, average);
-        ImGui::Text("1%% low %.1f  0.1%% low %.1f", low(0.01), low(0.001));
-        ImGui::Text("worst %.1f ms", static_cast<double>(sorted.front()));
+        ImGui::Text("%.1f fps  %.2f ms", ft.fps, ft.average_ms);
+        ImGui::Text("1%% low %.1f  0.1%% low %.1f", ft.low1_fps, ft.low01_fps);
+        ImGui::Text("worst %.1f ms", ft.worst_ms);
         // The game makes 60.1 frames a second, as the cabinet did; "match the
         // display" shows each one a whole number of times.
         double hz = 0;
@@ -514,8 +607,8 @@ void Menu::controls_tab() {
         listening_button_ = -1;
         input_.configure();
     }
-    ImGui::TextDisabled("Escape, F1, F2, F3 and F11 are kept for the program.");
-    ImGui::TextDisabled("F1 or Esc (controller: Back + Start): this menu. Page Up / Page Down (controller: LB / RB): its pages. F2: the self-test switch. F3: frame times. F11 or Alt+Enter: full screen.");
+    ImGui::TextDisabled("Escape, F1, F2, F3, F9 and F11 are kept for the program.");
+    ImGui::TextDisabled("F1 or Esc (controller: Back + Start): this menu. Page Up / Page Down (controller: LB / RB): its pages. F2: the self-test switch. F3: frame times. F9: capture frames for a report. F11 or Alt+Enter: full screen.");
 }
 
 void Menu::steering_section() {

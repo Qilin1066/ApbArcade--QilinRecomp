@@ -17,6 +17,7 @@
 //   F2                 the self-test switch (on/off)
 //   F1 or Escape       the settings menu       (Back + Start; Start alone closes it)
 //   F3                 frame times (on/off)
+//   F9                 captures the next frames for a bug report (menu.hpp)
 //   F11 or Alt+Enter   full screen (on/off)
 // iPadOS and iOS (QILIN_IOS; docs/platforms.md): no command line, the ROM
 // folder found in the app's Documents, the whole screen always, and a
@@ -45,7 +46,8 @@
 // exception nobody caught leaves a line on stderr first (crash.hpp).
 // What apb says goes to stderr (the launcher's run.log) and, on the
 // desktops, to its own log in the data folder: apb.log, and apb.old.log for
-// the run before (crash.hpp).
+// the run before (crash.hpp). F9 captures the next pictures with that log
+// and the settings for a bug report (menu.hpp).
 
 #include "command_line.hpp"
 #include "crash.hpp"
@@ -402,7 +404,7 @@ int main(int argc, char** argv) {
     sys2::Video video(graphics);
     video.profiler = profiler.get();
     machine.video_sink = &video;
-    std::vector<std::uint32_t> pixels(static_cast<std::size_t>(width) * height);
+    std::vector<std::uint32_t> pixels(static_cast<std::size_t>(width) * height);   // the frame shown last (or about to be)
 
     // Sound: the board's chips, queued to the default playback device. No
     // device is not an error; the game runs silent, with a note.
@@ -428,6 +430,20 @@ int main(int argc, char** argv) {
     menu.no_vsync = !options.vsync;
     if (options.replay.empty()) menu.eeprom_path = nv;
     if (!menu.ok()) fail("the settings menu couldn't start on this window's Vulkan device");
+    // F9's pictures: the frame as it was given to the renderer, upright as
+    // shown (before the window's scaling and effect), B, G, R, A to RGBA.
+    menu.set_frame_source([&](std::vector<std::uint8_t>& rgba, std::uint32_t& w, std::uint32_t& h) {
+        w = width, h = height;
+        rgba.resize(pixels.size() * 4);
+        const auto* bgra = reinterpret_cast<const std::uint8_t*>(pixels.data());
+        for (std::size_t i = 0; i < pixels.size(); ++i) {
+            rgba[i * 4 + 0] = bgra[i * 4 + 2];
+            rgba[i * 4 + 1] = bgra[i * 4 + 1];
+            rgba[i * 4 + 2] = bgra[i * 4 + 0];
+            rgba[i * 4 + 3] = bgra[i * 4 + 3];
+        }
+        return true;
+    });
     for (const auto& d : input.devices()) menu.notify("Controller: " + d.name);
 #if defined(QILIN_IOS)
     // iPadOS: nothing on the screen plays the game.
@@ -652,6 +668,7 @@ int main(int argc, char** argv) {
             { profile::Scope measured(profiler.get(), profile::Stage::present);
               renderer->present();
               for (int i = 1; i < repeats; ++i) renderer->present_again(); }
+            menu.frame_shown();   // (F9: a capture takes it)
             const auto now = SDL_GetTicksNS();
             start = now;   // so the clock takes over smoothly if the lock ends
             paced_from = frame + 1;
@@ -681,6 +698,7 @@ int main(int argc, char** argv) {
             paced_from = frame;
         }
         { profile::Scope measured(profiler.get(), profile::Stage::present); renderer->present(); }
+        menu.frame_shown();   // (F9: a capture takes it)
     };
     const auto limit = options.frames ? options.frames : ~0ull;
     const auto frames_to_run = options.replay.empty() ? limit : std::min<std::uint64_t>(limit, replay.duration());
