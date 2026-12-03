@@ -32,9 +32,17 @@ env:
   CEREAL_REV: a56bad8bbb770ee266e930c95d37fff2a5be7fea
   CEREAL_LICENSE_SHA256: 58604a126af6a671ea390ee3d5b3e42228aa59b2858fb7af1d5b20b31739ccbb
 
+# A newer push to the same branch or pull request replaces the run before it. A run on main or of a
+# tag (a release) is in a group of its own, so none is cancelled or dropped while it waits: within
+# one group a newer run replaces a waiting one even with cancel-in-progress off.
+concurrency:
+  group: ${{ github.workflow }}-${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && github.run_id || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   package:
     runs-on: macos-15   # Apple silicon, Xcode 16
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5
         with:
@@ -45,11 +53,11 @@ jobs:
         run: |
           set -eu
           mkdir -p "$RUNNER_TEMP/tools/moltenvk" "$RUNNER_TEMP/tools/notices" && cd "$RUNNER_TEMP/tools"
-          curl -sSfL -o MoltenVK-macos.tar "https://github.com/KhronosGroup/MoltenVK/releases/download/$MOLTENVK_VERSION/MoltenVK-macos.tar"
+          curl -sSfL --retry 3 --retry-all-errors -o MoltenVK-macos.tar "https://github.com/KhronosGroup/MoltenVK/releases/download/$MOLTENVK_VERSION/MoltenVK-macos.tar"
           echo "$MOLTENVK_SHA256  MoltenVK-macos.tar" | shasum -a 256 -c
           tar xf MoltenVK-macos.tar -C moltenvk MoltenVK/LICENSE MoltenVK/MoltenVK/dynamic/dylib/macOS/libMoltenVK.dylib
           get() {  # <name> <url> <sha256>
-            curl -sSfL -o "notices/$1-LICENSE" "$2"
+            curl -sSfL --retry 3 --retry-all-errors -o "notices/$1-LICENSE" "$2"
             echo "$3  notices/$1-LICENSE" | shasum -a 256 -c
           }
           raw=https://raw.githubusercontent.com
@@ -87,6 +95,7 @@ jobs:
   check-intel:
     needs: package
     runs-on: macos-15-intel
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
@@ -104,6 +113,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [package, check-intel]
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/download-artifact@v4
         with:

@@ -9,6 +9,7 @@
 
 #include "gfx.hpp"
 #include "input.hpp"
+#include "persistence.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -57,6 +58,9 @@ public:
     std::string speed_note;
     // --no-vsync: vsync is off for this run, whatever the saved setting says.
     bool no_vsync = false;
+    // The EEPROM's file, for the Game page's list of earlier high scores
+    // (persistence.hpp); empty (a replay): no list.
+    std::string eeprom_path;
     // A line shown in the window's corner for a few seconds (a controller coming or going).
     void notify(std::string text);
 
@@ -101,6 +105,9 @@ private:
     bool measuring_ = false;                // measuring the wheel's rotation...
     float scale_ = 0.0f;                    // the content scale the style is sized for
     bool sdl_backend_ = false;              // ImGui's SDL3 backend is up (shut down even if Vulkan's never was)
+    std::vector<persist::EepromCopy> copies_;   // the Game page's list, read when the page first shows
+    bool copies_loaded_ = false;
+    std::string restore_note_;              // what choosing a copy did
 };
 
 } // namespace qilin::app

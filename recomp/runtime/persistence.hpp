@@ -5,6 +5,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace qilin::persist {
 // A unique sibling temporary file, flushed to disk and atomically renamed.
@@ -41,4 +42,26 @@ private:
     bool writable_ = true;
     std::uint64_t last_attempt_ = 0;
 };
+
+// The EEPROM's history: its five latest earlier states, in the folder
+// <eeprom>.history beside it, each named by its time. Mario Kart: Double
+// Dash!!'s save history, for a board whose one save is written every few
+// seconds: a copy is kept of the EEPROM as each run found it (before that run
+// writes anything), not of every write, and only when it differs from the
+// newest copy. A copy chosen in the menu is put back at the next start,
+// before the EEPROM is loaded: the request is one line, the copy's file
+// name, in restore-save.txt beside the EEPROM.
+struct EepromCopy {
+    std::string file;    // its name in the history folder
+    std::string label;   // its time, the computer's own: "2026-12-03 21:15:02"
+};
+bool keep_eeprom_copy(const std::string& eeprom_path, const Eeprom::Bytes& bytes, std::string* error = nullptr);
+[[nodiscard]] std::vector<EepromCopy> eeprom_copies(const std::string& eeprom_path);   // newest first
+bool request_eeprom_restore(const std::string& eeprom_path, const std::string& file, std::string* error = nullptr);
+// none: no request. done: the copy is the EEPROM now, and what was there is
+// in the history. failed: *error says why; the request is set aside as
+// restore-save.failed.txt so the next start doesn't stop at it again, and the
+// EEPROM is as it was.
+enum class Restore { none, done, failed };
+Restore apply_eeprom_restore(const std::string& eeprom_path, std::string* error = nullptr);
 } // namespace qilin::persist

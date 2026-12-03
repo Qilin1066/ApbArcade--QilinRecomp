@@ -26,6 +26,14 @@ with the board's initial state and disables EEPROM writes for that session.
 Keep copies before repairing them or moving them aside, then restart. A valid
 backup still recovers automatically when only the primary is damaged.
 
+Earlier high scores: each start keeps the EEPROM as it found it in
+`eeprom.bin.history` (named by the time, the five latest, only when it differs
+from the newest copy). The menu's Game page lists them; "Put back" writes the
+copy's name to `restore-save.txt`, and the next start puts that copy in place
+before the board reads it, keeping what it replaces in the same list. This
+also gets out of the state above, where both files are unreadable. A request
+that can't be carried out becomes `restore-save.failed.txt` and nothing changes.
+
 Windows kit updates stage `APB.exe.new` and retain `APB.exe.previous` after a
 successful replacement. The build stamp records kit contents, so an updated kit
 with the same version is rebuilt automatically.

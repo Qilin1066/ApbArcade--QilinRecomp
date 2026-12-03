@@ -858,6 +858,31 @@ void Menu::game_tab() {
     ImGui::Checkbox("Self-test switch (F2)", &input_.test_switch);
     ImGui::TextDisabled("The cabinet's test mode: its own checks and settings. Off again to play.");
 
+    if (!eeprom_path.empty()) {
+        // The EEPROM as earlier runs found it (persistence.hpp): one chosen
+        // here is put back when APB next starts, before the board reads it.
+        ImGui::SeparatorText("Earlier high scores");
+        if (!copies_loaded_ || ImGui::Button("Refresh the list")) {
+            copies_ = persist::eeprom_copies(eeprom_path);
+            copies_loaded_ = true;
+        }
+        if (copies_.empty()) ImGui::TextDisabled("None yet: a copy is kept when APB starts and the high scores have changed since the last one.");
+        else ImGui::TextDisabled("The high scores, audits and cabinet settings as APB found them at these starts (the five latest).");
+        for (std::size_t i = 0; i < copies_.size(); ++i) {
+            ImGui::PushID(static_cast<int>(i));
+            if (ImGui::Button("Put back")) {
+                std::string error;
+                restore_note_ = persist::request_eeprom_restore(eeprom_path, copies_[i].file, &error)
+                                    ? "The high scores of " + copies_[i].label + " will be put back the next time APB starts; the present ones join this list."
+                                    : error;
+            }
+            ImGui::SameLine();
+            ImGui::TextUnformatted(copies_[i].label.c_str());
+            ImGui::PopID();
+        }
+        if (!restore_note_.empty()) ImGui::TextWrapped("%s", restore_note_.c_str());
+    }
+
     ImGui::SeparatorText("About");
     ImGui::TextWrapped("APB QilinRecomp %s: a static recompilation, the game's own code compiled for this computer.", QILIN_APP_VERSION);
     ImGui::TextWrapped("APB: Atari Games, 1987. Graphics: Vulkan. Window, sound and input: SDL3 (zlib). Menu: Dear ImGui (MIT).");

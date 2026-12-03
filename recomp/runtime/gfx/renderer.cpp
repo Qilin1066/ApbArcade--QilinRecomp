@@ -61,9 +61,38 @@ std::function<void(const std::string&)>& fatal_handler() {
     return handler;
 }
 
+// A result by its name, for the log (Mario Kart: Double Dash!!'s list).
+const char* result_name(VkResult r) {
+    switch (r) {
+    case VK_SUCCESS: return "VK_SUCCESS";
+    case VK_NOT_READY: return "VK_NOT_READY";
+    case VK_TIMEOUT: return "VK_TIMEOUT";
+    case VK_INCOMPLETE: return "VK_INCOMPLETE";
+    case VK_SUBOPTIMAL_KHR: return "VK_SUBOPTIMAL_KHR";
+    case VK_ERROR_OUT_OF_HOST_MEMORY: return "VK_ERROR_OUT_OF_HOST_MEMORY";
+    case VK_ERROR_OUT_OF_DEVICE_MEMORY: return "VK_ERROR_OUT_OF_DEVICE_MEMORY";
+    case VK_ERROR_INITIALIZATION_FAILED: return "VK_ERROR_INITIALIZATION_FAILED";
+    case VK_ERROR_DEVICE_LOST: return "VK_ERROR_DEVICE_LOST";
+    case VK_ERROR_MEMORY_MAP_FAILED: return "VK_ERROR_MEMORY_MAP_FAILED";
+    case VK_ERROR_LAYER_NOT_PRESENT: return "VK_ERROR_LAYER_NOT_PRESENT";
+    case VK_ERROR_EXTENSION_NOT_PRESENT: return "VK_ERROR_EXTENSION_NOT_PRESENT";
+    case VK_ERROR_FEATURE_NOT_PRESENT: return "VK_ERROR_FEATURE_NOT_PRESENT";
+    case VK_ERROR_INCOMPATIBLE_DRIVER: return "VK_ERROR_INCOMPATIBLE_DRIVER";
+    case VK_ERROR_TOO_MANY_OBJECTS: return "VK_ERROR_TOO_MANY_OBJECTS";
+    case VK_ERROR_FORMAT_NOT_SUPPORTED: return "VK_ERROR_FORMAT_NOT_SUPPORTED";
+    case VK_ERROR_FRAGMENTED_POOL: return "VK_ERROR_FRAGMENTED_POOL";
+    case VK_ERROR_OUT_OF_POOL_MEMORY: return "VK_ERROR_OUT_OF_POOL_MEMORY";
+    case VK_ERROR_SURFACE_LOST_KHR: return "VK_ERROR_SURFACE_LOST_KHR";
+    case VK_ERROR_NATIVE_WINDOW_IN_USE_KHR: return "VK_ERROR_NATIVE_WINDOW_IN_USE_KHR";
+    case VK_ERROR_OUT_OF_DATE_KHR: return "VK_ERROR_OUT_OF_DATE_KHR";
+    case VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT: return "VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT";
+    default: return "an unknown result";
+    }
+}
+
 [[noreturn]] void fatal(const char* what, VkResult r) {
     std::fflush(stdout);
-    std::fprintf(stderr, "qilin: Vulkan: %s failed (VkResult %d)\n", what, int(r));
+    std::fprintf(stderr, "qilin: Vulkan: %s failed with %s (VkResult %d)\n", what, result_name(r), int(r));
     static bool ending = false;   // the handler's own Vulkan failure doesn't run it again
     if (!ending && fatal_handler()) {
         ending = true;
@@ -71,7 +100,7 @@ std::function<void(const std::string&)>& fatal_handler() {
                           : r == VK_ERROR_SURFACE_LOST_KHR ? "The window's graphics surface was lost."
                           : r == VK_ERROR_OUT_OF_DEVICE_MEMORY || r == VK_ERROR_OUT_OF_HOST_MEMORY ? "The graphics driver ran out of memory."
                                                                                                     : "A graphics call failed.";
-        fatal_handler()(std::string(why) + " (" + what + ", VkResult " + std::to_string(int(r)) + ")");
+        fatal_handler()(std::string(why) + " (" + what + ": " + result_name(r) + ", VkResult " + std::to_string(int(r)) + ")");
     }
     std::exit(3);
 }
@@ -149,6 +178,7 @@ public:
         config_.window_width = width;
         config_.window_height = height;
         swapchain_stale_ = true;
+        suboptimal_rebuilds_ = 0;
     }
     void set_scaling(Scaling scaling, bool smooth) override {
         config_.scaling = scaling;
@@ -213,6 +243,7 @@ private:
     VkBuffer host_buffer(VkBufferUsageFlags usage, VkDeviceSize bytes, VkDeviceMemory* memory);
     void create_swapchain();
     void destroy_swapchain();
+    void recreate_surface();                         // the window's surface was lost: a new one, and a swapchain at the next present
     void show(Target& frame);                        // draws a frame into the window and presents it
     // Draws a frame as the window's picture into an image of that size
     // (scaled, through the effect if any), leaving it in final_layout.
@@ -259,6 +290,11 @@ private:
     std::vector<VkSemaphore> rendered_;   // one per swapchain image: the blit is done, present it
     VkSemaphore acquired_ = VK_NULL_HANDLE;
     bool swapchain_stale_ = false;
+    // Rebuilds for a suboptimal swapchain since the window last changed: a
+    // few, then it is used as it is (a surface that stays suboptimal would
+    // otherwise cost a rebuild, with a wait for the GPU, every frame).
+    unsigned suboptimal_rebuilds_ = 0;
+    unsigned surfaces_lost_ = 0;   // in a row, without a present between
 
     // The effects (Config::effect): one pipeline each, drawing a triangle over the picture's rectangle.
     VkSampler sampler_ = VK_NULL_HANDLE;
@@ -570,7 +606,12 @@ bool VulkanRenderer::init(const Config& config, std::string* error) {
 
 void VulkanRenderer::create_swapchain() {
     VkSurfaceCapabilitiesKHR caps{};
-    check(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(gpu_, surface_, &caps), "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
+    VkResult asked = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(gpu_, surface_, &caps);
+    if (asked == VK_ERROR_SURFACE_LOST_KHR) {
+        recreate_surface();
+        asked = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(gpu_, surface_, &caps);
+    }
+    check(asked, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
     if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) fatal("a window that can be blitted to", VK_ERROR_FEATURE_NOT_PRESENT);
     // Colour attachment is always supported by a swapchain (the Vulkan spec requires it).
     uint32_t n = 0;
@@ -641,7 +682,9 @@ void VulkanRenderer::create_swapchain() {
     info.clipped = VK_TRUE;
     info.oldSwapchain = swapchain_;
     VkSwapchainKHR created = VK_NULL_HANDLE;
-    check(vkCreateSwapchainKHR(device_, &info, nullptr, &created), "vkCreateSwapchainKHR");
+    const VkResult made = vkCreateSwapchainKHR(device_, &info, nullptr, &created);
+    if (made == VK_ERROR_SURFACE_LOST_KHR) return recreate_surface();   // (the next present asks again)
+    check(made, "vkCreateSwapchainKHR");
     destroy_swapchain();
     swapchain_ = created;
     swapchain_format_ = chosen.format;
@@ -676,6 +719,22 @@ void VulkanRenderer::destroy_swapchain() {
     swapchain_images_.clear();
     if (swapchain_) vkDestroySwapchainKHR(device_, swapchain_, nullptr);
     swapchain_ = VK_NULL_HANDLE;
+}
+
+// The window's surface is gone (the display driver restarted, the window
+// moved to a display another adapter drives): a new one from the windowing
+// library, and a swapchain on it at the next present. As Mario Kart: Double
+// Dash!!'s host does; lost five times in a row, it ends as any lost surface did.
+void VulkanRenderer::recreate_surface() {
+    if (++surfaces_lost_ > 5 || !config_.create_surface) fatal("keeping the window's surface (it was lost again and again)", VK_ERROR_SURFACE_LOST_KHR);
+    destroy_swapchain();   // waits for the device first
+    vkDestroySurfaceKHR(instance_, surface_, nullptr);
+    surface_ = reinterpret_cast<VkSurfaceKHR>(config_.create_surface(instance_));
+    VkBool32 presents = VK_FALSE;
+    if (surface_) vkGetPhysicalDeviceSurfaceSupportKHR(gpu_, queue_family_, surface_, &presents);
+    if (!presents) fatal("making the window's surface again", VK_ERROR_SURFACE_LOST_KHR);
+    swapchain_stale_ = true;
+    std::fprintf(stderr, "qilin: Vulkan: the window's surface was lost: made again\n");
 }
 
 void VulkanRenderer::draw_picture(Target& frame, VkImage image, VkImageView view, VkExtent2D extent, VkImageLayout final_layout) {
@@ -802,13 +861,19 @@ void VulkanRenderer::show(Target& frame) {
     if (swapchain_stale_) create_swapchain();
     if (!swapchain_) return;
     uint32_t index = 0;
-    VkResult r = vkAcquireNextImageKHR(device_, swapchain_, UINT64_MAX, acquired_, VK_NULL_HANDLE, &index);
+    // Bounded: a compositor that stops releasing images (a covered window on
+    // some Wayland ones, a display asleep) drops this picture instead of
+    // stopping the game and the window's events with it.
+    constexpr uint64_t acquire_wait_ns = 250'000'000;
+    VkResult r = vkAcquireNextImageKHR(device_, swapchain_, acquire_wait_ns, acquired_, VK_NULL_HANDLE, &index);
     if (r == VK_ERROR_OUT_OF_DATE_KHR) {
         create_swapchain();
         if (!swapchain_) return;
-        r = vkAcquireNextImageKHR(device_, swapchain_, UINT64_MAX, acquired_, VK_NULL_HANDLE, &index);
+        r = vkAcquireNextImageKHR(device_, swapchain_, acquire_wait_ns, acquired_, VK_NULL_HANDLE, &index);
     }
     if (r == VK_ERROR_OUT_OF_DATE_KHR) return;   // still changing: try again next frame
+    if (r == VK_ERROR_SURFACE_LOST_KHR) return recreate_surface();
+    if (r == VK_TIMEOUT || r == VK_NOT_READY) return;   // (the semaphore wasn't signalled: nothing to undo)
     if (r != VK_SUBOPTIMAL_KHR) check(r, "vkAcquireNextImageKHR");
 
     record();
@@ -822,8 +887,15 @@ void VulkanRenderer::show(Target& frame) {
     present.pSwapchains = &swapchain_;
     present.pImageIndices = &index;
     r = vkQueuePresentKHR(queue_, &present);
-    if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) swapchain_stale_ = true;
+    if (r == VK_ERROR_OUT_OF_DATE_KHR) swapchain_stale_ = true;
+    else if (r == VK_SUBOPTIMAL_KHR) {   // (see suboptimal_rebuilds_)
+        if (suboptimal_rebuilds_ < 3) {
+            ++suboptimal_rebuilds_;
+            swapchain_stale_ = true;
+        }
+    } else if (r == VK_ERROR_SURFACE_LOST_KHR) recreate_surface();
     else check(r, "vkQueuePresentKHR");
+    if (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR) surfaces_lost_ = 0;
 }
 
 VkBuffer VulkanRenderer::host_buffer(VkBufferUsageFlags usage, VkDeviceSize bytes, VkDeviceMemory* memory) {
