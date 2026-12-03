@@ -20,9 +20,17 @@ env:
   LLVM_MINGW_CROSS_SHA256: 919380403de87dca3c581c2053230cd298af5e891286628ba0613b7fed370926
   LLVM_MINGW_WINDOWS_SHA256: 552191b5754c49a5a20723276a6fc56541ea1922c4c50b7b669022333fc1b40f
 
+# A newer push to the same branch or pull request replaces the run before it. A run on main or of a
+# tag (a release) is in a group of its own, so none is cancelled or dropped while it waits: within
+# one group a newer run replaces a waiting one even with cancel-in-progress off.
+concurrency:
+  group: ${{ github.workflow }}-${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && github.run_id || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   package:
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
         with:
@@ -35,8 +43,8 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/tools" && cd "$RUNNER_TEMP/tools"
           base=https://github.com/mstorsjo/llvm-mingw/releases/download/$LLVM_MINGW
-          curl -sSfL -o cross.tar.xz "$base/llvm-mingw-$LLVM_MINGW-ucrt-ubuntu-22.04-x86_64.tar.xz"
-          curl -sSfL -o windows.zip "$base/llvm-mingw-$LLVM_MINGW-ucrt-x86_64.zip"
+          curl -sSfL --retry 3 --retry-all-errors -o cross.tar.xz "$base/llvm-mingw-$LLVM_MINGW-ucrt-ubuntu-22.04-x86_64.tar.xz"
+          curl -sSfL --retry 3 --retry-all-errors -o windows.zip "$base/llvm-mingw-$LLVM_MINGW-ucrt-x86_64.zip"
           echo "$LLVM_MINGW_CROSS_SHA256  cross.tar.xz" | sha256sum -c
           echo "$LLVM_MINGW_WINDOWS_SHA256  windows.zip" | sha256sum -c
           mkdir cross windows
@@ -73,6 +81,7 @@ jobs:
   check:
     needs: package
     runs-on: windows-2022
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
         with:
@@ -93,6 +102,7 @@ jobs:
   # exists, else create it, and once more after a pause if that lost the race.
   release:
     needs: [package, check]
+    timeout-minutes: 30
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     steps:

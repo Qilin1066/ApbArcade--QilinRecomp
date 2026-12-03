@@ -13,6 +13,11 @@ project(ApbArcadeQilinRecomp VERSION 0.24.2 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+# No C++ modules anywhere: without this, Ninja builds scan every C++ source
+# for them with clang-scan-deps, which zig's Clang (building on a Windows PC
+# without LLVM) doesn't have, and the build stops at the first one. As Toy
+# Commander's.
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
 endif()
@@ -50,6 +55,20 @@ else()
     if(QILIN_WERROR)
         target_compile_options(qilin_warnings INTERFACE -Werror)
     endif()
+endif()
+
+# Sanitizers (GCC and Clang) for our own targets, e.g.
+# -DQILIN_SANITIZE=address,undefined: the first report stops the program
+# (CI's linux-x64-asan-ubsan job). The vendored libraries (SDL3, Dear ImGui,
+# MAME's cores, ymfm) are built without them. As Toy Commander's option, with
+# Mario Kart: Double Dash!!'s no-recover.
+set(QILIN_SANITIZE "" CACHE STRING "Sanitizers for our code, e.g. address,undefined (GCC, Clang)")
+if(QILIN_SANITIZE)
+    if(MSVC)
+        message(FATAL_ERROR "QILIN_SANITIZE is for GCC and Clang")
+    endif()
+    target_compile_options(qilin_warnings INTERFACE -fsanitize=${QILIN_SANITIZE} -fno-sanitize-recover=all -fno-omit-frame-pointer -g)
+    target_link_options(qilin_warnings INTERFACE -fsanitize=${QILIN_SANITIZE})
 endif()
 
 # Developer tools on macOS: macOS 13.3 or later (std::format).
@@ -136,6 +155,15 @@ add_test(NAME qilin_identify_unicode COMMAND "${CMAKE_COMMAND}"
     "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/identify-unicode/$<CONFIG>"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/check/identify_unicode.cmake")
 
+# The build script parses, on every machine with PowerShell: a syntax error
+# in it would otherwise be found by whoever double-clicks Play APB.bat. As
+# Mario Kart: Double Dash!!'s test.
+find_program(QILIN_POWERSHELL NAMES pwsh powershell)
+if(QILIN_POWERSHELL)
+    add_test(NAME qilin_powershell_syntax_test COMMAND ${QILIN_POWERSHELL} -NoProfile -ExecutionPolicy Bypass
+             -File ${CMAKE_CURRENT_SOURCE_DIR}/tools/check/powershell_syntax_test.ps1)
+endif()
+
 # ---- The players' launcher (tools/player-kit/launcher) ----
 # `Play APB`, the downloads' launcher: copied unchanged from
 # ToyCommander--QilinRecomp, where it is kept (its ADOPTING.md says how, and
@@ -204,6 +232,11 @@ add_executable(qilin_gfx_tests recomp/runtime/gfx/gfx_tests.cpp)
 target_link_libraries(qilin_gfx_tests PRIVATE qilin_gfx qilin_warnings)
 add_test(NAME qilin_gfx_tests COMMAND qilin_gfx_tests)
 set_tests_properties(qilin_gfx_tests PROPERTIES SKIP_RETURN_CODE 77)
+# CI's sanitizer job preloads the Vulkan driver for this test (ci.yml says why).
+set(QILIN_GRAPHICS_TEST_ENV "" CACHE STRING "Extra environment for the tests that draw (VAR=value;...)")
+if(QILIN_GRAPHICS_TEST_ENV)
+    set_property(TEST qilin_gfx_tests APPEND PROPERTY ENVIRONMENT ${QILIN_GRAPHICS_TEST_ENV})
+endif()
 
 # Independent chip/mixer checks from MAME's timestamped bus traffic; no ROMs.
 add_executable(qilin_audio_trace tools/audio_trace/audio_trace.cpp)
@@ -344,7 +377,7 @@ if(SDL3_FOUND)
     qilin_launcher_program(IMGUI_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui
                            LIBRARIES qilin_imgui qilin_volk SDL3::SDL3 Threads::Threads)
     # The controls (any wheel, pedals, gamepads, mice) and the settings menu.
-    add_library(qilin_app STATIC recomp/runtime/app/audio_output.cpp recomp/runtime/app/input.cpp recomp/runtime/app/menu.cpp recomp/runtime/app/moza.cpp)
+    add_library(qilin_app STATIC recomp/runtime/app/audio_output.cpp recomp/runtime/app/crash.cpp recomp/runtime/app/input.cpp recomp/runtime/app/menu.cpp recomp/runtime/app/moza.cpp)
     target_include_directories(qilin_app PUBLIC recomp/runtime/app)
     target_compile_definitions(qilin_app PRIVATE QILIN_APP_VERSION="${PROJECT_VERSION}")
     target_link_libraries(qilin_app PUBLIC qilin_board qilin_gfx qilin_imgui qilin_persistence qilin_input_movie qilin_profile SDL3::SDL3 PRIVATE qilin_warnings)
@@ -355,6 +388,13 @@ if(SDL3_FOUND)
     target_include_directories(qilin_player_link_check PRIVATE recomp/runtime/game)
     target_link_libraries(qilin_player_link_check PRIVATE qilin_app qilin_core qilin_video
         qilin_audio qilin_gfx qilin_board SDL3::SDL3 qilin_warnings)
+    # The crash reports (crash.hpp): an uncaught exception and a fault each leave their line.
+    add_executable(qilin_crash_test recomp/runtime/app/crash_test.cpp)
+    target_link_libraries(qilin_crash_test PRIVATE qilin_app qilin_warnings)
+    add_test(NAME qilin_crash_report_exception COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=$<TARGET_FILE:qilin_crash_test>" -DMODE=exception
+        "-DEXPECT=nobody caught: the test's own exception" -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/check/crash_report.cmake")
+    add_test(NAME qilin_crash_report_fault COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=$<TARGET_FILE:qilin_crash_test>" -DMODE=fault
+        "-DEXPECT=apb: crashed: (exception C0000005|signal 0B)" -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/check/crash_report.cmake")
     # The controls on SDL's virtual joysticks: a wheel and pedals (no window or device needed).
     add_executable(qilin_input_tests recomp/runtime/app/input_tests.cpp)
     target_link_libraries(qilin_input_tests PRIVATE qilin_app qilin_warnings)
@@ -472,10 +512,19 @@ if(QILIN_GEN_DIR AND QILIN_SOUND_GEN_DIR)
     target_link_libraries(qilin_game PUBLIC qilin_board qilin_runtime PRIVATE qilin_warnings)
     if(MSVC)
         # The lifted files are large (over a megabyte of source each): more
-        # sections than an object file holds without /bigobj; compiled in
-        # parallel; and the labels and locals every function declares, used
-        # or not, aren't worth a warning each.
-        target_compile_options(qilin_game PRIVATE /bigobj /MP /wd4102 /wd4189 /wd4101)
+        # sections than an object file holds without /bigobj; and the labels
+        # and locals every function declares, used or not, aren't worth a
+        # warning each.
+        target_compile_options(qilin_game PRIVATE /bigobj /wd4102 /wd4189 /wd4101)
+        # Under Visual Studio's own generator, compiled in parallel, at most
+        # QILIN_MSVC_MP at once (as The Simpsons: Road Rage's and Mario Kart:
+        # Double Dash!!'s builds: a bare /MP starts a compiler for every
+        # logical processor, each taking memory by the size of its file, on
+        # top of whatever else the PC is building).
+        set(QILIN_MSVC_MP 6 CACHE STRING "Lifted files MSVC compiles at once (/MP<n>)")
+        if(CMAKE_GENERATOR MATCHES "Visual Studio")
+            target_compile_options(qilin_game PRIVATE /MP${QILIN_MSVC_MP})
+        endif()
     endif()
 
     # The diagnostic MAME-scheduling mode (qilin_run --mame-scheduling): never in the player.

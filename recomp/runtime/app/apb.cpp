@@ -37,10 +37,12 @@
 // writes it and queued to SDL at 55,930 Hz, SDL resampling for the device.
 // The queue is kept between one and four frames ahead.
 //
-// The game stops with a message when it can't go on: the watchdog, or
-// control reaching code the lifter never saw (which would be a bug).
+// The game stops with a message when it can't go on: control reaching code
+// the lifter never saw (which would be a bug). A crash in native code or an
+// exception nobody caught leaves a line on stderr first (crash.hpp).
 
 #include "command_line.hpp"
+#include "crash.hpp"
 #include "game.hpp"
 #include "gfx.hpp"
 #include "input.hpp"
@@ -234,6 +236,7 @@ std::string pref_path(const char* file) { return data_folder() + file; }
 int main(int argc, char** argv) {
     const CommandLine command_line(argc, argv);
     argc = command_line.count(); argv = command_line.values();
+    app::report_crashes();   // a fault or an uncaught exception says what it was (crash.hpp)
     Options options;
     if (!parse(argc, argv, options)) {
         std::fprintf(stderr, "usage: apb [rom-dir] [--scale N] [--no-vsync] [--gpu N] [--frames N] [--mute]\n"
@@ -339,8 +342,19 @@ int main(int argc, char** argv) {
     // The board, its saved EEPROM, the video and the scheduler.
     sys2::Machine machine(set->region(rom::Region::main_cpu), set->region(rom::Region::sound_cpu));
     const std::string nv = pref_path("eeprom.bin");
+    // Earlier high scores chosen in the menu's Game page are put back first;
+    // then a copy of the EEPROM as this run finds it joins that list
+    // (persistence.hpp). A replay has its own EEPROM and touches neither.
+    std::string restore_error;
+    const auto restored = options.replay.empty() ? persist::apply_eeprom_restore(nv, &restore_error) : persist::Restore::none;
+    if (restored == persist::Restore::failed) std::fprintf(stderr, "apb: %s\n", restore_error.c_str());
     persist::Eeprom eeprom(nv);
     const auto loaded_eeprom = options.replay.empty() ? eeprom.load(machine.eeprom()) : persist::Eeprom::Loaded::fresh;
+    // (Just put back, it is a copy the list had: only what it replaced was new.)
+    if (restored != persist::Restore::done && (loaded_eeprom == persist::Eeprom::Loaded::primary || loaded_eeprom == persist::Eeprom::Loaded::backup)) {
+        std::string history_error;
+        if (!persist::keep_eeprom_copy(nv, machine.eeprom(), &history_error)) std::fprintf(stderr, "apb: %s\n", history_error.c_str());
+    }
     movie::Reader replay;
     movie::Writer recording;
     if (!options.replay.empty()) {
@@ -379,6 +393,7 @@ int main(int argc, char** argv) {
     auto menu_owner = std::make_unique<app::Menu>(window, *renderer, input, settings_path);
     app::Menu& menu = *menu_owner;
     menu.no_vsync = !options.vsync;
+    if (options.replay.empty()) menu.eeprom_path = nv;
     if (!menu.ok()) fail("the settings menu couldn't start on this window's Vulkan device");
     for (const auto& d : input.devices()) menu.notify("Controller: " + d.name);
     if (input.devices().empty()) menu.notify("No controller found yet (the keyboard works)");
@@ -386,6 +401,8 @@ int main(int argc, char** argv) {
     if (files_moved) menu.notify("Settings and high scores moved to the qilin/apb folder (Game page)");
     if (loaded_eeprom == persist::Eeprom::Loaded::backup) menu.notify("Recovered high scores and audits from the EEPROM backup");
     if (loaded_eeprom == persist::Eeprom::Loaded::invalid) menu.notify(eeprom.error());
+    if (restored == persist::Restore::done) menu.notify("The earlier high scores were put back (the ones they replaced are in the Game page's list)");
+    if (restored == persist::Restore::failed) menu.notify(restore_error);
     if (!options.replay.empty()) menu.notify(replay.interrupted() ? "Replaying validated inputs from an interrupted recording" : "Playing recorded inputs; controller input is ignored");
     if (recording.active()) menu.notify("Recording this input session");
     auto record_frame = [&](std::uint64_t frame) {
@@ -459,7 +476,16 @@ int main(int argc, char** argv) {
                 break;
             case SDL_EVENT_WINDOW_RESTORED:
                 input.set_focused((SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0);
+                [[fallthrough]];
+            // Back from minimised, on another display, or the display's mode
+            // changed under it: a new swapchain, as for a new size.
+            case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
+            case SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED: {
+                int w = 0, h = 0;
+                if (SDL_GetWindowSizeInPixels(window, &w, &h) && w > 0 && h > 0)
+                    renderer->resize_window(static_cast<std::uint32_t>(w), static_cast<std::uint32_t>(h));
                 break;
+            }
             case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
                 renderer->resize_window(static_cast<std::uint32_t>(e.window.data1), static_cast<std::uint32_t>(e.window.data2));
                 break;
