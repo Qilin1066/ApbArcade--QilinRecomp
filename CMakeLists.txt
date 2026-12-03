@@ -57,6 +57,20 @@ else()
     endif()
 endif()
 
+# Sanitizers (GCC and Clang) for our own targets, e.g.
+# -DQILIN_SANITIZE=address,undefined: the first report stops the program
+# (CI's linux-x64-asan-ubsan job). The vendored libraries (SDL3, Dear ImGui,
+# MAME's cores, ymfm) are built without them. As Toy Commander's option, with
+# Mario Kart: Double Dash!!'s no-recover.
+set(QILIN_SANITIZE "" CACHE STRING "Sanitizers for our code, e.g. address,undefined (GCC, Clang)")
+if(QILIN_SANITIZE)
+    if(MSVC)
+        message(FATAL_ERROR "QILIN_SANITIZE is for GCC and Clang")
+    endif()
+    target_compile_options(qilin_warnings INTERFACE -fsanitize=${QILIN_SANITIZE} -fno-sanitize-recover=all -fno-omit-frame-pointer -g)
+    target_link_options(qilin_warnings INTERFACE -fsanitize=${QILIN_SANITIZE})
+endif()
+
 # Developer tools on macOS: macOS 13.3 or later (std::format).
 function(qilin_tool target)
     if(APPLE)
@@ -218,6 +232,11 @@ add_executable(qilin_gfx_tests recomp/runtime/gfx/gfx_tests.cpp)
 target_link_libraries(qilin_gfx_tests PRIVATE qilin_gfx qilin_warnings)
 add_test(NAME qilin_gfx_tests COMMAND qilin_gfx_tests)
 set_tests_properties(qilin_gfx_tests PROPERTIES SKIP_RETURN_CODE 77)
+# CI's sanitizer job preloads the Vulkan driver for this test (ci.yml says why).
+set(QILIN_GRAPHICS_TEST_ENV "" CACHE STRING "Extra environment for the tests that draw (VAR=value;...)")
+if(QILIN_GRAPHICS_TEST_ENV)
+    set_property(TEST qilin_gfx_tests APPEND PROPERTY ENVIRONMENT ${QILIN_GRAPHICS_TEST_ENV})
+endif()
 
 # Independent chip/mixer checks from MAME's timestamped bus traffic; no ROMs.
 add_executable(qilin_audio_trace tools/audio_trace/audio_trace.cpp)
