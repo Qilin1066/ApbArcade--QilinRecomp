@@ -13,6 +13,11 @@ project(ApbArcadeQilinRecomp VERSION 0.24.2 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+# No C++ modules anywhere: without this, Ninja builds scan every C++ source
+# for them with clang-scan-deps, which zig's Clang (building on a Windows PC
+# without LLVM) doesn't have, and the build stops at the first one. As Toy
+# Commander's.
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
 endif()
@@ -135,6 +140,15 @@ add_test(NAME qilin_identify_unicode COMMAND "${CMAKE_COMMAND}"
     "-DQILIN=$<TARGET_FILE:qilin>"
     "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/identify-unicode/$<CONFIG>"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/check/identify_unicode.cmake")
+
+# The build script parses, on every machine with PowerShell: a syntax error
+# in it would otherwise be found by whoever double-clicks Play APB.bat. As
+# Mario Kart: Double Dash!!'s test.
+find_program(QILIN_POWERSHELL NAMES pwsh powershell)
+if(QILIN_POWERSHELL)
+    add_test(NAME qilin_powershell_syntax_test COMMAND ${QILIN_POWERSHELL} -NoProfile -ExecutionPolicy Bypass
+             -File ${CMAKE_CURRENT_SOURCE_DIR}/tools/check/powershell_syntax_test.ps1)
+endif()
 
 # ---- The players' launcher (tools/player-kit/launcher) ----
 # `Play APB`, the downloads' launcher: copied unchanged from
@@ -479,10 +493,19 @@ if(QILIN_GEN_DIR AND QILIN_SOUND_GEN_DIR)
     target_link_libraries(qilin_game PUBLIC qilin_board qilin_runtime PRIVATE qilin_warnings)
     if(MSVC)
         # The lifted files are large (over a megabyte of source each): more
-        # sections than an object file holds without /bigobj; compiled in
-        # parallel; and the labels and locals every function declares, used
-        # or not, aren't worth a warning each.
-        target_compile_options(qilin_game PRIVATE /bigobj /MP /wd4102 /wd4189 /wd4101)
+        # sections than an object file holds without /bigobj; and the labels
+        # and locals every function declares, used or not, aren't worth a
+        # warning each.
+        target_compile_options(qilin_game PRIVATE /bigobj /wd4102 /wd4189 /wd4101)
+        # Under Visual Studio's own generator, compiled in parallel, at most
+        # QILIN_MSVC_MP at once (as The Simpsons: Road Rage's and Mario Kart:
+        # Double Dash!!'s builds: a bare /MP starts a compiler for every
+        # logical processor, each taking memory by the size of its file, on
+        # top of whatever else the PC is building).
+        set(QILIN_MSVC_MP 6 CACHE STRING "Lifted files MSVC compiles at once (/MP<n>)")
+        if(CMAKE_GENERATOR MATCHES "Visual Studio")
+            target_compile_options(qilin_game PRIVATE /MP${QILIN_MSVC_MP})
+        endif()
     endif()
 
     # The diagnostic MAME-scheduling mode (qilin_run --mame-scheduling): never in the player.
