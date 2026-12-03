@@ -39,10 +39,17 @@ Each release on the [Releases page](https://github.com/Qilin1066/ApbArcade--Qili
 | Linux on x86-64 | `ApbArcade--QilinRecomp-<version>-linux-x86_64.tar.gz` | unpack it, double-click **`Play APB`** |
 | Linux on ARM64: a Raspberry Pi 4 or 5 with the 64-bit Raspberry Pi OS | `ApbArcade--QilinRecomp-<version>-linux-arm64.tar.gz` | the same |
 | macOS 14.5 or newer, Apple silicon or Intel | `ApbArcade--QilinRecomp-<version>-macos.dmg` | drag **APB.app** onto Applications and open it; the first time, allow it with *Open Anyway* in System Settings, Privacy & Security |
+| iPad or iPhone, iOS 16.3 or newer | through the Mac download | build the game on the Mac, then **Play on iPad** (below) |
 
 `Play APB` asks for your ROM folder: the 36 files of the rev 7 set (MAME's `apb`), unzipped into a folder of their own (MAME's `apb.zip` must be unzipped first). It tells you at once if a file is missing or damaged, or if the folder holds another revision or another game (`qilin identify`). The first start builds the game from your ROMs in a few minutes, with the compiler the download brings (LLVM-MinGW on Windows, zig on Linux; on a Mac, Apple's own, which the app offers to install). Then **Play** starts it, and later starts it straight away. The launcher also checks for updates, keeps a desktop shortcut or menu entry, and rebuilds only what changed after an update.
 
 Each download holds everything prebuilt except the game's own code, which is made on your computer from your own ROMs and never distributed; that is why there is no ready-made `apb`. Each README.txt says what the download holds. The launcher (`tools/player-kit/launcher/`) is the one the QilinRecomp projects share, copied unchanged from ToyCommander--QilinRecomp (its `LAUNCHER_VERSION` says which); this project gives it `kit/game.txt` (written by `tools/player-kit/games.sh`) and `qilin identify`.
+
+### On an iPad, from the Mac
+
+Once the Mac app has built the game, **Play on iPad** builds it for an iPad (or iPhone) too and installs it there with a copy of your ROM folder. It needs the full Xcode (free from the App Store), your Apple ID added in Xcode's Settings, Accounts (a free one works), and the iPad connected, trusted and in Developer Mode; the app says what is missing. With a free Apple ID the game stops opening after 7 days, and **Reinstall on iPad** signs it again without rebuilding.
+
+On the iPad the game needs **a controller** (Xbox, PlayStation or MFi, with both a Back/Share/View and a Start/Menu/Options button) or a keyboard: the cabinet's wheel, pedal and buttons are on it as in the table below, and nothing on the touch screen plays the game. Back + Start opens the settings menu, which a controller, a keyboard or a finger works. The picture is upright as on the cabinet, so it is largest with the iPad upright. Settings, high scores and `log.txt` are in the Files app under On My iPad, APB, `qilin`, `apb`; the ROM folder is beside `qilin`. Steering wheels aren't supported there. It is **untested on a real iPad** so far (CI builds the app and runs it in an iPad Simulator without ROMs): [`docs/platforms.md`](docs/platforms.md) has the design and what is still to be confirmed.
 
 ### From the source on Windows
 
@@ -88,7 +95,7 @@ The Display page has presets (*Original*, *Arcade monitor*, *Smooth*), full scre
 
 ### Settings and saves
 
-Settings go in `apb.ini` and the EEPROM (high scores, audits, the game's own settings) in `eeprom.bin`, in `%LOCALAPPDATA%\qilin\apb` on Windows, `~/Library/Application Support/qilin/apb` on macOS, and `$XDG_DATA_HOME` or `~/.local/share/qilin/apb` on Linux. Files in the older `%APPDATA%\Qilin\apb` are moved across on the first run. Saves are atomic; the EEPROM is saved every five seconds, on opening the menu and on exit, with the previous save kept as `eeprom.bin.bak` and used if the primary is incomplete. The EEPROM as each of the last five starts found it is kept in `eeprom.bin.history`; the menu's Game page lists them and puts one back at the next start.
+Settings go in `apb.ini` and the EEPROM (high scores, audits, the game's own settings) in `eeprom.bin`, in `%LOCALAPPDATA%\qilin\apb` on Windows, `~/Library/Application Support/qilin/apb` on macOS, and `$XDG_DATA_HOME` or `~/.local/share/qilin/apb` on Linux (on an iPad, the app's own folder in the Files app: `qilin/apb`). Files in the older `%APPDATA%\Qilin\apb` are moved across on the first run. Saves are atomic; the EEPROM is saved every five seconds, on opening the menu and on exit, with the previous save kept as `eeprom.bin.bak` and used if the primary is incomplete. The EEPROM as each of the last five starts found it is kept in `eeprom.bin.history`; the menu's Game page lists them and puts one back at the next start.
 
 ### Checking real hardware
 
@@ -125,7 +132,7 @@ build/apb [/path/to/roms] [--scale N] [--no-vsync] [--gpu N] [--mute]
 
 `gen/` and `gen-sound/` are gitignored: never commit them. Rev 7 needs no seeds. `--seeds FILE` is still read, for a ROM the analysis doesn't fully cover, with entries from `qilin_refrun --seeds-out`.
 
-CI builds and tests with warnings as errors on Linux x64 (GCC 14 and Clang 19), Linux ARM64 (GCC 14), macOS ARM64 and x64 (the runtime built for macOS 10.15) and Windows x64 (MSVC). The renderer test skips (exit 77) on a machine without Vulkan, but Linux CI requires it to run.
+CI builds and tests with warnings as errors on Linux x64 (GCC 14 and Clang 19), Linux ARM64 (GCC 14), macOS ARM64 and x64 (the runtime built for macOS 10.15) and Windows x64 (MSVC). The macOS download's workflow also builds the iOS kit for a device and for the Simulator, links the iPad app from each and runs it in an iPad Simulator (`tools/player-kit/check-ios-kit.sh`). The renderer test skips (exit 77) on a machine without Vulkan, but Linux CI requires it to run.
 
 ## Using it
 
