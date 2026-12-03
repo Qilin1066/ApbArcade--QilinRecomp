@@ -61,9 +61,38 @@ std::function<void(const std::string&)>& fatal_handler() {
     return handler;
 }
 
+// A result by its name, for the log (Mario Kart: Double Dash!!'s list).
+const char* result_name(VkResult r) {
+    switch (r) {
+    case VK_SUCCESS: return "VK_SUCCESS";
+    case VK_NOT_READY: return "VK_NOT_READY";
+    case VK_TIMEOUT: return "VK_TIMEOUT";
+    case VK_INCOMPLETE: return "VK_INCOMPLETE";
+    case VK_SUBOPTIMAL_KHR: return "VK_SUBOPTIMAL_KHR";
+    case VK_ERROR_OUT_OF_HOST_MEMORY: return "VK_ERROR_OUT_OF_HOST_MEMORY";
+    case VK_ERROR_OUT_OF_DEVICE_MEMORY: return "VK_ERROR_OUT_OF_DEVICE_MEMORY";
+    case VK_ERROR_INITIALIZATION_FAILED: return "VK_ERROR_INITIALIZATION_FAILED";
+    case VK_ERROR_DEVICE_LOST: return "VK_ERROR_DEVICE_LOST";
+    case VK_ERROR_MEMORY_MAP_FAILED: return "VK_ERROR_MEMORY_MAP_FAILED";
+    case VK_ERROR_LAYER_NOT_PRESENT: return "VK_ERROR_LAYER_NOT_PRESENT";
+    case VK_ERROR_EXTENSION_NOT_PRESENT: return "VK_ERROR_EXTENSION_NOT_PRESENT";
+    case VK_ERROR_FEATURE_NOT_PRESENT: return "VK_ERROR_FEATURE_NOT_PRESENT";
+    case VK_ERROR_INCOMPATIBLE_DRIVER: return "VK_ERROR_INCOMPATIBLE_DRIVER";
+    case VK_ERROR_TOO_MANY_OBJECTS: return "VK_ERROR_TOO_MANY_OBJECTS";
+    case VK_ERROR_FORMAT_NOT_SUPPORTED: return "VK_ERROR_FORMAT_NOT_SUPPORTED";
+    case VK_ERROR_FRAGMENTED_POOL: return "VK_ERROR_FRAGMENTED_POOL";
+    case VK_ERROR_OUT_OF_POOL_MEMORY: return "VK_ERROR_OUT_OF_POOL_MEMORY";
+    case VK_ERROR_SURFACE_LOST_KHR: return "VK_ERROR_SURFACE_LOST_KHR";
+    case VK_ERROR_NATIVE_WINDOW_IN_USE_KHR: return "VK_ERROR_NATIVE_WINDOW_IN_USE_KHR";
+    case VK_ERROR_OUT_OF_DATE_KHR: return "VK_ERROR_OUT_OF_DATE_KHR";
+    case VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT: return "VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT";
+    default: return "an unknown result";
+    }
+}
+
 [[noreturn]] void fatal(const char* what, VkResult r) {
     std::fflush(stdout);
-    std::fprintf(stderr, "qilin: Vulkan: %s failed (VkResult %d)\n", what, int(r));
+    std::fprintf(stderr, "qilin: Vulkan: %s failed with %s (VkResult %d)\n", what, result_name(r), int(r));
     static bool ending = false;   // the handler's own Vulkan failure doesn't run it again
     if (!ending && fatal_handler()) {
         ending = true;
@@ -71,7 +100,7 @@ std::function<void(const std::string&)>& fatal_handler() {
                           : r == VK_ERROR_SURFACE_LOST_KHR ? "The window's graphics surface was lost."
                           : r == VK_ERROR_OUT_OF_DEVICE_MEMORY || r == VK_ERROR_OUT_OF_HOST_MEMORY ? "The graphics driver ran out of memory."
                                                                                                     : "A graphics call failed.";
-        fatal_handler()(std::string(why) + " (" + what + ", VkResult " + std::to_string(int(r)) + ")");
+        fatal_handler()(std::string(why) + " (" + what + ": " + result_name(r) + ", VkResult " + std::to_string(int(r)) + ")");
     }
     std::exit(3);
 }
@@ -149,6 +178,7 @@ public:
         config_.window_width = width;
         config_.window_height = height;
         swapchain_stale_ = true;
+        suboptimal_rebuilds_ = 0;
     }
     void set_scaling(Scaling scaling, bool smooth) override {
         config_.scaling = scaling;
@@ -158,7 +188,6 @@ public:
         if (config_.vsync == vsync) return;
         config_.vsync = vsync;
         swapchain_stale_ = true;
-        suboptimal_rebuilds_ = 0;
     }
     void set_lock_to_display(bool lock) override {
         if (config_.lock_to_display == lock) return;
