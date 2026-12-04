@@ -4,6 +4,26 @@ A static recompilation of **APB — All Points Bulletin** (Atari Games, Atari Sy
 
 > **No game data is included, and none ever will be.** You need your own copy of the rev 7 ROM set (MAME's `apb`). The tools read it from a directory you give them.
 
+## Features
+
+### Picture
+
+- **Arcade-exact** — every frame the same as MAME's CPU cores give, at a small fraction of a desktop core
+- **A CRT look** — scanlines running down the screen as on the cabinet's upright monitor, with phosphor stripes; or pixel art smoothed into lines
+- **Presets** — Original (whole multiples, plain pixels), Arcade monitor and Smooth
+- **Sharp scaling** — whole multiples, fit or fill, in a window or full screen on any display
+- **Smooth pacing** — the cabinet's exact 60.1 Hz, or matched to a display near 60 Hz so every frame is shown
+
+### Play
+
+- **Direct-drive wheels** — the cabinet's free-spinning wheel from a MOZA base's physical angle or any wrapping wheel axis, with force-feedback friction and a saved setup for each wheel
+- **Any controls** — keyboard and gamepads with no setting up; pedals, spinners, mice, and any button, key or axis on any device
+- **Settings menu in the game** — F1, Esc or Back + Start, with Controls, Display and Game pages; the game pauses when you switch away
+- **High scores kept safe** — the cabinet's EEPROM saved atomically with a backup, and the last five starts' copies kept for the menu to put one back
+- **The cabinet's own switches** — coins and the self-test switch, for the game's audits and settings
+- **Windows, Linux and macOS** — on x86-64 and ARM64 (a Raspberry Pi 4 or 5 included), with a launcher that builds the game from your ROMs; and the iPad or iPhone, built and installed from the Mac
+- **Bug reports in one key** — F9 captures the next pictures, the log and the settings into one file
+
 ## Status
 
 The recompiled game runs from attract mode through credited games, with music, speech, saved high scores and a settings menu, and matches MAME's CPU cores frame for frame. It is finished; small improvements may still come.
