@@ -11,6 +11,8 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-04
+
 ### Added
 - **F9 captures the next frames for a bug report**: the next four pictures shown as PNG (upright, as the game draws them; with the settings menu open, the paused one; with the game showing no new picture for a second after F9, the picture as it is, marked as stuck), the log so far (`apb.log`), the settings (`apb.ini`) and what the program knows of the machine (`info.txt`: the version, the graphics device, the frame times, the frames captured and shown), in one `.tar` in `captures` in the data folder; where it went is shown on screen for six seconds and logged. F9 can no longer be bound to a cabinet button. From Mario Kart: Double Dash!!'s and Ridge Racer 7's, as Toy Commander has it, with their writers' test (`qilin_capture_test`; `capture.cpp` is theirs, in `recomp/runtime/app`).
 - **The game keeps a log of its own**: `apb.log` in the data folder for this run and `apb.old.log` for the run before, so starting APB again after a crash keeps what the crash said, and a game started without the launcher leaves one too. It holds what apb says on stderr (the settings, the EEPROM, sound, the watchdog's resets, a graphics failure, the message that ends the game) and the crash lines (`crash.hpp`'s `open_log` and `log`; from Toy Commander's, after Punch-Out's and Ridge Racer 7's). The renderer's own Vulkan lines stay on stderr alone; the message a graphics failure ends with is in both. The crash tests check the log has their line and the one before was kept. The iPad keeps its `log.txt`.
