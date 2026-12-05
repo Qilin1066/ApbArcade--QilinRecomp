@@ -7,6 +7,54 @@
 #include <string>
 
 namespace qilin::app {
+// How much sound to keep queued for the playback device, and how fast to
+// play it so the queue stays there; in stereo frames at the board's rate.
+// The device takes its sound a period at a time (10 ms with WASAPI, 18 to 37
+// ms with CoreAudio, PipeWire, PulseAudio or ALSA), so the queue holds a game
+// frame more than a period, and never less than two game frames. Each time the
+// device ran dry the level grows by a game frame (four at most), so a machine
+// whose frames come late settles where they no longer do; a minute without
+// running dry gives one back. The rate is a PI controller on the level: the
+// proportional part follows the jitter, the integral part learns the steady
+// difference between the game's clock and the device's (the game locked to a
+// 60 Hz display runs 0.16% slow), so the level settles on the target instead
+// of below it. Within 2% either way.
+class AudioPacer {
+public:
+    static constexpr double game_frame = 14318181.0 / 256 * 166400 / 10000000;   // 930.7 frames
+    static constexpr int max_extra = 4;
+    static constexpr double max_correction = 0.02;
+    // A new device: nothing learned.
+    void reset() { *this = AudioPacer{}; }
+    // Frames the device takes at once.
+    void set_period(double frames) { period_ = std::max(0.0, frames); }
+    [[nodiscard]] double period() const { return period_; }
+    // The level to keep, before each push, and to reach before playing.
+    [[nodiscard]] double target() const { return std::max(2 * game_frame, period_ + game_frame) + extra_ * game_frame; }
+    [[nodiscard]] int extra() const { return extra_; }
+    // The device found the queue empty: refill to a higher level.
+    void starved() { extra_ = std::min(extra_ + 1, max_extra); calm_ = 0; level_ = -1; }
+    // Playback stopped and starts again (a refill, a pause): the clock
+    // difference learned so far stays.
+    void restart() { level_ = -1; }
+    // The rate to play at while not playing yet: the learned clock difference.
+    [[nodiscard]] double resting_rate() const { return 1 + integral_; }
+    // Once a push while playing, with the frames still queued before it: the
+    // rate to play at (1 is the board's own).
+    double update(double queued) {
+        level_ = level_ < 0 ? queued : level_ + (queued - level_) * smoothing;
+        const double error = (level_ - target()) / game_frame;
+        integral_ = std::clamp(integral_ + error * ki, -max_correction, max_correction);
+        if (extra_ > 0 && ++calm_ >= calm_pushes) { --extra_; calm_ = 0; }
+        return 1 + std::clamp(error * kp + integral_, -max_correction, max_correction);
+    }
+private:
+    static constexpr double kp = 0.01, ki = kp * kp / 4, smoothing = 0.05;
+    static constexpr int calm_pushes = 3600;   // a minute of game frames
+    double period_ = 0, level_ = -1, integral_ = 0;
+    int extra_ = 0, calm_ = 0;
+};
+
 // Owned by the audio worker during play. Call pause only after draining
 // the worker, and destroy only after joining it.
 class AudioOutput {
@@ -34,12 +82,13 @@ private:
     std::atomic<State> state_{State::unavailable};
     std::atomic<bool> reopen_{false};
     std::atomic<std::uint64_t> open_attempts_{0}, starvations_{0}, submitted_frames_{0}, queue_peak_{0};
-    std::atomic<int> last_queued_{0}, frequency_ppm_{1000000};
+    std::atomic<int> last_queued_{0}, frequency_ppm_{1000000}, period_frames_{0}, target_frames_{0}, extra_frames_{0};
     std::atomic<int> volume_{100};
     int applied_volume_ = 100;   // a new stream starts at full
     Uint64 retry_at_ = 0;
     SDL_AudioStream* stream_ = nullptr;
     bool started_ = false;
     float ratio_ = 1;
+    AudioPacer pacer_;
 };
 } // namespace qilin::app

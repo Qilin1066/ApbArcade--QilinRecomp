@@ -11,6 +11,11 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 ## [Unreleased]
 
+### Fixed
+- **The sound no longer breaks up where the playback device takes it in long periods** (macOS, the iPad, Linux with PipeWire, PulseAudio or ALSA, the Raspberry Pi). SDL gives a device opened at the board's 55,930 Hz periods of 2048 frames (37 ms), but playback started, and the rate correction aimed, at two game frames (33 ms) queued: less than one period, so the device found it short. The queue now keeps a game frame more than the device's own period (never under two game frames), and APB asks for 1024-frame periods, what SDL gives a 48 kHz device (`SDL_AUDIO_DEVICE_SAMPLE_FRAMES` still chooses). `recomp/runtime/app/audio_output.*`, `AudioPacer`.
+- **The rate correction settles on its level instead of below it.** It corrected only in proportion to the level's distance from the target, so a game running slower than the device (locked to a 60 Hz display, 0.16%; a machine that can't keep up) held the queue under the target, and anything over 0.6% slower emptied it. It now also learns the steady clock difference, within 2% either way, and keeps it over a pause.
+- **A queue the device ran dry is noticed.** SDL keeps a few frames back for its resampler, so the queue never read empty and the refill after starving never happened: playback carried on a frame at a time with gaps, and the reports counted no starvations. Below 16 frames now counts; playback refills, to a game frame more each time (four at most, one given back after a minute without), and the reports give the device's period, the target and how much it was raised.
+
 ## [0.25.0] - 2026-12-04
 
 ### Added

@@ -49,12 +49,102 @@ void frame(qilin::app::Input& input, qilin::sys2::Inputs& in) {
     input.apply(in);
 }
 
+// A playback device fed by AudioPacer, as AudioOutput feeds one: a game
+// frame of sound pushed each game frame (every seventh one `late` ms late), the
+// device taking `period` frames at a time at its own clock, `fast` faster
+// than the game's. Counts the times it found too little.
+struct PacedDevice {
+    int short_pulls = 0, refills = 0, late_short_pulls = 0;
+    double level_sum = 0, rate_sum = 0;
+    int measured = 0;
+    double min_after_settling = 1e9;
+};
+PacedDevice run_paced(double period, double fast, double seconds, double late = 12) {
+    using qilin::app::AudioPacer;
+    AudioPacer pacer;
+    pacer.set_period(period);
+    PacedDevice d;
+    const double frame_ms = 166400 / 10e6 * 1000, pull_ms = period / (14318181.0 / 256) * 1000 / (1 + fast);
+    double queued = 0, rate = 1, next_pull = 0;
+    bool playing = false;
+    const int pushes = static_cast<int>(seconds * 1000 / frame_ms);
+    for (int n = 0; n < pushes; ++n) {
+        const double at = n * frame_ms + (n % 7 == 3 ? late : 0.0);
+        while (playing && next_pull <= at) {
+            const double want = period * rate;
+            if (queued < want) { ++d.short_pulls; d.late_short_pulls += n * frame_ms > seconds * 500; queued = 0; }
+            else queued -= want;
+            next_pull += pull_ms;
+        }
+        if (playing && queued < 16) { ++d.refills; pacer.starved(); playing = false; }
+        const double before = queued;
+        queued += AudioPacer::game_frame;
+        if (!playing) {
+            pacer.restart();
+            rate = pacer.resting_rate();
+            if (before >= pacer.target()) { playing = true; next_pull = at + pull_ms / 2; }
+            continue;
+        }
+        rate = pacer.update(before);
+        if (n * frame_ms > seconds * 500) {   // the second half
+            d.level_sum += before; d.rate_sum += rate; ++d.measured;
+            d.min_after_settling = std::min(d.min_after_settling, before);
+        }
+    }
+    return d;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     (void)argc;
     (void)argv;
     using namespace qilin;
+    // The playback queue's level and rate (AudioPacer): two game frames at
+    // least, a game frame more than the device's period, a game frame more
+    // for each time it ran dry (four at most, given back after a minute).
+    {
+        app::AudioPacer pacer;
+        const double f = app::AudioPacer::game_frame;
+        CHECK(std::abs(f - 930.68) < 0.01);
+        CHECK(pacer.target() == 2 * f);
+        pacer.set_period(2048);
+        CHECK(pacer.target() == 2048 + f);
+        for (int i = 0; i < 6; ++i) pacer.starved();
+        CHECK(pacer.extra() == 4 && pacer.target() == 2048 + 5 * f);
+        for (int i = 0; i < 3600; ++i) (void)pacer.update(pacer.target());
+        CHECK(pacer.extra() == 3);
+        // Far below the target, it plays at most 2% slow; far above, 2% fast.
+        for (int i = 0; i < 2000; ++i) CHECK(pacer.update(0) >= 0.98);
+        CHECK(pacer.update(0) < 0.9801 && pacer.resting_rate() >= 0.98);
+        pacer.reset();
+        CHECK(pacer.target() == 2 * f && pacer.resting_rate() == 1);
+        for (int i = 0; i < 2000; ++i) CHECK(pacer.update(20 * f) <= 1.02);
+        CHECK(pacer.update(20 * f) > 1.0199);
+    }
+    // Against devices that take 10, 18 and 37 ms at a time, with clocks 1% or
+    // 0.16% (the game locked to a 60 Hz display) faster than the game's, or 1%
+    // slower: once the queue is full the device never finds it short, the
+    // level settles on the target, and the rate on the clock difference.
+    for (const double period : {559.3, 1024.0, 2048.0})
+        for (const double fast : {0.01, 0.0016, 0.0, -0.01}) {
+            const auto d = run_paced(period, fast, 120);
+            app::AudioPacer pacer;
+            pacer.set_period(period);
+            const double level = d.level_sum / d.measured, rate = d.rate_sum / d.measured;
+            if (d.short_pulls != 0 || d.refills != 0 || std::abs(level - pacer.target()) > 0.2 * app::AudioPacer::game_frame ||
+                std::abs(rate * (1 + fast) - 1) > 0.0005 || d.min_after_settling < 0.5 * app::AudioPacer::game_frame) {
+                std::fprintf(stderr, "paced device %.0f frames, %+.2f%%: %d short, %d refills, level %.0f (target %.0f, min %.0f), rate %.5f\n",
+                             period, fast * 100, d.short_pulls, d.refills, level, pacer.target(), d.min_after_settling, rate);
+                ++failures;
+            }
+        }
+    // A machine whose frames come too late for the level: it runs dry, and
+    // settles higher, where it doesn't any more.
+    {
+        const auto d = run_paced(1024, 0.0016, 50, 45);
+        CHECK(d.refills >= 1 && d.refills <= app::AudioPacer::max_extra && d.late_short_pulls == 0);
+    }
     if (!SDL_Init(SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD | SDL_INIT_EVENTS)) {
         std::fprintf(stderr, "SDL: %s\n", SDL_GetError());
         return 1;
@@ -640,11 +730,16 @@ int main(int argc, char** argv) {
         CHECK(output.pause());
         CHECK(output.state() == app::AudioOutput::State::buffering);
         output.request_reopen();   // the same path as a device reconnect event
+        // It plays once the target (a game frame more than the device's
+        // 1024-frame period) is queued before a push: the fourth.
         for (int i = 0; i < 3; ++i) CHECK(output.push(pcm));
+        CHECK(output.state() == app::AudioOutput::State::buffering);
+        CHECK(output.push(pcm));
         CHECK(output.ok() && output.state() == app::AudioOutput::State::playing);
         const auto audio_report = output.diagnostics();
         CHECK(audio_report.find("Audio open attempts: 3\n") != std::string::npos);
-        CHECK(audio_report.find("Audio submitted stereo frames: 21436\n") != std::string::npos);
+        CHECK(audio_report.find("Audio device period / queue target source frames: 1024 / 1954\n") != std::string::npos);
+        CHECK(audio_report.find("Audio submitted stereo frames: 22368\n") != std::string::npos);
         CHECK(output.pause());
     }
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
