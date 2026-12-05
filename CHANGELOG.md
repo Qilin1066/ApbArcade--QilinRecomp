@@ -13,6 +13,7 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 ### Changed
 - The CPU renderer writes full playfield tiles eight pixels at a time, with partial tiles handled at the screen edges.
+- The CPU renderer decodes a playfield cell once for all visible scanlines in its tile row.
 
 ## [0.25.1] - 2026-12-05
 

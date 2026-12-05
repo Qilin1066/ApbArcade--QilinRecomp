@@ -69,14 +69,15 @@ void render(const RenderView& view, const Graphics& graphics, Frame& frame, int 
         return index < 0x1000 ? pages[1][index] : pages[2][index & 0xfff];
     };
 
-    // Only scrolling can clip a tile. Keep the interior loop at eight
-    // pixels per tile so the compiler can widen its palette-index writes.
+    // Look up a playfield cell once for the visible part of its tile row.
+    // Keep the interior loop at eight pixels so its writes can be widened.
     static_assert(W % 8 == 0);
     const int left_offset = sx & 7;
     const int left_pixels = left_offset ? 8 - left_offset : 0;
     const int right_edge = W - left_offset;
-    for (int y = first; y <= last; ++y) {
+    for (int y = first; y <= last;) {
         const int ty = (y + sy) & 511;
+        const int rows = std::min(8 - (ty & 7), last - y + 1);
         std::uint16_t* out = &frame.pens[static_cast<std::size_t>(y) * W];
         auto draw_tile = [&](int x, int from, int count) {
             const int tx = (x + sx) & 1023;
@@ -84,11 +85,15 @@ void render(const RenderView& view, const Graphics& graphics, Frame& frame, int 
             const unsigned code = (banks[(data >> 10) & 1] << 10) | (data & 0x3ff);
             const auto base = static_cast<std::uint16_t>(128 + ((data >> 11) & 7) * 16);
             const std::uint8_t* pixels = graphics.tile(code) + (ty & 7) * 8 + from;
-            for (int i = 0; i < count; ++i) out[x + i] = static_cast<std::uint16_t>(base + pixels[i]);
+            for (int r = 0; r < rows; ++r) {
+                for (int i = 0; i < count; ++i)
+                    out[r * W + x + i] = static_cast<std::uint16_t>(base + pixels[r * 8 + i]);
+            }
         };
         if (left_pixels) draw_tile(0, left_offset, left_pixels);
         for (int x = left_pixels; x < right_edge; x += 8) draw_tile(x, 0, 8);
         if (left_offset) draw_tile(right_edge, 0, left_offset);
+        y += rows;
     }
 
     // Motion objects into their own bitmap (0xFFFF: nothing), as atarimo.cpp

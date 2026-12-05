@@ -711,7 +711,8 @@ void test_video() {
     CHECK(frame->pens[5] == 128 + 14 && frame->pens[0] == 128 && frame->pens[8 * sys2::Frame::width] == 128 + 14);
 
     // Check both clipped tiles and the full tiles for every scroll alignment.
-    // This view wraps horizontally and crosses between playfield RAM pages.
+    // This view wraps horizontally, crosses between playfield RAM pages,
+    // and starts and ends inside tile rows.
     sys2::VideoPages pages{};
     std::fill_n(pages[0].begin(), 0xc00, std::uint16_t{2}); // blank character
     for (unsigned i = 0; i < 0x1000; ++i) {
@@ -720,9 +721,12 @@ void test_video() {
     }
     bool playfield_matches = true;
     for (int sx = 1016; sx < 1024; ++sx) {
-        constexpr int sy = 254;
-        sys2::render(sys2::RenderView{pages, sx, sy, {0, 0}}, g, *frame, 0, 8);
-        for (int y = 0; y <= 8; ++y) {
+        constexpr int sy = 253, first = 1, last = 12;
+        frame->pens.fill(0xffff);
+        sys2::render(sys2::RenderView{pages, sx, sy, {0, 0}}, g, *frame, first, last);
+        CHECK(frame->pens[first * sys2::Frame::width - 1] == 0xffff);
+        CHECK(frame->pens[(last + 1) * sys2::Frame::width] == 0xffff);
+        for (int y = first; y <= last; ++y) {
             const int ty = y + sy;
             for (int x = 0; x < static_cast<int>(sys2::Frame::width); ++x) {
                 const int tx = (x + sx) & 1023;
