@@ -710,6 +710,31 @@ void test_video() {
     sys2::render(m, g, *frame, 0, 0);
     CHECK(frame->pens[5] == 128 + 14 && frame->pens[0] == 128 && frame->pens[8 * sys2::Frame::width] == 128 + 14);
 
+    // Check both clipped tiles and the full tiles for every scroll alignment.
+    // This view wraps horizontally and crosses between playfield RAM pages.
+    sys2::VideoPages pages{};
+    std::fill_n(pages[0].begin(), 0xc00, std::uint16_t{2}); // blank character
+    for (unsigned i = 0; i < 0x1000; ++i) {
+        pages[1][i] = static_cast<std::uint16_t>((i & 1) | ((i & 7) << 11));
+        pages[2][i] = static_cast<std::uint16_t>((~i & 1) | ((~i & 7) << 11));
+    }
+    bool playfield_matches = true;
+    for (int sx = 1016; sx < 1024; ++sx) {
+        constexpr int sy = 254;
+        sys2::render(sys2::RenderView{pages, sx, sy, {0, 0}}, g, *frame, 0, 8);
+        for (int y = 0; y <= 8; ++y) {
+            const int ty = y + sy;
+            for (int x = 0; x < static_cast<int>(sys2::Frame::width); ++x) {
+                const int tx = (x + sx) & 1023;
+                const int index = (ty / 8) * 128 + tx / 8;
+                const auto tile = pages[1 + (index >> 12)][index & 0xfff];
+                const int expected = 128 + ((tile >> 11) & 7) * 16 + g.tile(tile & 1)[(ty & 7) * 8 + (tx & 7)];
+                playfield_matches &= frame->pens[y * sys2::Frame::width + x] == expected;
+            }
+        }
+    }
+    CHECK(playfield_matches);
+
     // The two colour conversions agree, rotation included.
     frame->pens[3] = 200;
     m.main_write16(0x1000 + 200 * 2, 0xf84f);   // RRRRGGGGBBBBIIII: a bright red-orange
