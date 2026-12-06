@@ -12,7 +12,7 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 ## [Unreleased]
 
 ### Changed
-- The CPU renderer writes full playfield tiles eight pixels at a time, with partial tiles handled at the screen edges.
+- The CPU renderer widens eight playfield pens at a time with SSE2 or AArch64 Neon. It clips partial tiles at the screen edges.
 - The CPU renderer decodes a playfield cell once for all visible scanlines in its tile row.
 - The CPU renderer reads each alphanumeric cell once per tile row and draws only its visible character rows within the current raster band.
 

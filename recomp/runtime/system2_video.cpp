@@ -4,6 +4,12 @@
 #include <bit>
 #include <cstring>
 
+#if defined(__SSE2__) || defined(_M_X64)
+#include <emmintrin.h>
+#elif defined(__aarch64__) || defined(_M_ARM64)
+#include <arm_neon.h>
+#endif
+
 namespace qilin::sys2 {
 
 namespace {
@@ -80,20 +86,33 @@ void render(const RenderView& view, const Graphics& graphics, Frame& frame, int 
         const int ty = (y + sy) & 511;
         const int rows = std::min(8 - (ty & 7), last - y + 1);
         std::uint16_t* out = &frame.pens[static_cast<std::size_t>(y) * W];
-        auto draw_tile = [&](int x, int from, int count) {
+        auto draw_tile = [&]<bool Full>(int x, int from, int count) {
             const int tx = (x + sx) & 1023;
             const std::uint16_t data = playfield_data(tx, ty);
             const unsigned code = (banks[(data >> 10) & 1] << 10) | (data & 0x3ff);
             const auto base = static_cast<std::uint16_t>(128 + ((data >> 11) & 7) * 16);
             const std::uint8_t* pixels = graphics.tile(code) + (ty & 7) * 8 + from;
             for (int r = 0; r < rows; ++r) {
-                for (int i = 0; i < count; ++i)
-                    out[r * W + x + i] = static_cast<std::uint16_t>(base + pixels[r * 8 + i]);
+                const std::uint8_t* src = pixels + r * 8;
+                std::uint16_t* dst = out + r * W + x;
+                if constexpr (Full) {
+#if defined(__SSE2__) || defined(_M_X64)
+                    const __m128i pens = _mm_loadl_epi64(reinterpret_cast<const __m128i*>(src));
+                    const __m128i indices = _mm_unpacklo_epi8(pens, _mm_setzero_si128());
+                    _mm_storeu_si128(reinterpret_cast<__m128i*>(dst), _mm_add_epi16(indices, _mm_set1_epi16(static_cast<short>(base))));
+#elif defined(__aarch64__) || defined(_M_ARM64)
+                    vst1q_u16(dst, vaddq_u16(vmovl_u8(vld1_u8(src)), vdupq_n_u16(base)));
+#else
+                    for (int i = 0; i < 8; ++i) dst[i] = static_cast<std::uint16_t>(base + src[i]);
+#endif
+                } else {
+                    for (int i = 0; i < count; ++i) dst[i] = static_cast<std::uint16_t>(base + src[i]);
+                }
             }
         };
-        if (left_pixels) draw_tile(0, left_offset, left_pixels);
-        for (int x = left_pixels; x < right_edge; x += 8) draw_tile(x, 0, 8);
-        if (left_offset) draw_tile(right_edge, 0, left_offset);
+        if (left_pixels) draw_tile.operator()<false>(0, left_offset, left_pixels);
+        for (int x = left_pixels; x < right_edge; x += 8) draw_tile.operator()<true>(x, 0, 8);
+        if (left_offset) draw_tile.operator()<false>(right_edge, 0, left_offset);
         y += rows;
     }
 
