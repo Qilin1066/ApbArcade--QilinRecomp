@@ -1,6 +1,7 @@
 #include "system2_video.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 
 namespace qilin::sys2 {
@@ -170,19 +171,30 @@ void render(const RenderView& view, const Graphics& graphics, Frame& frame, int 
         }
     }
 
-    // Alphanumerics on top, pen 0 transparent; rows with nothing visible skipped.
-    for (int y = first; y <= last; ++y) {
-        const std::uint16_t* cells = &pages[0][(y >> 3) * 64];
-        std::uint16_t* out = &frame.pens[static_cast<std::size_t>(y) * W];
-        const unsigned r = static_cast<unsigned>(y & 7);
+    // A character cell keeps its code and colour for up to eight scanlines.
+    // Intersect its visible rows with this band's portion of the cell.
+    for (int y = first; y <= last;) {
+        const int top = y & ~7;
+        const int end = std::min(top + 8, last + 1);
+        const unsigned visible_rows = ((1u << (end - top)) - 1) & ~((1u << (y - top)) - 1);
+        const std::uint16_t* cells = &pages[0][(top >> 3) * 64];
+        std::uint16_t* out = &frame.pens[static_cast<std::size_t>(top) * W];
         for (int c = 0; c < 64; ++c) {
             const std::uint16_t data = cells[c];
-            if (!(graphics.character_rows(data & 0x3ffu) >> r & 1)) continue;
-            const std::uint8_t* pixels = graphics.character(data & 0x3ffu) + r * 8;
+            const unsigned code = data & 0x3ffu;
+            unsigned rows = graphics.character_rows(code) & visible_rows;
+            if (!rows) continue;
+            const std::uint8_t* pixels = graphics.character(code);
             const auto base = static_cast<std::uint16_t>(64 + ((data >> 13) & 7) * 4);
-            for (int i = 0; i < 8; ++i)
-                if (pixels[i]) out[c * 8 + i] = static_cast<std::uint16_t>(base + pixels[i]);
+            for (; rows; rows &= rows - 1) {
+                const int r = std::countr_zero(rows);
+                const std::uint8_t* src = pixels + r * 8;
+                std::uint16_t* dst = out + r * W + c * 8;
+                for (int i = 0; i < 8; ++i)
+                    if (src[i]) dst[i] = static_cast<std::uint16_t>(base + src[i]);
+            }
         }
+        y = end;
     }
 }
 

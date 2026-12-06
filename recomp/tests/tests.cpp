@@ -739,6 +739,21 @@ void test_video() {
     }
     CHECK(playfield_matches);
 
+    // Alpha cells on either side of a band boundary have distinct palettes.
+    // A band that starts and ends partway through a row clips its masks.
+    pages[1].fill(0);
+    pages[2].fill(0);
+    pages[0][0] = (3 << 13) | 1;
+    pages[0][1] = 5 << 13;
+    pages[0][64] = (2 << 13) | 1;
+    pages[0][65] = 6 << 13;
+    frame->pens.fill(0xffff);
+    constexpr unsigned width = sys2::Frame::width;
+    sys2::render(sys2::RenderView{pages, 0, 0, {0, 0}}, g, *frame, 1, 8);
+    CHECK(frame->pens[0] == 0xffff && frame->pens[9 * width + 8] == 0xffff);
+    CHECK(frame->pens[width] == 128 && frame->pens[width + 8] == 64 + 5 * 4 + 1);
+    CHECK(frame->pens[8 * width] == 64 + 2 * 4 + 2 && frame->pens[8 * width + 8] == 128 + 14);
+
     // The two colour conversions agree, rotation included.
     frame->pens[3] = 200;
     m.main_write16(0x1000 + 200 * 2, 0xf84f);   // RRRRGGGGBBBBIIII: a bright red-orange
