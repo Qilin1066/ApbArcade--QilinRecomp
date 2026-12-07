@@ -23,6 +23,9 @@ private:
 };
 class Writer {
 public:
+    Writer() = default;
+    Writer(const Writer&) = delete;
+    Writer& operator=(const Writer&) = delete;
     ~Writer();
     bool open(const std::string& path, const std::array<std::uint8_t, 512>& eeprom, const sys2::Inputs& initial);
     bool frame(std::uint64_t number, const sys2::Inputs& input);

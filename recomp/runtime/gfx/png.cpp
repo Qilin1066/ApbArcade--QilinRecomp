@@ -1,6 +1,8 @@
 // A minimal PNG writer: 8-bit RGBA, zlib "stored" blocks (no compression),
 // for saving frames in tests and from qilin_run. No dependencies.
 #include <algorithm>
+#include <array>
+#include <limits>
 #include <cstddef>
 #include <cstdio>
 
@@ -11,16 +13,15 @@ namespace qilin::gfx {
 namespace {
 
 uint32_t crc32(const uint8_t* p, size_t n, uint32_t crc = 0xFFFFFFFFu) {
-    static uint32_t table[256];
-    static bool ready = false;
-    if (!ready) {
-        for (uint32_t i = 0; i < 256; ++i) {
+    static constexpr auto table = [] {
+        std::array<uint32_t, 256> values{};
+        for (uint32_t i = 0; i < values.size(); ++i) {
             uint32_t c = i;
             for (int k = 0; k < 8; ++k) c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
-            table[i] = c;
+            values[i] = c;
         }
-        ready = true;
-    }
+        return values;
+    }();
     for (size_t i = 0; i < n; ++i) crc = table[(crc ^ p[i]) & 0xFF] ^ (crc >> 8);
     return crc;
 }
@@ -40,10 +41,13 @@ void chunk(std::vector<uint8_t>& out, const char* type, const std::vector<uint8_
 }  // namespace
 
 bool write_png(const std::string& path, const Image& image) {
-    if (image.width == 0 || image.height == 0 || image.rgba.size() != size_t(image.width) * image.height * 4) return false;
+    // PNG dimensions are positive 31-bit values. Check arithmetic before comparing byte counts.
+    if (image.width == 0 || image.height == 0 || image.width > 0x7FFFFFFFu || image.height > 0x7FFFFFFFu ||
+        image.width > (std::numeric_limits<size_t>::max() - 1) / 4) return false;
+    const size_t row = size_t(image.width) * 4;
+    if (image.height > std::numeric_limits<size_t>::max() / (row + 1) || image.rgba.size() != row * image.height) return false;
     // Raw scanlines: a filter byte (0, none) before each row.
     std::vector<uint8_t> raw;
-    const size_t row = size_t(image.width) * 4;
     raw.reserve((row + 1) * image.height);
     for (uint32_t y = 0; y < image.height; ++y) {
         raw.push_back(0);

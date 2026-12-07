@@ -35,6 +35,8 @@
 #include "game.hpp"
 #include "mame_mode.hpp"
 #include "romset.hpp"
+#include "command_line.hpp"
+#include "tool_files.hpp"
 #include "system2_machine.hpp"
 
 #include <algorithm>
@@ -51,6 +53,9 @@
 #include <string_view>
 
 int main(int argc, char** argv) {
+    const qilin::CommandLine command_line(argc, argv);
+    argc = command_line.count();
+    argv = command_line.values();
     using namespace qilin;
     if (argc < 2) {
         std::print(stderr, "usage: qilin_run <rom-dir> [--frames N] [--record FILE.qir | --replay FILE.qir]\n"
@@ -124,7 +129,7 @@ int main(int argc, char** argv) {
     }
     auto profiler = profile_path.empty() ? nullptr : std::make_unique<profile::Profiler>();
     capture.profiler = profiler.get();
-    const auto set = rom::RomSet::load(argv[1]);
+    const auto set = rom::RomSet::load(native_path(argv[1]));
     if (!set) {
         std::print(stderr, "qilin_run: {}\n", set.error());
         return 1;
@@ -136,7 +141,7 @@ int main(int argc, char** argv) {
     // --io-trace FILE: the sound CPU's chip and latch accesses, time in main-CPU cycles, as MAME's Lua tap logs them.
     std::unique_ptr<std::FILE, int (*)(std::FILE*)> io_trace(nullptr, std::fclose);
     if (!io_trace_path.empty()) {
-        io_trace.reset(std::fopen(std::string(io_trace_path).c_str(), "w"));
+        io_trace.reset(tools::open_tool_file(io_trace_path, "w"));
         if (!io_trace) {
             std::print(stderr, "qilin_run: can't write {}\n", io_trace_path);
             return 1;
@@ -147,7 +152,7 @@ int main(int argc, char** argv) {
     }
     std::unique_ptr<std::FILE, int (*)(std::FILE*)> input_trace(nullptr, std::fclose);
     if (!input_trace_path.empty()) {
-        input_trace.reset(std::fopen(std::string(input_trace_path).c_str(), "w"));
+        input_trace.reset(tools::open_tool_file(input_trace_path, "w"));
         if (!input_trace) { std::print(stderr, "qilin_run: can't write {}\n", input_trace_path); return 1; }
         machine.input_trace = [&](std::uint16_t address, std::uint16_t value, std::int64_t time) {
             std::print(input_trace.get(), "r {:04X} {:04X} {}\n", address, value, time);
@@ -196,7 +201,7 @@ int main(int argc, char** argv) {
         }
         mame_run = std::make_unique<game::MameRun>(machine, scheduler);
         if (!mame_log_path.empty()) {
-            mame_log.reset(std::fopen(std::string(mame_log_path).c_str(), "w"));
+            mame_log.reset(tools::open_tool_file(mame_log_path, "w"));
             if (!mame_log) {
                 std::fprintf(stderr, "Can't write %s\n", std::string(mame_log_path).c_str()); return 1;
             }
@@ -206,9 +211,13 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "--mame-log needs --mame-scheduling 1\n"); return 2;
     }
     // The controls change at each vblank (script.attach), as in qilin_refrun.
+    bool capture_failed = false;
     scheduler.on_frame = [&](std::uint64_t frame) {
         profile::FrameMark frame_profile(profiler.get(), frame);
-        capture.poll(machine);
+        if (!capture.poll(machine)) {
+            capture_failed = true;
+            throw game::Stop{game::Stop::frames, "frame capture failed"};
+        }
         if (worker || audio) machine.advance_speech(machine.sound_time);
         if (worker && !worker->submit(machine.sound_time)) throw game::Stop{game::Stop::frames, "audio worker failed"};
         if (audio) {
@@ -219,6 +228,7 @@ int main(int argc, char** argv) {
     };
     const auto start = std::chrono::steady_clock::now();
     const auto stop = scheduler.run(frames);
+    if (capture_failed || !capture.finish(machine)) return 1;
     if (io_trace) std::print(io_trace.get(), "# end {}\n", sys2::main_cycles_at(machine.sound_time));
     if (!record_path.empty() && (!recording.active() || !recording.finish(machine.frames()))) {
         std::fprintf(stderr, "%s\n", recording.error().c_str()); return 1;
@@ -256,8 +266,12 @@ int main(int argc, char** argv) {
         std::print("Sound: {:.1f} s written to {} ({} chip frames).\n", static_cast<double>(sound.size() / 2) / sys2::Audio::sample_rate, wav_path, sound.size() / 2);
     }
     if (!log_path.empty()) {
-        std::ofstream out{std::string(log_path), std::ios::trunc};
+        std::ofstream out{native_path(log_path), std::ios::trunc};
         for (const auto& e : log) out << std::format("{} {:02X} {}\n", e.what, e.value, e.time);
+        if (!tools::finish_tool_output(out, log_path)) return 1;
     }
+    if (io_trace && !tools::finish_tool_file(io_trace.release(), io_trace_path)) return 1;
+    if (input_trace && !tools::finish_tool_file(input_trace.release(), input_trace_path)) return 1;
+    if (mame_log && !tools::finish_tool_file(mame_log.release(), mame_log_path)) return 1;
     return stop.reason == game::Stop::frames ? 0 : 1;
 }

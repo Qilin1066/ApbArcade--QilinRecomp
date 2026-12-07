@@ -12,6 +12,8 @@
 #include "compare.hpp"
 
 #include <array>
+#include <charconv>
+#include <string_view>
 #include <cstdio>
 #include <cstdlib>
 
@@ -69,11 +71,19 @@ State edge_state(std::mt19937& rng, std::span<const std::uint8_t> rom, const rt:
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc < 2) {
+    if ((argc != 2 && argc != 4) || (argc == 4 && std::string_view(argv[2]) != "--trials")) {
         std::fprintf(stderr, "usage: qilin_lifter_check <fixture-dir> [--trials N]\n");
         return 2;
     }
-    const int trials = argc >= 4 ? std::stoi(argv[3]) : 64;
+    int trials = 64;
+    if (argc == 4) {
+        const std::string_view value = argv[3];
+        const auto parsed = std::from_chars(value.data(), value.data() + value.size(), trials);
+        if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() || trials <= 0) {
+            std::fprintf(stderr, "--trials needs a positive 32-bit integer\n");
+            return 2;
+        }
+    }
     std::ifstream in(std::string(argv[1]) + "/program.bin", std::ios::binary);
     const std::vector<std::uint8_t> rom((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     if (rom.size() != 0x90000) {

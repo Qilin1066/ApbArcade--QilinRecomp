@@ -9,6 +9,8 @@
 // whole multiples where they fit, else to fit; the monitor upright, as APB's).
 
 #include "gfx.hpp"
+#include "capture_options.hpp"
+#include "tool_files.hpp"
 #include "system2_video.hpp"
 
 #include <charconv>
@@ -27,33 +29,21 @@ class FrameCapture {
 public:
     // Parses "FRAME:FILE"; false if malformed.
     bool add(std::string_view value) {
-        const auto colon = value.find(':');
-        std::uint64_t frame = 0;
-        if (colon == std::string_view::npos ||
-            std::from_chars(value.data(), value.data() + colon, frame).ec != std::errc{})
-            return false;
-        wanted_.push_back({frame, std::string(value.substr(colon + 1))});
+        const auto parsed = parse_frame_output(value);
+        if (!parsed) return false;
+        wanted_.push_back({parsed->frame, parsed->path});
         return true;
     }
     [[nodiscard]] bool empty() const noexcept { return wanted_.empty(); }
     // Parses "EFFECT:WxH" for --look and starts the renderer; false (with a message) if it can't.
     bool look(std::string_view value) {
-        const auto colon = value.find(':'), x = value.find('x', colon == std::string_view::npos ? 0 : colon);
-        gfx::Config config;
-        config.width = sys2::Frame::height;
-        config.height = sys2::Frame::width;
-        config.upright_tube = true;
-        const auto effect = value.substr(0, colon);
-        if (colon == std::string_view::npos || x == std::string_view::npos ||
-            std::from_chars(value.data() + colon + 1, value.data() + x, config.output_width).ec != std::errc{} ||
-            std::from_chars(value.data() + x + 1, value.data() + value.size(), config.output_height).ec != std::errc{} ||
-            (effect != "none" && effect != "pixel_art" && effect != "crt")) {
-            std::print(stderr, "--look wants EFFECT:WxH (EFFECT none, pixel_art or crt)\n");
+        const auto parsed = parse_capture_look(value);
+        if (!parsed) {
+            std::print(stderr, "{}\n", parsed.error());
             return false;
         }
-        config.effect = effect == "crt" ? gfx::Effect::crt : effect == "pixel_art" ? gfx::Effect::pixel_art : gfx::Effect::none;
         std::string error;
-        look_ = gfx::Renderer::create(config, &error);
+        look_ = gfx::Renderer::create(*parsed, &error);
         if (!look_) std::print(stderr, "--look: {}\n", error);
         return look_ != nullptr;
     }
@@ -85,7 +75,7 @@ public:
             machine.video_sink = &mame_sink_;
         }
         if (!hashes_path.empty()) {
-            hashes_.reset(std::fopen(hashes_path.c_str(), "w"));
+            hashes_.reset(open_tool_file(hashes_path, "w"));
             if (!hashes_) {
                 std::print(stderr, "could not write {}\n", hashes_path);
                 return false;
@@ -120,6 +110,13 @@ public:
             }
         }
         return ok;
+    }
+
+    // The last completed frame may not have reached the next poll. Flush it and all buffered hashes.
+    bool finish(const sys2::Machine& machine) {
+        const bool captured = poll(machine);
+        const bool written = !hashes_ || finish_tool_file(hashes_.release(), hashes_path);
+        return captured && written;
     }
 
     [[nodiscard]] const sys2::Video* video() const noexcept { return video_.get(); }

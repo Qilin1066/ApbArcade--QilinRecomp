@@ -161,6 +161,10 @@ qilin_tool(qilin)
 # ---- Tests (no game files needed) ----
 enable_testing()
 add_executable(qilin_tests recomp/tests/tests.cpp)
+add_executable(qilin_range_regression_test recomp/tests/range_regression_test.cpp)
+target_link_libraries(qilin_range_regression_test PRIVATE qilin_core qilin_warnings)
+qilin_tool(qilin_range_regression_test)
+add_test(NAME qilin_range_regression_test COMMAND qilin_range_regression_test)
 target_link_libraries(qilin_tests PRIVATE qilin_core qilin_video qilin_audio qilin_persistence qilin_input_movie qilin_warnings)
 target_include_directories(qilin_tests PRIVATE recomp/runtime/app tools/common)
 qilin_tool(qilin_tests)
@@ -669,3 +673,60 @@ if(QILIN_ROM_DIR)
         set_tests_properties(qilin_game_parity_${scenario} PROPERTIES LABELS "rom;parity" TIMEOUT 600)
     endforeach()
 endif()
+
+# Input recording owns a stream exclusively; exercise playback after each writer closes.
+add_executable(qilin_movie_ownership_test recomp/tests/movie_ownership_test.cpp)
+target_link_libraries(qilin_movie_ownership_test PRIVATE qilin_input_movie qilin_warnings)
+qilin_tool(qilin_movie_ownership_test)
+add_test(NAME qilin_movie_ownership_test COMMAND qilin_movie_ownership_test)
+
+# Capture option syntax is checked before opening files or creating Vulkan resources.
+add_executable(qilin_capture_options_test recomp/tests/capture_options_test.cpp)
+target_include_directories(qilin_capture_options_test PRIVATE tools/common recomp/runtime/gfx)
+target_link_libraries(qilin_capture_options_test PRIVATE qilin_warnings)
+qilin_tool(qilin_capture_options_test)
+add_test(NAME qilin_capture_options_test COMMAND qilin_capture_options_test)
+
+if(Python3_Interpreter_FOUND)
+    add_test(NAME qilin_lifter_arguments_test COMMAND "${Python3_EXECUTABLE}"
+             "${CMAKE_CURRENT_SOURCE_DIR}/tools/check/lifter_arguments_test.py"
+             "$<TARGET_FILE:qilin_lifter_check>" "$<TARGET_FILE:qilin_sound_lifter_check>")
+endif()
+
+add_executable(qilin_png_safety_test recomp/tests/png_safety_test.cpp recomp/runtime/gfx/png.cpp)
+target_include_directories(qilin_png_safety_test PRIVATE recomp/runtime/gfx)
+target_link_libraries(qilin_png_safety_test PRIVATE qilin_warnings Threads::Threads)
+qilin_tool(qilin_png_safety_test)
+add_test(NAME qilin_png_safety_test COMMAND qilin_png_safety_test "${CMAKE_CURRENT_BINARY_DIR}/png-safety-check-$<CONFIG>")
+set_tests_properties(qilin_png_safety_test PROPERTIES TIMEOUT 15)
+
+# Exercise FrameCapture itself; intercept device creation so bad options need no GPU.
+add_executable(qilin_capture_integration_test recomp/tests/capture_integration_test.cpp)
+target_include_directories(qilin_capture_integration_test PRIVATE tools/common)
+target_link_libraries(qilin_capture_integration_test PRIVATE qilin_video qilin_gfx qilin_warnings)
+qilin_tool(qilin_capture_integration_test)
+add_test(NAME qilin_capture_integration_test COMMAND qilin_capture_integration_test)
+
+if(Python3_Interpreter_FOUND)
+    set(QILIN_QUANTUM_CHECK_TOOLS "$<TARGET_FILE:qilin_refrun>")
+    if(TARGET qilin_handoff)
+        list(APPEND QILIN_QUANTUM_CHECK_TOOLS "$<TARGET_FILE:qilin_handoff>")
+    endif()
+    add_test(NAME qilin_quantum_arguments_test COMMAND "${Python3_EXECUTABLE}"
+             "${CMAKE_CURRENT_SOURCE_DIR}/tools/check/quantum_arguments_test.py" ${QILIN_QUANTUM_CHECK_TOOLS})
+endif()
+
+# These tools decode the native Windows command line before handling UTF-8 paths.
+if(WIN32)
+    foreach(tool IN ITEMS qilin_refrun qilin_run qilin_handoff)
+        if(TARGET ${tool})
+            target_link_libraries(${tool} PRIVATE shell32)
+        endif()
+    endforeach()
+endif()
+
+add_executable(qilin_tool_files_test recomp/tests/tool_files_test.cpp)
+target_include_directories(qilin_tool_files_test PRIVATE tools/common)
+target_link_libraries(qilin_tool_files_test PRIVATE qilin_runtime qilin_warnings)
+qilin_tool(qilin_tool_files_test)
+add_test(NAME qilin_tool_files_test COMMAND qilin_tool_files_test "${CMAKE_CURRENT_BINARY_DIR}/tool-files-check-$<CONFIG>")

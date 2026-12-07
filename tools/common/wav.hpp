@@ -1,6 +1,7 @@
 #pragma once
 // A 16-bit stereo PCM WAV file, written at the end of a run (--wav FILE).
 
+#include "path.hpp"
 #include <cstdint>
 #include <array>
 #include <algorithm>
@@ -24,7 +25,7 @@ inline bool write_wav(const std::string& path, const std::vector<std::int16_t>& 
     if (input_count > std::numeric_limits<std::uint64_t>::max() / target) return false;
     const std::uint64_t count = input_count * target / source_numerator;
     if (count > (std::numeric_limits<std::uint32_t>::max() - 36u) / 4u || rate > std::numeric_limits<std::uint32_t>::max() / 4u) return false;
-    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    std::ofstream out(native_path(path), std::ios::binary | std::ios::trunc);
     if (!out) return false;
     const auto data_bytes = static_cast<std::uint32_t>(count * 4);
     auto u32 = [&](std::uint32_t v) {
@@ -78,6 +79,7 @@ inline bool write_wav(const std::string& path, const std::vector<std::int16_t>& 
                 u16(static_cast<std::uint16_t>(static_cast<std::int16_t>(std::clamp(std::lround(value), -32768L, 32767L))));
         }
     }
+    out.close();
     return static_cast<bool>(out);
 }
 

@@ -208,7 +208,8 @@ State transfer(const t11::Instruction& insn, State in) {
                 limit = 1;
                 while (limit < high) limit = limit * 2 + 1;
             }
-            write(before.constant() && src.constant() ? constant(static_cast<unsigned>(before.lo | src.lo))
+            write(before.constant() && src.constant() ? constant(static_cast<unsigned>(before.lo) |
+                                                                 (static_cast<unsigned>(src.lo) & (insn.byte ? 0xffu : 0xffffu)))
                                                       : (limit < 0xffff ? Interval{0, limit} : top),
                   true);
         }

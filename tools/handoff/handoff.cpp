@@ -15,6 +15,8 @@
 #include "m6502_reference.h"
 #include "script.hpp"
 #include "romset.hpp"
+#include "command_line.hpp"
+#include "tool_files.hpp"
 #include "system2_machine.hpp"
 #include "t11_reference.h"
 
@@ -50,6 +52,9 @@ struct SoundBus final : m6502_device::Bus {
 } // namespace
 
 int main(int argc, char** argv) {
+    const qilin::CommandLine command_line(argc, argv);
+    argc = command_line.count();
+    argv = command_line.values();
     if (argc < 2) {
         std::print(stderr, "usage: qilin_handoff <rom-dir> --at FRAME [--frames N] [--monkey SEED] [--test-switch 1]\n");
         return 2;
@@ -66,7 +71,14 @@ int main(int argc, char** argv) {
         std::from_chars(value.data(), value.data() + value.size(), number);
         if (flag == "--at") at = number;
         else if (flag == "--frames") frames = number;
-        else if (flag == "--quantum") quantum = static_cast<std::int64_t>(number);
+        else if (flag == "--quantum") {
+            std::int32_t cycles = 0;
+            const auto parsed = std::from_chars(value.data(), value.data() + value.size(), cycles);
+            if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() || cycles <= 0) {
+                std::fprintf(stderr, "--quantum needs a positive 32-bit cycle count\n"); return 2;
+            }
+            quantum = cycles;
+        }
         else if (script.option(flag, value)) {}
         else {
             std::print(stderr, "qilin_handoff: unknown option {}\n", flag);
@@ -76,7 +88,7 @@ int main(int argc, char** argv) {
     if (!script.error().empty()) {
         std::fprintf(stderr, "%s\n", script.error().c_str()); return 2;
     }
-    const auto set = rom::RomSet::load(argv[1]);
+    const auto set = rom::RomSet::load(native_path(argv[1]));
     if (!set) {
         std::print(stderr, "qilin_handoff: {}\n", set.error());
         return 1;

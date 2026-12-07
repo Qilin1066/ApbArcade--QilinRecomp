@@ -36,6 +36,8 @@
 #include "m6502_decoder.hpp"
 #include "m6502_reference.h"
 #include "romset.hpp"
+#include "command_line.hpp"
+#include "tool_files.hpp"
 #include "system2_machine.hpp"
 #include "frame_capture.hpp"
 #include "script.hpp"
@@ -115,6 +117,9 @@ std::string main_name(std::uint16_t pc, std::uint8_t bank) {
 } // namespace
 
 int main(int argc, char** argv) {
+    const qilin::CommandLine command_line(argc, argv);
+    argc = command_line.count();
+    argv = command_line.values();
     if (argc < 2) {
         std::print(stderr, "usage: qilin_refrun <rom-dir> [--frames N] [--quantum CYCLES] [--coin FRAME]...\n");
         return 2;
@@ -134,7 +139,14 @@ int main(int argc, char** argv) {
         std::uint64_t number = 0;
         std::from_chars(value.data(), value.data() + value.size(), number);
         if (flag == "--frames") frames_wanted = number;
-        else if (flag == "--quantum") quantum = static_cast<std::int64_t>(std::max<std::uint64_t>(number, 1));
+        else if (flag == "--quantum") {
+            std::int32_t cycles = 0;
+            const auto parsed = std::from_chars(value.data(), value.data() + value.size(), cycles);
+            if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() || cycles <= 0) {
+                std::fprintf(stderr, "--quantum needs a positive 32-bit cycle count\n"); return 2;
+            }
+            quantum = cycles;
+        }
         else if (script.option(flag, value)) {}
         else if (flag == "--frame-hashes") capture.hashes_path = value;
         else if (flag == "--seeds-out") seeds_out = value;
@@ -148,7 +160,7 @@ int main(int argc, char** argv) {
             }
         }
         else if (flag == "--seeds") {
-            const auto loaded = cfg::read_seeds(std::string(value));
+            const auto loaded = cfg::read_seeds(native_path(std::string(value)));
             if (!loaded) {
                 std::print(stderr, "qilin_refrun: {}\n", loaded.error());
                 return 1;
@@ -163,7 +175,7 @@ int main(int argc, char** argv) {
     if (!script.error().empty()) {
         std::fprintf(stderr, "%s\n", script.error().c_str()); return 2;
     }
-    const auto set = rom::RomSet::load(argv[1]);
+    const auto set = rom::RomSet::load(native_path(argv[1]));
     if (!set) {
         std::print(stderr, "qilin_refrun: {}\n", set.error());
         return 1;
@@ -250,7 +262,7 @@ int main(int argc, char** argv) {
     if (!capture.attach(*set, m)) return 1;
     script.attach(m);   // the controls change at each vblank, on the cycle qilin_run changes them
     while (m.frames() < frames_wanted) {
-        capture.poll(m);
+        if (!capture.poll(m)) return 1;
         const auto slice_end = std::min(m.next_event(), m.main_time + quantum);
         sync_lines();
         bool first = true;
@@ -312,9 +324,11 @@ int main(int argc, char** argv) {
         }
     }
 
+    if (!capture.finish(m)) return 1;
     if (!log_path.empty()) {
-        std::ofstream out(log_path, std::ios::trunc);
+        std::ofstream out(native_path(log_path), std::ios::trunc);
         for (const auto& e : log) out << std::format("{} {:02X} {}\n", e.what, e.value, e.time);
+        if (!tools::finish_tool_output(out, log_path)) return 1;
     }
     std::print("\n{} frames ({:.1f} s of game time): {} T-11 and {} 6502 instructions.\n", m.frames(),
                static_cast<double>(m.main_time) / 1e7, main_instructions, sound_instructions);
@@ -396,17 +410,18 @@ int main(int argc, char** argv) {
         // Every T-11 location executed, added to what the file already lists
         // (so runs add up), in the seed file format: qilin coverage --executed.
         std::set<cfg::Loc> executed;
-        if (const auto earlier = cfg::read_seeds(executed_out); earlier) executed.insert(earlier->begin(), earlier->end());
+        if (const auto earlier = cfg::read_seeds(native_path(executed_out)); earlier) executed.insert(earlier->begin(), earlier->end());
         for (std::size_t p = 0; p < main_seen.size(); ++p)
             if (main_seen[p]) executed.insert(loc_of(static_cast<std::uint32_t>(p)));
-        std::ofstream out(executed_out, std::ios::trunc);
+        std::ofstream out(native_path(executed_out), std::ios::trunc);
         for (const auto& loc : executed) out << loc.name() << '\n';
+        if (!tools::finish_tool_output(out, executed_out)) return 1;
         std::print("{} executed T-11 locations in {}.\n", executed.size(), executed_out);
     }
     if (!reads_out.empty()) {
         // ROM locations the T-11 read as data, added to what the file lists: qilin coverage --reads.
         std::set<cfg::Loc> reads;
-        if (const auto earlier = cfg::read_seeds(reads_out); earlier) reads.insert(earlier->begin(), earlier->end());
+        if (const auto earlier = cfg::read_seeds(native_path(reads_out)); earlier) reads.insert(earlier->begin(), earlier->end());
         // A reader that sweeps a whole ROM (the checksums) is no
         // evidence of what any one of them is: leave its reads out.
         std::map<std::uint32_t, std::size_t> per_reader;
@@ -418,15 +433,17 @@ int main(int argc, char** argv) {
         for (const auto& [reader, n] : per_reader) if (n > 8192) {
             std::print("Left out the {} words read by the sweep at {}.\n", n, describe_physical(reader));
         }
-        std::ofstream out(reads_out, std::ios::trunc);
+        std::ofstream out(native_path(reads_out), std::ios::trunc);
         for (const auto& loc : reads) out << loc.name() << '\n';
+        if (!tools::finish_tool_output(out, reads_out)) return 1;
         std::print("{} ROM words read as data in {}.\n", reads.size(), reads_out);
     }
     if (!seeds_out.empty()) {
-        std::ofstream out(seeds_out, std::ios::trunc);
+        std::ofstream out(native_path(seeds_out), std::ios::trunc);
         out << "# Entries the static analysis can't find, from a reference run of APB rev 7 (qilin_refrun).\n";
         std::ranges::sort(seeds);
         for (const auto& seed : seeds) out << seed.name() << "\n";
+        if (!tools::finish_tool_output(out, seeds_out)) return 1;
         std::print("Wrote {} seeds to {}.\n", seeds.size(), seeds_out);
     }
     for (const auto& [pc, count] : main_ram_code) std::print("  T-11 code in RAM at {:04X}, {} instructions\n", pc, count);
