@@ -102,7 +102,7 @@ cat > "$contents/Info.plist" <<EOF
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>
-	<string>$TITLE QilinRecomp $version, GPL-3.0. Built from your own ROMs; no game data included.</string>
+	<string>$TITLE QilinRecomp $version, All rights reserved. Built from your own ROMs; no game data included.</string>
 </dict>
 </plist>
 EOF
