@@ -351,8 +351,6 @@ int main(int argc, char** argv) {
     config.scanlines = saved.display.scanlines;
     config.mask = saved.display.mask;
     config.upright_tube = true;   // the cabinet's monitor is turned upright (ROT270)
-    config.fsr = saved.display.fsr;
-    config.sharpness = static_cast<float>(saved.display.sharpness) / 100.0f;
     config.low_latency = saved.display.low_latency;
     config.variable_refresh = saved.display.variable_refresh;
 #if defined(QILIN_IOS)

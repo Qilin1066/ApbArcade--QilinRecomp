@@ -48,17 +48,11 @@ struct Config {
     bool vsync = true;
     bool lock_to_display = false;
     Scaling scaling = Scaling::integer;
-    bool smooth = true;                            // bilinear when the scale isn't whole; else nearest pixel
+    bool smooth = true;                            // sharp bilinear when the scale isn't whole; else nearest pixel
     Effect effect = Effect::none;
     float scanlines = 0.75f;                       // CRT: how dark the gaps between scanlines are, 0..1
     float mask = 0.3f;                             // CRT: the phosphor stripes' strength, 0..1
     bool upright_tube = false;                     // CRT: the frame was shown on a monitor turned upright (scanlines run down it)
-    // AMD FSR 1 (EASU, then RCAS sharpening by `sharpness`, 0 least to 1
-    // most) where the plain picture is shown larger than the frame: not at
-    // whole multiples, not through an effect, and only where the queue runs
-    // compute shaders (fsr_supported).
-    bool fsr = false;
-    float sharpness = 0.8f;
     // With vsync and locked to the display: the fewest images, at most one
     // frame waiting (off: one more). Variable refresh: with vsync and not
     // locked, every frame presented in turn (FIFO) rather than the newest at
@@ -131,14 +125,11 @@ public:
     // Waits for the display's refresh or not, and locked to it or not (Config::vsync; the swapchain is rebuilt at the next present).
     virtual void set_vsync(bool vsync) = 0;
     virtual void set_lock_to_display(bool lock) = 0;
-    // FSR 1 on or off and its sharpness (0..1), from the next present; whether this device can (compute shaders).
-    virtual void set_fsr(bool fsr, float sharpness) = 0;
-    virtual bool fsr_supported() const = 0;
     // Config::low_latency and Config::variable_refresh (the swapchain is rebuilt at the next present).
     virtual void set_present(bool low_latency, bool variable_refresh) = 0;
     // Shows the last presented frame again (for a display refreshing at a multiple of the frame rate).
     virtual void present_again() = 0;
-    // Whether the device can scale smoothly (a linear blit from the frame format); if not, frames are scaled sharp.
+    // Whether the device can scale smoothly (sharp bilinear, in a shader: always).
     virtual bool smooth_supported() const = 0;
     // The names of the Vulkan devices that can run the renderer, best first.
     virtual const std::vector<std::string>& devices() const = 0;

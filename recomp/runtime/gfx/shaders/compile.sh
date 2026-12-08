@@ -5,7 +5,7 @@
 # to check the result, spirv-val (SPIRV-Tools).
 set -e
 cd "$(dirname "$0")"
-for s in present.vert pixel_art.frag crt.frag; do
+for s in present.vert pixel_art.frag crt.frag sharp_bilinear.frag; do
     glslc --target-env=vulkan1.3 -O -Werror -o "$s.spv" "$s"
     spirv-val --target-env vulkan1.3 "$s.spv"
     glslc --target-env=vulkan1.3 -O -Werror -mfmt=num -o "$s.spv.inc" "$s"

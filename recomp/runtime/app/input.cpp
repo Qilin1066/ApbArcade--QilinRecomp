@@ -127,7 +127,6 @@ void apply_preset(DisplaySettings& d, std::size_t preset) {
     d.scaling = p.scaling;
     d.effect = p.effect;
     d.smooth = p.smooth;
-    d.fsr = false;   // (every preset is at whole multiples or through a look: FSR wouldn't show)
     d.scanlines = defaults.scanlines;
     d.mask = defaults.mask;
 }
@@ -210,8 +209,6 @@ bool Settings::load(const std::string& path) {
     display.effect = effect == "pixel_art" ? gfx::Effect::pixel_art : effect == "crt" ? gfx::Effect::crt : gfx::Effect::none;
     display.scanlines = static_cast<float>(std::clamp(num("crt_scanlines", display.scanlines), 0.0, 1.0));
     display.mask = static_cast<float>(std::clamp(num("crt_mask", display.mask), 0.0, 1.0));
-    display.fsr = num("fsr", 0) != 0;
-    display.sharpness = static_cast<int>(std::clamp(num("fsr_sharpness", 80), 0.0, 100.0));
     display.vsync = num("vsync", 1) != 0;
     display.low_latency = num("low_latency", 1) != 0;
     display.match_display = num("match_display", 0) != 0;
@@ -283,8 +280,7 @@ std::string Settings::text() const {
     const char* effect = display.effect == gfx::Effect::pixel_art ? "pixel_art" : display.effect == gfx::Effect::crt ? "crt" : "none";
     out << strf("effect = %s\ncrt_scanlines = %.9g\ncrt_mask = %.9g\n", effect, display.scanlines, display.mask);
     out << "monitor = " << display.monitor << "\ngpu = " << display.gpu << '\n';
-    out << strf("fsr = %d\nfsr_sharpness = %d\nlow_latency = %d\nvariable_refresh = %d\n", display.fsr ? 1 : 0, display.sharpness,
-                display.low_latency ? 1 : 0, display.variable_refresh ? 1 : 0);
+    out << strf("low_latency = %d\nvariable_refresh = %d\n", display.low_latency ? 1 : 0, display.variable_refresh ? 1 : 0);
     out << "performance_overlay = " << (display.performance_overlay ? 1 : 0) << '\n';
     out << "volume = " << sound.volume << "\nsound_device = " << sound.device << '\n';
     out << "rom_dir = " << rom_dir << '\n';

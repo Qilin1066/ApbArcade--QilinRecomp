@@ -53,7 +53,7 @@ enum class Steering { keys_and_pad, wheel, mouse };
 // How the game is shown (the menu's Display tab).
 struct DisplaySettings {
     gfx::Scaling scaling = gfx::Scaling::integer;
-    bool smooth = true;         // bilinear at scales that aren't whole (with no effect)
+    bool smooth = true;         // sharp bilinear at scales that aren't whole (with no effect); off: nearest pixel
     gfx::Effect effect = gfx::Effect::none;
     float scanlines = 0.75f;    // the CRT effect's
     float mask = 0.3f;
@@ -63,8 +63,6 @@ struct DisplaySettings {
     std::string monitor;        // the display's name; empty: the primary display
     std::string gpu;            // the Vulkan device's name; empty: the best one (used at start-up)
     bool performance_overlay = false;  // the frame-time readout (F3), as the other recomps have it
-    bool fsr = false;           // AMD FSR 1 where the picture is shown larger than it's drawn (not at whole multiples)
-    int sharpness = 80;         // FSR's sharpening, 0-100
     bool low_latency = true;    // with vsync, locked to the display: at most one frame waiting (off: one more, steadier on a busy PC)
     bool variable_refresh = false;  // a G-Sync/FreeSync display: each frame presented as the game makes it, at its exact 60.1 Hz
 };

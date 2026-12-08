@@ -868,7 +868,6 @@ void Menu::display_tab() {
         renderer_.set_scaling(d.scaling, d.smooth);
         renderer_.set_effect(d.effect, d.scanlines, d.mask);
         renderer_.set_vsync(d.vsync && !no_vsync);
-        renderer_.set_fsr(d.fsr, static_cast<float>(d.sharpness) / 100.0f);
         renderer_.set_present(d.low_latency, d.variable_refresh);
     };
 #if !defined(QILIN_IOS)   // iPadOS: the whole screen, always
@@ -922,24 +921,6 @@ void Menu::display_tab() {
         beside(ImGui::CalcTextSize("(an arcade raster: black at the sides on a wide screen)").x);
         ImGui::TextDisabled("(an arcade raster: black at the sides on a wide screen)");
     }
-    ImGui::BeginDisabled();
-    bool smaa = false;
-    ImGui::Checkbox("SMAA anti-aliasing", &smaa);
-    ImGui::EndDisabled();
-    beside(ImGui::CalcTextSize("(not for sprites: their steps are the art; Smoothed pixel art draws them as lines)").x);
-    ImGui::TextDisabled("(not for sprites: their steps are the art; Smoothed pixel art draws them as lines)");
-    ImGui::BeginDisabled(!renderer_.fsr_supported());
-    changed |= ImGui::Checkbox("AMD FSR 1 upscaling", &d.fsr);
-    ImGui::EndDisabled();
-    {
-        const char* note = !renderer_.fsr_supported()          ? "(this graphics device has no compute shaders)"
-                           : d.scaling == gfx::Scaling::integer ? "(not at whole multiples)"
-                           : d.effect != gfx::Effect::none      ? "(with Plain only)"
-                                                                : "(where the picture is shown larger than it's drawn)";
-        beside(ImGui::CalcTextSize(note).x);
-        ImGui::TextDisabled("%s", note);
-    }
-    if (d.fsr) changed |= ImGui::SliderInt(labelled("FSR sharpness"), &d.sharpness, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp);
     int effect = static_cast<int>(d.effect);
     bool effect_changed = ImGui::RadioButton("Plain", &effect, static_cast<int>(gfx::Effect::none));
     beside(radio_width("Smoothed pixel art"));
@@ -949,11 +930,14 @@ void Menu::display_tab() {
     if (effect_changed) d.effect = static_cast<gfx::Effect>(effect);
     changed |= effect_changed;
     if (d.effect == gfx::Effect::none) {
-        if (renderer_.smooth_supported()) {
-            changed |= ImGui::Checkbox("Smooth", &d.smooth);
-        } else {
-            ImGui::TextDisabled("Smooth: this graphics device can't (the picture is scaled sharp).");
-        }
+        // Sharp bilinear takes the place the sister recomps give FSR and SMAA:
+        // made for pixel art, it keeps every pixel square and crisp at any scale.
+        changed |= ImGui::Checkbox("Sharp bilinear", &d.smooth);
+        const char* note = d.scaling == gfx::Scaling::integer ? "(whole multiples are already exact)"
+                           : d.smooth                          ? "(even, crisp pixels at any size: only their edges are blended)"
+                                                               : "(off: nearest pixel; some columns come out wider than others)";
+        beside(ImGui::CalcTextSize(note).x);
+        ImGui::TextDisabled("%s", note);
     } else if (d.effect == gfx::Effect::pixel_art) {
         ImGui::TextDisabled("Edges between colours are drawn as lines instead of steps. Sharpest at Whole multiples.");
     } else {
@@ -1075,8 +1059,7 @@ void Menu::game_tab() {
 
     ImGui::SeparatorText("About");
     ImGui::TextWrapped("APB QilinRecomp %s: a static recompilation, the game's own code compiled for this computer.", QILIN_APP_VERSION);
-    ImGui::TextWrapped("APB: Atari Games, 1987. Graphics: Vulkan. Window, sound and input: SDL3 (zlib). Menu: Dear ImGui (MIT). "
-                       "AMD FidelityFX FSR 1 (MIT).");
+    ImGui::TextWrapped("APB: Atari Games, 1987. Graphics: Vulkan. Window, sound and input: SDL3 (zlib). Menu: Dear ImGui (MIT).");
     ImGui::TextWrapped("Settings file: %s", path_.c_str());
     const auto folder = qilin::native_path(path_).parent_path().u8string();
     ImGui::TextWrapped("Saves (high scores and audits): %s", std::string(folder.begin(), folder.end()).c_str());
