@@ -18,6 +18,11 @@
 // effect (Config::effect) the picture is drawn instead by a fragment shader
 // sampling the frame, in a dynamic-rendering pass on the window's image
 // (shaders/, compiled to SPIR-V kept beside them).
+//
+// AMD FSR 1 (fsr/, third_party/fsr1, MIT), where it's asked for and the
+// plain picture is shown larger than it is (not at whole multiples, not
+// through a look): two compute passes, EASU scaling the frame to the size
+// it's shown at and RCAS sharpening it, then a 1:1 blit into the window.
 
 #include <algorithm>
 #include <cmath>
@@ -25,7 +30,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <span>
 
+#include "fsr/fsr_constants.hpp"
 #include "gfx.hpp"
 #include "volk.h"
 
@@ -52,6 +59,11 @@ const uint32_t pixel_art_frag[] = {
 const uint32_t crt_frag[] = {
 #include "shaders/crt.frag.spv.inc"
 };
+
+// FSR 1's two passes (fsr/fsr.comp, compiled by tools/gen/fsr_spirv.sh).
+namespace fsr_spirv {
+#include "fsr/fsr_spirv.inc"
+}  // namespace fsr_spirv
 
 // The push constants of shaders/common.glsl.
 struct PresentPush {
@@ -131,9 +143,13 @@ void layout_use(VkImageLayout layout, VkPipelineStageFlags2& stage, VkAccessFlag
             stage = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
             access = VK_ACCESS_2_TRANSFER_READ_BIT;
             break;
-        case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
-            stage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+        case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:  // sampled by an effect's shader, or by FSR's passes
+            stage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
             access = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+            break;
+        case VK_IMAGE_LAYOUT_GENERAL:  // written by FSR's passes
+            stage = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+            access = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
             break;
         case VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL:
             stage = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
@@ -204,6 +220,17 @@ public:
         submit();
     }
     bool smooth_supported() const override { return linear_blit_; }
+    void set_fsr(bool fsr, float sharpness) override {
+        config_.fsr = fsr;
+        config_.sharpness = std::clamp(sharpness, 0.0f, 1.0f);
+    }
+    bool fsr_supported() const override { return compute_; }
+    void set_present(bool low_latency, bool variable_refresh) override {
+        if (config_.low_latency == low_latency && config_.variable_refresh == variable_refresh) return;
+        config_.low_latency = low_latency;
+        config_.variable_refresh = variable_refresh;
+        swapchain_stale_ = config_.vsync;   // they only change anything with vsync
+    }
     void set_effect(Effect effect, float scanlines, float mask) override {
         config_.effect = effect;
         config_.scanlines = std::clamp(scanlines, 0.0f, 1.0f);
@@ -255,11 +282,16 @@ private:
     void create_effects();                           // the sampler and descriptors the effects' shaders read the frames with
     void create_pipelines();                         // the effects' pipelines, for the window's format
     void destroy_pipelines();
+    // FSR: its pipelines (made the first time), and its two images at this size.
+    void fsr_objects(uint32_t width, uint32_t height);
+    // Runs EASU and RCAS on a frame, into fsr_images_[1] (left in TRANSFER_SRC_OPTIMAL).
+    Target& run_fsr(Target& frame);
 
     Config config_;
     std::string device_name_;
     std::vector<std::string> devices_;   // usable devices, best first
     bool linear_blit_ = false;
+    bool compute_ = false;   // the queue runs compute shaders (FSR's passes)
     uint32_t validation_errors_ = 0;
 
     VkInstance instance_ = VK_NULL_HANDLE;
@@ -310,6 +342,16 @@ private:
     VkFormat pipeline_format_ = VK_FORMAT_UNDEFINED;
     VkFormat output_format_ = VK_FORMAT_UNDEFINED;   // what the picture is drawn into: the window's format, or output_'s
     Target output_;                                  // no window: the picture a window would show (Config::output_width)
+
+    // FSR (Config::fsr): its compute pipelines, its two passes' outputs, and
+    // their descriptor sets (made again each time: the pool is reset each use).
+    VkDescriptorSetLayout fsr_set_layout_ = VK_NULL_HANDLE;
+    VkPipelineLayout fsr_layout_ = VK_NULL_HANDLE;
+    VkPipeline fsr_pipelines_[2] = {};   // EASU, RCAS
+    VkDescriptorPool fsr_pool_ = VK_NULL_HANDLE;
+    VkSampler fsr_sampler_ = VK_NULL_HANDLE;   // linear, clamped: EASU's gathers
+    Target fsr_images_[2];
+    uint32_t fsr_width_ = 0, fsr_height_ = 0;
 
     bool recording_ = false, pass_open_ = false;
     struct PendingClear {  // a whole-buffer clear waiting to become the pass's load operation
@@ -441,6 +483,15 @@ bool VulkanRenderer::pick_device(std::string* error) {
                 if (surface_) vkGetPhysicalDeviceSurfaceSupportKHR(devices[i], k, surface_, &presents);
                 if ((families[k].queueFlags & VK_QUEUE_GRAPHICS_BIT) && presents) family = k;
             }
+            // (Compute is wanted only for FSR: a family that has it too is preferred, none is needed.)
+            for (uint32_t k = 0; k < q; ++k) {
+                VkBool32 presents = VK_TRUE;
+                if (surface_) vkGetPhysicalDeviceSurfaceSupportKHR(devices[i], k, surface_, &presents);
+                if ((families[k].queueFlags & VK_QUEUE_GRAPHICS_BIT) && (families[k].queueFlags & VK_QUEUE_COMPUTE_BIT) && presents) {
+                    family = k;
+                    break;
+                }
+            }
             if (why.empty() && family == UINT32_MAX) why = surface_ ? "no graphics queue that can present to the window" : "no graphics queue";
             if (why.empty() && surface_) {
                 uint32_t e = 0;
@@ -466,6 +517,11 @@ bool VulkanRenderer::pick_device(std::string* error) {
             gpu_ = devices[i];
             queue_family_ = family;
             device_name_ = props.deviceName;
+            uint32_t q = 0;
+            vkGetPhysicalDeviceQueueFamilyProperties(devices[i], &q, nullptr);
+            std::vector<VkQueueFamilyProperties> families(q);
+            vkGetPhysicalDeviceQueueFamilyProperties(devices[i], &q, families.data());
+            compute_ = family < q && (families[family].queueFlags & VK_QUEUE_COMPUTE_BIT) != 0;
         }
     }
     if (gpu_ == VK_NULL_HANDLE) {
@@ -649,6 +705,10 @@ void VulkanRenderer::create_swapchain() {
     if (!config_.vsync) {
         if (offered(VK_PRESENT_MODE_MAILBOX_KHR)) mode = VK_PRESENT_MODE_MAILBOX_KHR;
         else if (offered(VK_PRESENT_MODE_IMMEDIATE_KHR)) mode = VK_PRESENT_MODE_IMMEDIATE_KHR;
+    } else if (config_.variable_refresh && !locked) {
+        // A variable-refresh display: every frame presented in turn as the
+        // game makes it (FIFO), so the display refreshes at the game's own
+        // 60.1 Hz instead of skipping one now and then.
     } else if (!locked && offered(VK_PRESENT_MODE_MAILBOX_KHR)) {
         mode = VK_PRESENT_MODE_MAILBOX_KHR;   // the newest frame at each refresh: no queue of old ones
     }
@@ -666,8 +726,10 @@ void VulkanRenderer::create_swapchain() {
     // Locked to the display, or FIFO because no mailbox is offered, the
     // shortest queue: one frame waiting at most (a longer FIFO queue fills
     // up as the game's 60.1 Hz outruns a 60 Hz display: frames of lag).
+    // Low latency off (Config::low_latency): one image more, a frame of lag
+    // for steadier pacing on a busy PC.
     const bool short_queue = locked || mode == VK_PRESENT_MODE_FIFO_KHR;
-    uint32_t images = short_queue ? std::max(caps.minImageCount, 2u) : caps.minImageCount + 1;
+    uint32_t images = short_queue ? std::max(caps.minImageCount, 2u) + (config_.low_latency ? 0u : 1u) : caps.minImageCount + 1;
     if (caps.maxImageCount && images > caps.maxImageCount) images = caps.maxImageCount;
     VkSwapchainCreateInfoKHR info{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
     info.surface = surface_;
@@ -816,13 +878,24 @@ void VulkanRenderer::draw_picture(Target& frame, VkImage image, VkImageView view
         barrier(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, final_layout, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                 VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, after_stage, after_access);
     } else {
-        transition(frame, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        // FSR where the picture is shown larger than the frame (never at whole multiples).
+        const bool fsr = config_.fsr && compute_ && config_.scaling != Scaling::integer &&
+                         (uint32_t(w) > config_.width || uint32_t(h) > config_.height);
+        Target* source = &frame;
+        uint32_t source_w = config_.width, source_h = config_.height;
+        if (fsr) {
+            fsr_objects(uint32_t(w), uint32_t(h));
+            source = &run_fsr(frame);
+            source_w = uint32_t(w), source_h = uint32_t(h);
+        } else {
+            transition(frame, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        }
         // The acquire semaphore is waited on at the transfer stage, so the
         // layout change chains after it.
         barrier(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_NONE,
                 VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
         // Whole multiples are pixel-exact; other scales are smooth if asked and the device can.
-        const bool exact = w % int32_t(config_.width) == 0 && h % int32_t(config_.height) == 0;
+        const bool exact = fsr || (w % int32_t(config_.width) == 0 && h % int32_t(config_.height) == 0);
         const VkFilter filter = !exact && config_.smooth && linear_blit_ ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
         if (w < window_w || h < window_h) {   // black borders
             const VkClearColorValue black{{0.0f, 0.0f, 0.0f, 1.0f}};   // opaque
@@ -833,11 +906,11 @@ void VulkanRenderer::draw_picture(Target& frame, VkImage image, VkImageView view
         }
         VkImageBlit blit{};
         blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        blit.srcOffsets[1] = {int32_t(config_.width), int32_t(config_.height), 1};
+        blit.srcOffsets[1] = {int32_t(source_w), int32_t(source_h), 1};
         blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         blit.dstOffsets[0] = {x, y, 0};
         blit.dstOffsets[1] = {x + w, y + h, 1};
-        vkCmdBlitImage(cmd_, frame.image, frame.layout, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, filter);
+        vkCmdBlitImage(cmd_, source->image, source->layout, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, filter);
         if (overlay_) {
             // The overlay draws over the picture, in a pass of its own on the window's image.
             barrier(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
@@ -1075,6 +1148,13 @@ void VulkanRenderer::destroy() {
         };
         destroy_swapchain();
         destroy_pipelines();
+        for (VkPipeline p : fsr_pipelines_)
+            if (p) vkDestroyPipeline(device_, p, nullptr);
+        if (fsr_layout_) vkDestroyPipelineLayout(device_, fsr_layout_, nullptr);
+        if (fsr_set_layout_) vkDestroyDescriptorSetLayout(device_, fsr_set_layout_, nullptr);
+        if (fsr_pool_) vkDestroyDescriptorPool(device_, fsr_pool_, nullptr);
+        if (fsr_sampler_) vkDestroySampler(device_, fsr_sampler_, nullptr);
+        for (Target& t : fsr_images_) drop(t);
         if (descriptor_pool_) vkDestroyDescriptorPool(device_, descriptor_pool_, nullptr);
         if (pipeline_layout_) vkDestroyPipelineLayout(device_, pipeline_layout_, nullptr);
         if (set_layout_) vkDestroyDescriptorSetLayout(device_, set_layout_, nullptr);
@@ -1218,6 +1298,104 @@ void VulkanRenderer::present() {
     front_ = back_;
     back_ = (back_ + 1) % uint32_t(color_.size());
     ++frames_;
+}
+
+void VulkanRenderer::fsr_objects(uint32_t width, uint32_t height) {
+    if (!fsr_layout_) {
+        VkDescriptorSetLayoutBinding b[2]{};
+        b[0].binding = 0;
+        b[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        b[1].binding = 1;
+        b[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+        for (auto& x : b) x.descriptorCount = 1, x.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+        VkDescriptorSetLayoutCreateInfo sl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        sl.bindingCount = 2;
+        sl.pBindings = b;
+        check(vkCreateDescriptorSetLayout(device_, &sl, nullptr, &fsr_set_layout_), "vkCreateDescriptorSetLayout");
+        const VkPushConstantRange push{VK_SHADER_STAGE_COMPUTE_BIT, 0, 80};
+        VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        pl.setLayoutCount = 1;
+        pl.pSetLayouts = &fsr_set_layout_;
+        pl.pushConstantRangeCount = 1;
+        pl.pPushConstantRanges = &push;
+        check(vkCreatePipelineLayout(device_, &pl, nullptr, &fsr_layout_), "vkCreatePipelineLayout");
+        const std::span<const uint32_t> code[2] = {fsr_spirv::kFsr_easu, fsr_spirv::kFsr_rcas};
+        for (int i = 0; i < 2; ++i) {
+            VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+            mi.codeSize = code[i].size_bytes();
+            mi.pCode = code[i].data();
+            VkShaderModule module = VK_NULL_HANDLE;
+            check(vkCreateShaderModule(device_, &mi, nullptr, &module), "vkCreateShaderModule");
+            VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+            ci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+            ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+            ci.stage.module = module;
+            ci.stage.pName = "main";
+            ci.layout = fsr_layout_;
+            check(vkCreateComputePipelines(device_, VK_NULL_HANDLE, 1, &ci, nullptr, &fsr_pipelines_[i]), "vkCreateComputePipelines");
+            vkDestroyShaderModule(device_, module, nullptr);
+        }
+        const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 2}};
+        VkDescriptorPoolCreateInfo pool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+        pool.maxSets = 2;
+        pool.poolSizeCount = 2;
+        pool.pPoolSizes = sizes;
+        check(vkCreateDescriptorPool(device_, &pool, nullptr, &fsr_pool_), "vkCreateDescriptorPool");
+        VkSamplerCreateInfo sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+        sampler.magFilter = sampler.minFilter = VK_FILTER_LINEAR;
+        sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+        sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        check(vkCreateSampler(device_, &sampler, nullptr, &fsr_sampler_), "vkCreateSampler");
+    }
+    if (fsr_width_ == width && fsr_height_ == height) return;
+    // (Every submit waits for the GPU: nothing still reads the old images.)
+    for (Target& t : fsr_images_) {
+        if (t.view) vkDestroyImageView(device_, t.view, nullptr);
+        if (t.image) vkDestroyImage(device_, t.image, nullptr);
+        if (t.memory) vkFreeMemory(device_, t.memory, nullptr);
+        t = create_target(VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                          VK_IMAGE_ASPECT_COLOR_BIT, width, height);
+    }
+    fsr_width_ = width, fsr_height_ = height;
+}
+
+Target& VulkanRenderer::run_fsr(Target& frame) {
+    check(vkResetDescriptorPool(device_, fsr_pool_, 0), "vkResetDescriptorPool");   // (last frame's sets: its submit has finished)
+    transition(frame, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    Target* in = &frame;
+    for (uint32_t pass = 0; pass < 2; ++pass) {
+        Target& out = fsr_images_[pass];
+        transition(out, VK_IMAGE_LAYOUT_GENERAL);
+        VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        ai.descriptorPool = fsr_pool_;
+        ai.descriptorSetCount = 1;
+        ai.pSetLayouts = &fsr_set_layout_;
+        VkDescriptorSet set = VK_NULL_HANDLE;
+        check(vkAllocateDescriptorSets(device_, &ai, &set), "vkAllocateDescriptorSets");
+        const VkDescriptorImageInfo source{fsr_sampler_, in->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        const VkDescriptorImageInfo target{VK_NULL_HANDLE, out.view, VK_IMAGE_LAYOUT_GENERAL};
+        VkWriteDescriptorSet w[2]{};
+        for (uint32_t i = 0; i < 2; ++i) {
+            w[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            w[i].dstSet = set;
+            w[i].dstBinding = i;
+            w[i].descriptorCount = 1;
+            w[i].descriptorType = i ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            w[i].pImageInfo = i ? &target : &source;
+        }
+        vkUpdateDescriptorSets(device_, 2, w, 0, nullptr);
+        uint32_t push[20] = {};
+        if (pass == 0) fsr::easu_constants(config_.width, config_.height, fsr_width_, fsr_height_, push);
+        else fsr::rcas_constants(config_.sharpness, push);
+        push[16] = fsr_width_, push[17] = fsr_height_;
+        vkCmdBindPipeline(cmd_, VK_PIPELINE_BIND_POINT_COMPUTE, fsr_pipelines_[pass]);
+        vkCmdBindDescriptorSets(cmd_, VK_PIPELINE_BIND_POINT_COMPUTE, fsr_layout_, 0, 1, &set, 0, nullptr);
+        vkCmdPushConstants(cmd_, fsr_layout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof push, push);
+        vkCmdDispatch(cmd_, (fsr_width_ + 15) / 16, (fsr_height_ + 15) / 16, 1);   // a 16x16 tile a group
+        transition(out, pass == 0 ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        in = &out;
+    }
+    return fsr_images_[1];
 }
 
 Image VulkanRenderer::read(Target& t, uint32_t width, uint32_t height) {

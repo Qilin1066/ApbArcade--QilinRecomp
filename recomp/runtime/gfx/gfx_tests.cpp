@@ -91,7 +91,7 @@ int main(int argc, char** argv) {
     std::vector<uint32_t> art(16 * 12);
     for (uint32_t y = 0; y < 12; ++y)
         for (uint32_t x = 0; x < 16; ++x) art[y * 16 + x] = x >= 8 ? 0xff808080u : (x + y < 10 ? 0xffd0d0d0u : 0xff200040u);
-    auto look = [&](gfx::Effect effect) {
+    auto look = [&](gfx::Effect effect, bool fsr = false) {
         gfx::Config c;
         c.width = 16;
         c.height = 12;
@@ -100,10 +100,15 @@ int main(int argc, char** argv) {
         c.output_height = 56;
         c.effect = effect;
         c.upright_tube = true;
+        if (fsr) c.fsr = true, c.scaling = gfx::Scaling::fit;   // 4.67 times: FSR's EASU and RCAS, then a 1:1 copy
         std::string why;
         auto renderer = gfx::Renderer::create(c, &why);
         CHECK(renderer != nullptr);
         if (!renderer) return gfx::Image{};
+        if (fsr && !renderer->fsr_supported()) {
+            std::printf("FSR: this device's queue has no compute shaders: not checked\n");
+            return gfx::Image{};
+        }
         renderer->write_back_buffer(art.data());
         renderer->present();
         gfx::Image out = renderer->read_output();
@@ -144,6 +149,16 @@ int main(int argc, char** argv) {
         }
         CHECK(hi - lo > 20);
         CHECK(std::abs(sum / 24 - 0x80) < 40);
+    }
+
+    const gfx::Image fsr = look(gfx::Effect::none, true);
+    if (fsr.width == 80) {
+        // Fit: 75 x 56 (x 2..76). Black borders; flat areas stay flat; the
+        // staircase's edge is a smooth ramp, not a step (EASU), whatever RCAS sharpens.
+        CHECK(pixel_is(fsr, 0, 0, 0, 0, 0, 255) && pixel_is(fsr, 79, 55, 0, 0, 0, 255));
+        CHECK(std::abs(at(fsr, 60, 30, 0) - 0x80) <= 2 && std::abs(at(fsr, 60, 30, 2) - 0x80) <= 2);
+        CHECK(std::abs(at(fsr, 4, 2, 0) - 0xd0) <= 3);
+        CHECK(std::abs(at(fsr, 6, 52, 0) - 0x20) <= 3 && std::abs(at(fsr, 6, 52, 2) - 0x40) <= 3);
     }
 
     if (failures) std::fprintf(stderr, "%d check(s) failed\n", failures);
