@@ -42,9 +42,9 @@ void chunk(std::vector<uint8_t>& out, const char* type, const std::vector<uint8_
 
 bool write_png(const std::string& path, const Image& image) {
     // PNG dimensions are positive 31-bit values. Check arithmetic before comparing byte counts.
-    if (image.width == 0 || image.height == 0 || image.width > 0x7FFFFFFFu || image.height > 0x7FFFFFFFu ||
-        image.width > (std::numeric_limits<size_t>::max() - 1) / 4) return false;
+    if (image.width == 0 || image.height == 0 || image.width > 0x7FFFFFFFu || image.height > 0x7FFFFFFFu) return false;
     const size_t row = size_t(image.width) * 4;
+    if (row / 4 != image.width || row == std::numeric_limits<size_t>::max()) return false;
     if (image.height > std::numeric_limits<size_t>::max() / (row + 1) || image.rgba.size() != row * image.height) return false;
     // Raw scanlines: a filter byte (0, none) before each row.
     std::vector<uint8_t> raw;
