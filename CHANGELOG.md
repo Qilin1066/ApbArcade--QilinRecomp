@@ -11,7 +11,7 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 ## [Unreleased]
 
-## [0.25.3] - 2026-12-08
+## [0.25.4] - 2026-12-08
 
 ### Fixed
 
@@ -19,6 +19,7 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 - Preserve complete launcher records during concurrent writes. Keep both streams when child output and errors share a log.
 - Validate update names and sizes, honor cancellation before unpacking, and preserve files when a new launcher name is already in use.
 - Stream PNG frame captures with bounded memory. A failed setup preserves the current video sink, and finishing a capture restores it.
+- Fix a GCC 14 build error in the PNG writer. Packaging for tag 0.25.3 was stopped before publication.
 
 ## [0.25.2] - 2026-12-07
 

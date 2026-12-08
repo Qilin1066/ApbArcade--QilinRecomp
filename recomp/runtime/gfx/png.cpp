@@ -43,6 +43,10 @@ bool chunk(std::FILE* file, const char* type, std::span<const uint8_t> data) {
            write_bytes(file, data) && write_bytes(file, be32(crc));
 }
 
+struct CloseFile {
+    void operator()(std::FILE* file) const { std::fclose(file); }
+};
+
 }  // namespace
 
 bool write_png(const std::string& path, const Image& image) {
@@ -57,9 +61,9 @@ bool write_png(const std::string& path, const Image& image) {
     std::vector<uint8_t> block;
     block.reserve(block_size + 11);  // zlib header, stored block header and Adler-32
 #ifdef _WIN32
-    std::unique_ptr<std::FILE, decltype(&std::fclose)> file(_wfopen(native_path(path).c_str(), L"wb"), std::fclose);
+    std::unique_ptr<std::FILE, CloseFile> file(_wfopen(native_path(path).c_str(), L"wb"));
 #else
-    std::unique_ptr<std::FILE, decltype(&std::fclose)> file(std::fopen(path.c_str(), "wb"), std::fclose);
+    std::unique_ptr<std::FILE, CloseFile> file(std::fopen(path.c_str(), "wb"));
 #endif
     if (!file) return false;
     const std::array<uint8_t, 8> signature{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
