@@ -2,6 +2,7 @@
 #include "system2_audio.hpp"
 #include <algorithm>
 #include <sstream>
+#include <utility>
 
 namespace qilin::app {
 namespace {
@@ -12,7 +13,7 @@ constexpr int frame_size = 4;   // bytes: 16-bit stereo
 // at most), so a queue the device ran dry still holds them.
 constexpr int dry_frames = 16;
 }
-AudioOutput::AudioOutput() { open(); }
+AudioOutput::AudioOutput(std::string device) : device_(std::move(device)) { open(); }
 void AudioOutput::open() {
     ++open_attempts_;
     if (stream_) SDL_DestroyAudioStream(stream_);
@@ -21,7 +22,21 @@ void AudioOutput::open() {
     // The player can still choose with SDL_AUDIO_DEVICE_SAMPLE_FRAMES.
     if (!SDL_GetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES)) SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "1024");
     const SDL_AudioSpec spec{SDL_AUDIO_S16, 2, sample_rate};
-    stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
+    // The device the player chose, by its name, if it is there; else the default.
+    SDL_AudioDeviceID device = SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
+    std::string wanted;
+    { const std::lock_guard lock(device_mutex_); wanted = device_; }
+    if (!wanted.empty()) {
+        int count = 0;
+        if (SDL_AudioDeviceID* ids = SDL_GetAudioPlaybackDevices(&count)) {
+            for (int i = 0; i < count; ++i)
+                if (const char* name = SDL_GetAudioDeviceName(ids[i]); name && wanted == name) device = ids[i];
+            SDL_free(ids);
+        }
+    }
+    stream_ = SDL_OpenAudioDeviceStream(device, &spec, nullptr, nullptr);
+    // (A device by name that refuses: the default rather than silence.)
+    if (!stream_ && device != SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK) stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
     applied_volume_ = 100;
     pacer_.reset();
     started_ = false; ratio_ = chip_ratio; frequency_ppm_ = static_cast<int>(ratio_ * 1000000);
@@ -34,6 +49,16 @@ void AudioOutput::unavailable() {
     pacer_.reset();
     state_.store(State::unavailable);
     retry_at_ = SDL_GetTicks() + 1000;
+}
+std::vector<std::string> AudioOutput::playback_devices() {
+    std::vector<std::string> names;
+    int count = 0;
+    if (SDL_AudioDeviceID* ids = SDL_GetAudioPlaybackDevices(&count)) {
+        for (int i = 0; i < count; ++i)
+            if (const char* name = SDL_GetAudioDeviceName(ids[i]); name && *name) names.emplace_back(name);
+        SDL_free(ids);
+    }
+    return names;
 }
 AudioOutput::~AudioOutput() { if (stream_) SDL_DestroyAudioStream(stream_); }
 

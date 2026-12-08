@@ -351,6 +351,10 @@ int main(int argc, char** argv) {
     config.scanlines = saved.display.scanlines;
     config.mask = saved.display.mask;
     config.upright_tube = true;   // the cabinet's monitor is turned upright (ROT270)
+    config.fsr = saved.display.fsr;
+    config.sharpness = static_cast<float>(saved.display.sharpness) / 100.0f;
+    config.low_latency = saved.display.low_latency;
+    config.variable_refresh = saved.display.variable_refresh;
 #if defined(QILIN_IOS)
     app::ios::use_metal_surface(window, config);   // MoltenVK is linked in: SDL's Vulkan isn't used
 #else
@@ -406,12 +410,12 @@ int main(int argc, char** argv) {
     machine.video_sink = &video;
     std::vector<std::uint32_t> pixels(static_cast<std::size_t>(width) * height);   // the frame shown last (or about to be)
 
-    // Sound: the board's chips, queued to the default playback device. No
+    // Sound: the board's chips, queued to the chosen playback device (or the default). No
     // device is not an error; the game runs silent, with a note.
     std::unique_ptr<app::AudioOutput> sound;
     std::unique_ptr<sys2::AudioWorker> audio;
     if (!options.mute) {
-        sound = std::make_unique<app::AudioOutput>();
+        sound = std::make_unique<app::AudioOutput>(saved.sound.device);
         sound->set_volume(saved.sound.volume);
         audio = std::make_unique<sys2::AudioWorker>([&](std::span<const std::int16_t> pcm) { return sound->push(pcm); }, profiler.get());
         machine.sound_sink = audio.get();
@@ -579,6 +583,7 @@ int main(int argc, char** argv) {
 #endif
         if (sound) {
             sound->set_volume(input.settings.sound.volume);   // the menu's slider
+            sound->set_device(input.settings.sound.device);   // and its device (reopened with the next sound)
             if (SDL_GetTicks() >= audio_retry_at && !(SDL_WasInit(SDL_INIT_AUDIO) & SDL_INIT_AUDIO)) {
                 audio_retry_at = SDL_GetTicks() + 1000;
                 if (audio) audio->drain();

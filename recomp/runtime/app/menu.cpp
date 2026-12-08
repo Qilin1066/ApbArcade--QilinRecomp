@@ -1,4 +1,5 @@
 #include "menu.hpp"
+#include "audio_output.hpp"
 #include "capture.hpp"
 #include "crash.hpp"
 #include "path.hpp"
@@ -123,7 +124,7 @@ int display_repeats(SDL_Window* window, const DisplaySettings& d, double* refres
     const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
     const double hz = mode ? static_cast<double>(mode->refresh_rate) : 0.0;
     if (refresh) *refresh = hz;
-    return vsync_allowed && d.vsync && d.match_display ? repeats_for(hz) : 0;
+    return vsync_allowed && d.vsync && d.match_display && !d.variable_refresh ? repeats_for(hz) : 0;
 }
 
 Menu::Menu(SDL_Window* window, gfx::Renderer& renderer, Input& input, std::string settings_path)
@@ -867,6 +868,8 @@ void Menu::display_tab() {
         renderer_.set_scaling(d.scaling, d.smooth);
         renderer_.set_effect(d.effect, d.scanlines, d.mask);
         renderer_.set_vsync(d.vsync && !no_vsync);
+        renderer_.set_fsr(d.fsr, static_cast<float>(d.sharpness) / 100.0f);
+        renderer_.set_present(d.low_latency, d.variable_refresh);
     };
 #if !defined(QILIN_IOS)   // iPadOS: the whole screen, always
     ImGui::SeparatorText("Window");
@@ -909,6 +912,34 @@ void Menu::display_tab() {
     scaling_changed |= ImGui::RadioButton("Fill the window", &scaling, static_cast<int>(gfx::Scaling::stretch));
     if (scaling_changed) d.scaling = static_cast<gfx::Scaling>(scaling);
     changed |= scaling_changed;
+    {
+        // The cabinet's raster, upright: 384 x 512, a 3:4 picture. Wider
+        // screens show it pillarboxed: the game keeps its map current only 8 to
+        // 16 pixels past the screen's edges, so there is no more to show.
+        ImGui::BeginDisabled();
+        if (ImGui::BeginCombo(labelled("Aspect ratio"), "3:4 upright (the cabinet's)")) ImGui::EndCombo();
+        ImGui::EndDisabled();
+        beside(ImGui::CalcTextSize("(an arcade raster: black at the sides on a wide screen)").x);
+        ImGui::TextDisabled("(an arcade raster: black at the sides on a wide screen)");
+    }
+    ImGui::BeginDisabled();
+    bool smaa = false;
+    ImGui::Checkbox("SMAA anti-aliasing", &smaa);
+    ImGui::EndDisabled();
+    beside(ImGui::CalcTextSize("(not for sprites: their steps are the art; Smoothed pixel art draws them as lines)").x);
+    ImGui::TextDisabled("(not for sprites: their steps are the art; Smoothed pixel art draws them as lines)");
+    ImGui::BeginDisabled(!renderer_.fsr_supported());
+    changed |= ImGui::Checkbox("AMD FSR 1 upscaling", &d.fsr);
+    ImGui::EndDisabled();
+    {
+        const char* note = !renderer_.fsr_supported()          ? "(this graphics device has no compute shaders)"
+                           : d.scaling == gfx::Scaling::integer ? "(not at whole multiples)"
+                           : d.effect != gfx::Effect::none      ? "(with Plain only)"
+                                                                : "(where the picture is shown larger than it's drawn)";
+        beside(ImGui::CalcTextSize(note).x);
+        ImGui::TextDisabled("%s", note);
+    }
+    if (d.fsr) changed |= ImGui::SliderInt(labelled("FSR sharpness"), &d.sharpness, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp);
     int effect = static_cast<int>(d.effect);
     bool effect_changed = ImGui::RadioButton("Plain", &effect, static_cast<int>(gfx::Effect::none));
     beside(radio_width("Smoothed pixel art"));
@@ -938,13 +969,21 @@ void Menu::display_tab() {
         ImGui::TextDisabled("APB's monitor stood upright, so its scanlines run down the screen. They show best at Whole "
                             "multiples, or a large window: they fade out below about two screen pixels per line.");
     }
-    changed |= ImGui::Checkbox("Vsync", &d.vsync);
+    changed |= ImGui::Checkbox("Vsync (off: the lowest latency, may tear)", &d.vsync);
     if (no_vsync) ImGui::TextDisabled("Off for this run: apb was started with --no-vsync.");
+    ImGui::BeginDisabled(!d.vsync);
+    changed |= ImGui::Checkbox("Low latency (with vsync: at most one frame waiting)", &d.low_latency);
+    ImGui::EndDisabled();
+    beside(ImGui::CalcTextSize("(when matched to the display; off: one frame more, steadier on a busy PC)").x);
+    ImGui::TextDisabled("(when matched to the display; off: one frame more, steadier on a busy PC)");
     ImGui::Checkbox("Frame times (F3)", &d.performance_overlay);
     if (changed) apply();
 
     ImGui::SeparatorText("Refresh rate");
-    if (d.vsync) {
+    if (ImGui::Checkbox("Variable refresh (G-Sync, FreeSync: on in the driver too)", &d.variable_refresh)) apply();
+    if (d.vsync && d.variable_refresh) {
+        ImGui::TextDisabled("Each frame is presented as the game makes it, at the cabinet's exact 60.1 Hz: the display follows.");
+    } else if (d.vsync) {
         int speed = d.match_display ? 1 : 0;
         bool speed_changed = ImGui::RadioButton("Exact (the cabinet's 60.1 Hz)", &speed, 0);
         beside(radio_width("Match the display (smoothest)"));
@@ -987,7 +1026,23 @@ void Menu::display_tab() {
 
 void Menu::game_tab() {
     ImGui::SeparatorText("Sound");
-    ImGui::SliderInt(labelled("Volume"), &input_.settings.sound.volume, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp);
+    SoundSettings& sound = input_.settings.sound;
+    ImGui::SliderInt(labelled("Volume"), &sound.volume, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::BeginDisabled();
+    bool mute = true;
+    ImGui::Checkbox("Mute when unfocused", &mute);
+    ImGui::EndDisabled();
+    beside(ImGui::CalcTextSize("(always: APB pauses while another window is in front)").x);
+    ImGui::TextDisabled("(always: APB pauses while another window is in front)");
+    // The playback device: the system's default (followed when it changes), or one by name.
+    if (!sound_devices_loaded_) sound_devices_ = AudioOutput::playback_devices(), sound_devices_loaded_ = true;
+    if (ImGui::BeginCombo(labelled("Sound device"), sound.device.empty() ? "The system's default" : sound.device.c_str())) {
+        if (ImGui::Selectable("The system's default", sound.device.empty())) sound.device.clear();
+        for (const std::string& name : sound_devices_)
+            if (ImGui::Selectable(name.c_str(), sound.device == name)) sound.device = name;
+        ImGui::EndCombo();
+    }
+    ImGui::TextDisabled("A device that isn't there (unplugged) plays on the system's default.");
 
     ImGui::SeparatorText("The cabinet");
     ImGui::Checkbox("Self-test switch (F2)", &input_.test_switch);
@@ -1020,7 +1075,8 @@ void Menu::game_tab() {
 
     ImGui::SeparatorText("About");
     ImGui::TextWrapped("APB QilinRecomp %s: a static recompilation, the game's own code compiled for this computer.", QILIN_APP_VERSION);
-    ImGui::TextWrapped("APB: Atari Games, 1987. Graphics: Vulkan. Window, sound and input: SDL3 (zlib). Menu: Dear ImGui (MIT).");
+    ImGui::TextWrapped("APB: Atari Games, 1987. Graphics: Vulkan. Window, sound and input: SDL3 (zlib). Menu: Dear ImGui (MIT). "
+                       "AMD FidelityFX FSR 1 (MIT).");
     ImGui::TextWrapped("Settings file: %s", path_.c_str());
     const auto folder = qilin::native_path(path_).parent_path().u8string();
     ImGui::TextWrapped("Saves (high scores and audits): %s", std::string(folder.begin(), folder.end()).c_str());

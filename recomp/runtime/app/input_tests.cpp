@@ -284,6 +284,11 @@ int main(int argc, char** argv) {
     input.settings.display = {gfx::Scaling::stretch, false, gfx::Effect::crt, 0.25f, 0.75f, false, true, true, "Monitor = 2", "Some GPU"};
     input.settings.display.performance_overlay = true;
     input.settings.sound.volume = 35;
+    input.settings.display.fsr = true;
+    input.settings.display.sharpness = 37;
+    input.settings.display.low_latency = false;
+    input.settings.display.variable_refresh = true;
+    input.settings.sound.device = "Speakers (Some Device)";
     input.settings.rom_dir = "D:\\APB Arcade Project";
     input.settings.moza_angle = true;
     input.settings.moza_sdk = "D:\\Wheel tools\\MOZA_SDK.dll";
@@ -298,6 +303,9 @@ int main(int argc, char** argv) {
     CHECK(loaded.display.scaling == gfx::Scaling::stretch && !loaded.display.smooth && !loaded.display.vsync && loaded.display.fullscreen);
     CHECK(loaded.display.match_display);
     CHECK(loaded.display.performance_overlay && loaded.sound.volume == 35 && app::Settings{}.sound.volume == 100);
+    CHECK(loaded.display.fsr && loaded.display.sharpness == 37 && !loaded.display.low_latency && loaded.display.variable_refresh);
+    CHECK(loaded.sound.device == "Speakers (Some Device)" && app::Settings{}.sound.device.empty());
+    CHECK(!app::Settings{}.display.fsr && app::Settings{}.display.low_latency && !app::Settings{}.display.variable_refresh);
     CHECK(loaded.rom_dir == "D:\\APB Arcade Project");
     // The stick's settings; a file from before them, with the old stick_counts = 6, gets the new defaults.
     CHECK(loaded.stick_speed == input.settings.stick_speed && loaded.stick_curve == input.settings.stick_curve);

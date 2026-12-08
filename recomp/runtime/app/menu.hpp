@@ -129,6 +129,8 @@ private:
     bool sdl_backend_ = false;              // ImGui's SDL3 backend is up (shut down even if Vulkan's never was)
     std::vector<persist::EepromCopy> copies_;   // the Game page's list, read when the page first shows
     bool copies_loaded_ = false;
+    std::vector<std::string> sound_devices_;   // the playback devices, listed when the Game page first shows
+    bool sound_devices_loaded_ = false;
     std::string restore_note_;              // what choosing a copy did
     // F9: the frames still to take, those taken (PNG), and where the capture
     // went (shown in the hint's place, and in the open menu, until banner_until_).

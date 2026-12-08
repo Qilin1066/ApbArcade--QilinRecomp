@@ -11,6 +11,10 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 ## [Unreleased]
 
+### Added
+
+- The settings menu lines up with the other QilinRecomp games' where an arcade raster allows. Display: AMD FidelityFX FSR 1 upscaling (EASU and RCAS, MIT, vendored in `third_party/fsr1` as in GBTGhoulies--QilinRecomp) with a sharpness slider, for the plain picture shown larger than whole multiples; low latency (with vsync and matched to the display, the shortest swapchain queue; off, one image more); variable refresh (G-Sync, FreeSync: every frame presented in turn at the cabinet's 60.1 Hz). Game: the sound's playback device by name (the system's default, followed as it changes, otherwise). The menu says why SMAA, an aspect-ratio choice and mute-when-unfocused aren't offered: the sprites' steps are the art, the upright 3:4 raster has no more to show at the sides (the board's map is current only 8-16 pixels past the edges), and the game already pauses, silent, whenever another window is in front. Settings file keys: `fsr`, `fsr_sharpness`, `low_latency`, `variable_refresh`, `sound_device`. `qilin_gfx_tests` checks FSR's output.
+
 ## [0.25.4] - 2026-12-08
 
 ### Fixed

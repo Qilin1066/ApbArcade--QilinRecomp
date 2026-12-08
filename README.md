@@ -13,8 +13,8 @@ A static recompilation of **APB — All Points Bulletin** (Atari Games, Atari Sy
 - **Arcade-exact** — every frame the same as MAME's CPU cores give, at a small fraction of a desktop core
 - **A CRT look** — scanlines running down the screen as on the cabinet's upright monitor, with phosphor stripes; or pixel art smoothed into lines
 - **Presets** — Original (whole multiples, plain pixels), Arcade monitor and Smooth
-- **Sharp scaling** — whole multiples, fit or fill, in a window or full screen on any display
-- **Smooth pacing** — the cabinet's exact 60.1 Hz, or matched to a display near 60 Hz so every frame is shown
+- **Sharp scaling** — whole multiples, fit or fill, in a window or full screen on any display; AMD FSR 1 upscaling with adjustable sharpness where the picture is shown larger than whole multiples
+- **Smooth pacing** — the cabinet's exact 60.1 Hz, or matched to a display near 60 Hz so every frame is shown; variable refresh (G-Sync, FreeSync) and low-latency presenting
 
 ### Play
 
@@ -232,7 +232,7 @@ No window or Vulkan driver is needed. Leave `QILIN_ROM_DIR` empty for the tests 
 | `tools/handoff/`, `tools/audio_trace/`, `tools/video_trace/` | Diagnostics: hand a native run over to MAME's cores; trace audio and video state |
 | `tools/player-kit/` | The downloads: the launcher (`launcher/`, shared with the other QilinRecomp projects), packaging for Windows, Linux and macOS, their checks, the README templates, the hardware check |
 | `tools/build-apb.sh`, `tools/build-apb.ps1` | One-step build of the game from your ROMs |
-| `third_party/` | Vendored: the Vulkan headers, volk, Dear ImGui, ymfm, and MAME's T-11, 6502 and TMS5220 cores. See `third_party/README.md` |
+| `third_party/` | Vendored: the Vulkan headers, volk, Dear ImGui, AMD FidelityFX FSR 1, ymfm, and MAME's T-11, 6502 and TMS5220 cores. See `third_party/README.md` |
 | `docs/` | Design targets and roadmap, the board, the recompiler, wheels, profiling, validation records, naming |
 
 ## Versions and changes
@@ -243,7 +243,7 @@ Releases are tagged `vX.Y.Z` on GitHub, and every release is recorded in [`CHANG
 
 All rights reserved. No license is granted for this project's own code or documentation. Previously released versions remain subject to the licenses under which they were distributed. Versions before 2026-11-21 were released under MIT, and those copies stay under MIT.
 
-The vendored code in `third_party/` keeps its own licences: MAME's T-11, 6502 and TMS5220 cores and ymfm (BSD-3-Clause), Dear ImGui (MIT), volk (MIT) and the Vulkan headers (Apache-2.0 or MIT). The MAME scheduler port in `recomp/runtime/mame/` follows MAME's BSD-3-Clause. SDL3 (zlib), fetched at build time, and what the downloads bundle keep theirs: LLVM-MinGW on Windows, zig on Linux, and MoltenVK on macOS (Apache-2.0 or MIT, with what they contain). Each download carries every licence in `LICENSES/`. See `third_party/README.md`.
+The vendored code in `third_party/` keeps its own licences: MAME's T-11, 6502 and TMS5220 cores and ymfm (BSD-3-Clause), Dear ImGui (MIT), AMD FidelityFX FSR 1 (MIT), volk (MIT) and the Vulkan headers (Apache-2.0 or MIT). The MAME scheduler port in `recomp/runtime/mame/` follows MAME's BSD-3-Clause. SDL3 (zlib), fetched at build time, and what the downloads bundle keep theirs: LLVM-MinGW on Windows, zig on Linux, and MoltenVK on macOS (Apache-2.0 or MIT, with what they contain). Each download carries every licence in `LICENSES/`. See `third_party/README.md`.
 
 The game itself is Atari Games' and is not covered by anything here: you need your own ROMs, and nothing built from them may be shared.
 

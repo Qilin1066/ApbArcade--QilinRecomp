@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <cstdint>
 #include <atomic>
+#include <mutex>
 #include <span>
 #include <string>
+#include <vector>
 
 namespace qilin::app {
 // How much sound to keep queued for the playback device, and how fast to
@@ -59,7 +61,7 @@ private:
 // the worker, and destroy only after joining it.
 class AudioOutput {
 public:
-    AudioOutput();
+    explicit AudioOutput(std::string device = {});   // (set_device's)
     ~AudioOutput();
     AudioOutput(const AudioOutput&) = delete;
     AudioOutput& operator=(const AudioOutput&) = delete;
@@ -73,6 +75,15 @@ public:
     // The player's volume, 0 to 100 percent of the board's own level. From
     // any thread; the worker applies it to the stream with the next sound.
     void set_volume(int percent) { volume_.store(std::clamp(percent, 0, 100)); }
+    // The playback device by its name (empty: the system's default, followed
+    // when it changes). From any thread; reopened on the worker's next sound.
+    // A device by name that isn't there (unplugged) plays on the default.
+    void set_device(const std::string& name) {
+        { const std::lock_guard lock(device_mutex_); if (device_ == name) return; device_ = name; }
+        request_reopen();
+    }
+    // The playback devices' names, as SDL lists them now.
+    static std::vector<std::string> playback_devices();
     // Snapshot counters without touching the worker-owned SDL stream.
     [[nodiscard]] std::string diagnostics() const;
 private:
@@ -84,6 +95,8 @@ private:
     std::atomic<std::uint64_t> open_attempts_{0}, starvations_{0}, submitted_frames_{0}, queue_peak_{0};
     std::atomic<int> last_queued_{0}, frequency_ppm_{1000000}, period_frames_{0}, target_frames_{0}, extra_frames_{0};
     std::atomic<int> volume_{100};
+    std::mutex device_mutex_;
+    std::string device_;   // (device_mutex_)
     int applied_volume_ = 100;   // a new stream starts at full
     Uint64 retry_at_ = 0;
     SDL_AudioStream* stream_ = nullptr;
