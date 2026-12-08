@@ -21,18 +21,34 @@ int main() {
     for (size_t i=0;i<data.size();++i) data[i].resize(qilin::rom::region_info(static_cast<qilin::rom::Region>(i)).size);
     const auto set = qilin::rom::RomSet::from_regions(std::move(data),{});
     qilin::sys2::Machine machine(set.region(qilin::rom::Region::main_cpu),set.region(qilin::rom::Region::sound_cpu));
+    struct ExistingSink final : qilin::sys2::Machine::VideoSink {
+        void draw_through(const qilin::sys2::Machine&, int) override {}
+        void vblank(const qilin::sys2::Machine&) override {}
+    } existing;
+    machine.video_sink = &existing;
+    {
+        qilin::tools::FrameCapture invalid;
+        invalid.hashes_path = qilin::utf8_path(root / "absent-parent" / "hashes.txt");
+        if (invalid.attach(set, machine) || machine.video_sink != &existing) return 1;
+    }
+    {
+        qilin::tools::FrameCapture previous;
+        previous.mame_pixels = true;
+        if (!previous.add("0:" + qilin::utf8_path(root / "frame-zero.png"))) return 1;
+        if (previous.attach(set, machine) || machine.video_sink != &existing) return 1;
+    }
     {
         qilin::tools::FrameCapture final;
         const auto image = root / "final.png";
         if (!final.add("0:"+qilin::utf8_path(image)) || !final.attach(set,machine)) return 1;
         machine.video_sink->vblank(machine);
-        if (!final.finish(machine) || !fs::is_regular_file(image) || fs::file_size(image)<44) return 1;
+        if (!final.finish(machine) || machine.video_sink != &existing || !fs::is_regular_file(image) || fs::file_size(image)<44) return 1;
     }
     {
         qilin::tools::FrameCapture bad;
         if (!bad.add("0:"+qilin::utf8_path(root/"absent-parent"/"failed.png")) || !bad.attach(set,machine)) return 1;
         machine.video_sink->vblank(machine);
-        if (bad.finish(machine)) return 1;
+        if (bad.finish(machine) || machine.video_sink != &existing) return 1;
     }
     {
         qilin::tools::FrameCapture hashes;
@@ -40,7 +56,7 @@ int main() {
         hashes.hashes_path = qilin::utf8_path(file);
         if (!hashes.attach(set,machine)) return 1;
         machine.video_sink->vblank(machine);
-        if (!hashes.finish(machine) || fs::file_size(file)==0) return 1;
+        if (!hashes.finish(machine) || machine.video_sink != &existing || fs::file_size(file)==0) return 1;
     }
     machine.video_sink = nullptr;
     return 0;

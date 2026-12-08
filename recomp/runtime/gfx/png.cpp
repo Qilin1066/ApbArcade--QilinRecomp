@@ -5,6 +5,8 @@
 #include <limits>
 #include <cstddef>
 #include <cstdio>
+#include <memory>
+#include <span>
 
 #include "gfx.hpp"
 #include "../path.hpp"
@@ -26,16 +28,19 @@ uint32_t crc32(const uint8_t* p, size_t n, uint32_t crc = 0xFFFFFFFFu) {
     return crc;
 }
 
-void be32(std::vector<uint8_t>& v, uint32_t x) {
-    for (int s = 24; s >= 0; s -= 8) v.push_back(uint8_t(x >> s));
+std::array<uint8_t, 4> be32(uint32_t x) {
+    return {uint8_t(x >> 24), uint8_t(x >> 16), uint8_t(x >> 8), uint8_t(x)};
 }
 
-void chunk(std::vector<uint8_t>& out, const char* type, const std::vector<uint8_t>& data) {
-    be32(out, uint32_t(data.size()));
-    const size_t start = out.size();
-    out.insert(out.end(), type, type + 4);
-    out.insert(out.end(), data.begin(), data.end());
-    be32(out, crc32(out.data() + start, out.size() - start) ^ 0xFFFFFFFFu);
+bool write_bytes(std::FILE* file, std::span<const uint8_t> bytes) {
+    return bytes.empty() || std::fwrite(bytes.data(), 1, bytes.size(), file) == bytes.size();
+}
+
+bool chunk(std::FILE* file, const char* type, std::span<const uint8_t> data) {
+    const auto name = reinterpret_cast<const uint8_t*>(type);
+    const uint32_t crc = crc32(data.data(), data.size(), crc32(name, 4)) ^ 0xFFFFFFFFu;
+    return write_bytes(file, be32(uint32_t(data.size()))) && write_bytes(file, {name, 4}) &&
+           write_bytes(file, data) && write_bytes(file, be32(crc));
 }
 
 }  // namespace
@@ -46,50 +51,46 @@ bool write_png(const std::string& path, const Image& image) {
     const size_t row = size_t(image.width) * 4;
     if (row / 4 != image.width || row == std::numeric_limits<size_t>::max()) return false;
     if (image.height > std::numeric_limits<size_t>::max() / (row + 1) || image.rgba.size() != row * image.height) return false;
-    // Raw scanlines: a filter byte (0, none) before each row.
-    std::vector<uint8_t> raw;
-    raw.reserve((row + 1) * image.height);
-    for (uint32_t y = 0; y < image.height; ++y) {
-        raw.push_back(0);
-        raw.insert(raw.end(), image.rgba.begin() + std::ptrdiff_t(y * row), image.rgba.begin() + std::ptrdiff_t((y + 1) * row));
-    }
-    // zlib stream of stored blocks, with its Adler-32.
-    std::vector<uint8_t> z{0x78, 0x01};
-    for (size_t at = 0; at < raw.size() || raw.empty();) {
-        const size_t n = std::min<size_t>(65535, raw.size() - at);
-        const bool last = at + n == raw.size();
-        z.push_back(last ? 1 : 0);
-        z.push_back(uint8_t(n));
-        z.push_back(uint8_t(n >> 8));
-        z.push_back(uint8_t(~n));
-        z.push_back(uint8_t(~n >> 8));
-        z.insert(z.end(), raw.begin() + std::ptrdiff_t(at), raw.begin() + std::ptrdiff_t(at + n));
-        at += n;
-        if (last) break;
-    }
-    uint32_t a = 1, b = 0;
-    for (uint8_t v : raw) {
-        a = (a + v) % 65521;
-        b = (b + a) % 65521;
-    }
-    be32(z, (b << 16) | a);
-
-    std::vector<uint8_t> out{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
-    std::vector<uint8_t> ihdr;
-    be32(ihdr, image.width);
-    be32(ihdr, image.height);
-    ihdr.insert(ihdr.end(), {8, 6, 0, 0, 0});  // 8 bits, RGBA, deflate, adaptive filters, no interlace
-    chunk(out, "IHDR", ihdr);
-    chunk(out, "IDAT", z);
-    chunk(out, "IEND", {});
+    // A single zlib stream spans the IDAT chunks. A stored block at a time
+    // keeps working memory bounded and every chunk well below PNG's size limit.
+    constexpr size_t block_size = 65535;
+    std::vector<uint8_t> block;
+    block.reserve(block_size + 11);  // zlib header, stored block header and Adler-32
 #ifdef _WIN32
-    std::FILE* f = _wfopen(native_path(path).c_str(), L"wb");   // UTF-8 text, not the ANSI code page
+    std::unique_ptr<std::FILE, decltype(&std::fclose)> file(_wfopen(native_path(path).c_str(), L"wb"), std::fclose);
 #else
-    std::FILE* f = std::fopen(path.c_str(), "wb");
+    std::unique_ptr<std::FILE, decltype(&std::fclose)> file(std::fopen(path.c_str(), "wb"), std::fclose);
 #endif
-    if (!f) return false;
-    const bool ok = std::fwrite(out.data(), 1, out.size(), f) == out.size();
-    return std::fclose(f) == 0 && ok;
+    if (!file) return false;
+    const std::array<uint8_t, 8> signature{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+    const auto w = be32(image.width), h = be32(image.height);
+    const std::array<uint8_t, 13> ihdr{w[0], w[1], w[2], w[3], h[0], h[1], h[2], h[3], 8, 6, 0, 0, 0};
+    if (!write_bytes(file.get(), signature) || !chunk(file.get(), "IHDR", ihdr)) return false;
+
+    const size_t stride = row + 1;
+    size_t remaining = stride * image.height;
+    size_t column = 0, pixel_byte = 0;
+    uint32_t a = 1, b = 0;
+    block.insert(block.end(), {0x78, 0x01});
+    while (remaining != 0) {
+        const size_t n = std::min(block_size, remaining);
+        remaining -= n;
+        block.insert(block.end(), {uint8_t(remaining == 0), uint8_t(n), uint8_t(n >> 8), uint8_t(~n), uint8_t(~n >> 8)});
+        for (size_t i = 0; i < n; ++i) {
+            const uint8_t byte = column == 0 ? 0 : image.rgba[pixel_byte++];
+            if (++column == stride) column = 0;
+            block.push_back(byte);
+            a = (a + byte) % 65521;
+            b = (b + a) % 65521;
+        }
+        if (remaining == 0) {
+            const auto checksum = be32((b << 16) | a);
+            block.insert(block.end(), checksum.begin(), checksum.end());
+        }
+        if (!chunk(file.get(), "IDAT", block)) return false;
+        block.clear();
+    }
+    return chunk(file.get(), "IEND", {}) && std::fclose(file.release()) == 0;
 }
 
 }  // namespace qilin::gfx

@@ -59,20 +59,13 @@ public:
     bool mame_pixels = false;
     bool attach(const rom::RomSet& set, sys2::Machine& machine) {
         if (wanted_.empty() && !draw_all && hashes_path.empty()) return true;
-        graphics_ = std::make_unique<sys2::Graphics>(set);
-        video_ = std::make_unique<sys2::Video>(*graphics_);
-        video_->profiler = profiler;
-        std::vector<std::uint64_t> frames;
-        for (const auto& w : wanted_) frames.push_back(mame_pixels && w.frame > 0 ? w.frame - 1 : w.frame);
-        if (!draw_all && hashes_path.empty()) video_->draw_only(std::move(frames));
-        machine.video_sink = video_.get();
-        if (mame_pixels) {
-            if (!hashes_path.empty() || look_) {
-                std::print(stderr, "--mame-pixels saves plain frames only (no --frame-hashes or --look)\n");
-                return false;
-            }
-            mame_sink_.capture = this;
-            machine.video_sink = &mame_sink_;
+        if (mame_pixels && (!hashes_path.empty() || look_)) {
+            std::print(stderr, "--mame-pixels saves plain frames only (no --frame-hashes or --look)\n");
+            return false;
+        }
+        if (mame_pixels && std::ranges::any_of(wanted_, [](const auto& w) { return w.frame == 0; })) {
+            std::print(stderr, "--mame-pixels needs a frame after frame 0\n");
+            return false;
         }
         if (!hashes_path.empty()) {
             hashes_.reset(open_tool_file(hashes_path, "w"));
@@ -80,6 +73,20 @@ public:
                 std::print(stderr, "could not write {}\n", hashes_path);
                 return false;
             }
+        }
+        graphics_ = std::make_unique<sys2::Graphics>(set);
+        video_ = std::make_unique<sys2::Video>(*graphics_);
+        video_->profiler = profiler;
+        std::vector<std::uint64_t> frames;
+        for (const auto& w : wanted_) frames.push_back(mame_pixels ? w.frame - 1 : w.frame);
+        if (!draw_all && hashes_path.empty()) video_->draw_only(std::move(frames));
+        previous_sink_ = machine.video_sink;
+        machine.video_sink = video_.get();
+        if (mame_pixels) {
+            mame_sink_.capture = this;
+            machine.video_sink = &mame_sink_;
+        }
+        if (hashes_) {
             hasher_.capture = this;
             machine.video_sink = &hasher_;
         }
@@ -113,8 +120,11 @@ public:
     }
 
     // The last completed frame may not have reached the next poll. Flush it and all buffered hashes.
-    bool finish(const sys2::Machine& machine) {
+    bool finish(sys2::Machine& machine) {
         const bool captured = poll(machine);
+        if (machine.video_sink &&
+            (machine.video_sink == video_.get() || machine.video_sink == &mame_sink_ || machine.video_sink == &hasher_))
+            machine.video_sink = previous_sink_;
         const bool written = !hashes_ || finish_tool_file(hashes_.release(), hashes_path);
         return captured && written;
     }
@@ -189,6 +199,7 @@ private:
     std::unique_ptr<sys2::Graphics> graphics_;
     std::unique_ptr<sys2::Video> video_;
     std::unique_ptr<gfx::Renderer> look_;
+    sys2::Machine::VideoSink* previous_sink_ = nullptr;
     std::uint64_t seen_ = 0;
 };
 
