@@ -18,6 +18,9 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 ### Changed
 
 - Launcher 16 (`tools/player-kit/launcher/`): the same launcher folder as every sister project, the union of their copies (Toy Commander's several games per download, Wii Play's Dolphin disc images, Road Rage's image extraction, shader preparation, disc library scan and crash report, Metropolis Street Racer's bounded file reads and safer program swaps, and the shared JSON, version and command parser tests). Each game-specific feature is a `game.txt` key, off by default, so nothing changes for this game's players beyond the shared fixes; ADOPTING.md lists the keys.
+- The CPU renderer widens eight playfield pens at a time with SSE2 or AArch64 Neon. It clips partial tiles at the screen edges.
+- The CPU renderer decodes a playfield cell once for all visible scanlines in its tile row.
+- The CPU renderer reads each alphanumeric cell once per tile row and draws only its visible character rows within the current raster band.
 
 ## [0.25.4] - 2026-12-08
 

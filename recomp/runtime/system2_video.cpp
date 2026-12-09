@@ -1,7 +1,14 @@
 #include "system2_video.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
+
+#if defined(__SSE2__) || defined(_M_X64)
+#include <emmintrin.h>
+#elif defined(__aarch64__) || defined(_M_ARM64)
+#include <arm_neon.h>
+#endif
 
 namespace qilin::sys2 {
 
@@ -69,20 +76,44 @@ void render(const RenderView& view, const Graphics& graphics, Frame& frame, int 
         return index < 0x1000 ? pages[1][index] : pages[2][index & 0xfff];
     };
 
-    // Playfield: opaque, 8 pixels of a tile at a time.
-    for (int y = first; y <= last; ++y) {
+    // Look up a playfield cell once for the visible part of its tile row.
+    // Keep the interior loop at eight pixels so its writes can be widened.
+    static_assert(W % 8 == 0);
+    const int left_offset = sx & 7;
+    const int left_pixels = left_offset ? 8 - left_offset : 0;
+    const int right_edge = W - left_offset;
+    for (int y = first; y <= last;) {
         const int ty = (y + sy) & 511;
+        const int rows = std::min(8 - (ty & 7), last - y + 1);
         std::uint16_t* out = &frame.pens[static_cast<std::size_t>(y) * W];
-        for (int x = 0; x < W;) {
+        auto draw_tile = [&]<bool Full>(int x, int from, int count) {
             const int tx = (x + sx) & 1023;
             const std::uint16_t data = playfield_data(tx, ty);
             const unsigned code = (banks[(data >> 10) & 1] << 10) | (data & 0x3ff);
             const auto base = static_cast<std::uint16_t>(128 + ((data >> 11) & 7) * 16);
-            const std::uint8_t* pixels = graphics.tile(code) + (ty & 7) * 8;
-            const int from = tx & 7, n = std::min(8 - from, W - x);
-            for (int i = 0; i < n; ++i) out[x + i] = static_cast<std::uint16_t>(base + pixels[from + i]);
-            x += n;
-        }
+            const std::uint8_t* pixels = graphics.tile(code) + (ty & 7) * 8 + from;
+            for (int r = 0; r < rows; ++r) {
+                const std::uint8_t* src = pixels + r * 8;
+                std::uint16_t* dst = out + r * W + x;
+                if constexpr (Full) {
+#if defined(__SSE2__) || defined(_M_X64)
+                    const __m128i pens = _mm_loadl_epi64(reinterpret_cast<const __m128i*>(src));
+                    const __m128i indices = _mm_unpacklo_epi8(pens, _mm_setzero_si128());
+                    _mm_storeu_si128(reinterpret_cast<__m128i*>(dst), _mm_add_epi16(indices, _mm_set1_epi16(static_cast<short>(base))));
+#elif defined(__aarch64__) || defined(_M_ARM64)
+                    vst1q_u16(dst, vaddq_u16(vmovl_u8(vld1_u8(src)), vdupq_n_u16(base)));
+#else
+                    for (int i = 0; i < 8; ++i) dst[i] = static_cast<std::uint16_t>(base + src[i]);
+#endif
+                } else {
+                    for (int i = 0; i < count; ++i) dst[i] = static_cast<std::uint16_t>(base + src[i]);
+                }
+            }
+        };
+        if (left_pixels) draw_tile.operator()<false>(0, left_offset, left_pixels);
+        for (int x = left_pixels; x < right_edge; x += 8) draw_tile.operator()<true>(x, 0, 8);
+        if (left_offset) draw_tile.operator()<false>(right_edge, 0, left_offset);
+        y += rows;
     }
 
     // Motion objects into their own bitmap (0xFFFF: nothing), as atarimo.cpp
@@ -159,19 +190,30 @@ void render(const RenderView& view, const Graphics& graphics, Frame& frame, int 
         }
     }
 
-    // Alphanumerics on top, pen 0 transparent; rows with nothing visible skipped.
-    for (int y = first; y <= last; ++y) {
-        const std::uint16_t* cells = &pages[0][(y >> 3) * 64];
-        std::uint16_t* out = &frame.pens[static_cast<std::size_t>(y) * W];
-        const unsigned r = static_cast<unsigned>(y & 7);
+    // A character cell keeps its code and colour for up to eight scanlines.
+    // Intersect its visible rows with this band's portion of the cell.
+    for (int y = first; y <= last;) {
+        const int top = y & ~7;
+        const int end = std::min(top + 8, last + 1);
+        const unsigned visible_rows = ((1u << (end - top)) - 1) & ~((1u << (y - top)) - 1);
+        const std::uint16_t* cells = &pages[0][(top >> 3) * 64];
+        std::uint16_t* out = &frame.pens[static_cast<std::size_t>(top) * W];
         for (int c = 0; c < 64; ++c) {
             const std::uint16_t data = cells[c];
-            if (!(graphics.character_rows(data & 0x3ffu) >> r & 1)) continue;
-            const std::uint8_t* pixels = graphics.character(data & 0x3ffu) + r * 8;
+            const unsigned code = data & 0x3ffu;
+            unsigned rows = graphics.character_rows(code) & visible_rows;
+            if (!rows) continue;
+            const std::uint8_t* pixels = graphics.character(code);
             const auto base = static_cast<std::uint16_t>(64 + ((data >> 13) & 7) * 4);
-            for (int i = 0; i < 8; ++i)
-                if (pixels[i]) out[c * 8 + i] = static_cast<std::uint16_t>(base + pixels[i]);
+            for (; rows; rows &= rows - 1) {
+                const int r = std::countr_zero(rows);
+                const std::uint8_t* src = pixels + r * 8;
+                std::uint16_t* dst = out + r * W + c * 8;
+                for (int i = 0; i < 8; ++i)
+                    if (src[i]) dst[i] = static_cast<std::uint16_t>(base + src[i]);
+            }
         }
+        y = end;
     }
 }
 

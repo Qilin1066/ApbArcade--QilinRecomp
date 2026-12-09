@@ -710,6 +710,50 @@ void test_video() {
     sys2::render(m, g, *frame, 0, 0);
     CHECK(frame->pens[5] == 128 + 14 && frame->pens[0] == 128 && frame->pens[8 * sys2::Frame::width] == 128 + 14);
 
+    // Check both clipped tiles and the full tiles for every scroll alignment.
+    // This view wraps horizontally, crosses between playfield RAM pages,
+    // and starts and ends inside tile rows.
+    sys2::VideoPages pages{};
+    std::fill_n(pages[0].begin(), 0xc00, std::uint16_t{2}); // blank character
+    for (unsigned i = 0; i < 0x1000; ++i) {
+        pages[1][i] = static_cast<std::uint16_t>((i & 1) | ((i & 7) << 11));
+        pages[2][i] = static_cast<std::uint16_t>((~i & 1) | ((~i & 7) << 11));
+    }
+    bool playfield_matches = true;
+    for (int sx = 1016; sx < 1024; ++sx) {
+        constexpr int sy = 253, first = 1, last = 12;
+        frame->pens.fill(0xffff);
+        sys2::render(sys2::RenderView{pages, sx, sy, {0, 0}}, g, *frame, first, last);
+        CHECK(frame->pens[first * sys2::Frame::width - 1] == 0xffff);
+        CHECK(frame->pens[(last + 1) * sys2::Frame::width] == 0xffff);
+        for (int y = first; y <= last; ++y) {
+            const int ty = y + sy;
+            for (int x = 0; x < static_cast<int>(sys2::Frame::width); ++x) {
+                const int tx = (x + sx) & 1023;
+                const int index = (ty / 8) * 128 + tx / 8;
+                const auto tile = pages[1 + (index >> 12)][index & 0xfff];
+                const int expected = 128 + ((tile >> 11) & 7) * 16 + g.tile(tile & 1)[(ty & 7) * 8 + (tx & 7)];
+                playfield_matches &= frame->pens[y * sys2::Frame::width + x] == expected;
+            }
+        }
+    }
+    CHECK(playfield_matches);
+
+    // Alpha cells on either side of a band boundary have distinct palettes.
+    // A band that starts and ends partway through a row clips its masks.
+    pages[1].fill(0);
+    pages[2].fill(0);
+    pages[0][0] = (3 << 13) | 1;
+    pages[0][1] = 5 << 13;
+    pages[0][64] = (2 << 13) | 1;
+    pages[0][65] = 6 << 13;
+    frame->pens.fill(0xffff);
+    constexpr unsigned width = sys2::Frame::width;
+    sys2::render(sys2::RenderView{pages, 0, 0, {0, 0}}, g, *frame, 1, 8);
+    CHECK(frame->pens[0] == 0xffff && frame->pens[9 * width + 8] == 0xffff);
+    CHECK(frame->pens[width] == 128 && frame->pens[width + 8] == 64 + 5 * 4 + 1);
+    CHECK(frame->pens[8 * width] == 64 + 2 * 4 + 2 && frame->pens[8 * width + 8] == 128 + 14);
+
     // The two colour conversions agree, rotation included.
     frame->pens[3] = 200;
     m.main_write16(0x1000 + 200 * 2, 0xf84f);   // RRRRGGGGBBBBIIII: a bright red-orange
