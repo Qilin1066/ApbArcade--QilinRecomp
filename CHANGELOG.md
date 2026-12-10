@@ -11,6 +11,8 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-10
+
 ### Added
 
 - The settings menu lines up with the other QilinRecomp games' where an arcade raster allows. Display: sharp bilinear, which takes the place the sister recomps give AMD FSR and SMAA (the owner, 2026-12-08: a permanent replacement for both here): at a scale that isn't whole, every source pixel stays square, flat and crisp, and only the one window pixel across each edge is blended, so pixels come out even in size with no blur and no uneven columns (`shaders/sharp_bilinear.frag`, written for this project; the "Sharp bilinear" box replaces "Smooth", whose plain bilinear blit it supersedes, same `smooth` key); low latency (with vsync and matched to the display, the shortest swapchain queue; off, one image more); variable refresh (G-Sync, FreeSync: every frame presented in turn at the cabinet's 60.1 Hz). Game: the sound's playback device by name (the system's default, followed as it changes, otherwise). The menu says why an aspect-ratio choice and mute-when-unfocused aren't offered: the upright 3:4 raster has no more to show at the sides (the board's map is current only 8-16 pixels past the edges), and the game already pauses, silent, whenever another window is in front. Settings file keys: `low_latency`, `variable_refresh`, `sound_device`. `qilin_gfx_tests` checks sharp bilinear's output against nearest pixel.
