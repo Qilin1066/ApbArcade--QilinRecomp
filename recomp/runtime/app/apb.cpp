@@ -133,6 +133,21 @@ bool parse(int argc, char** argv, Options& o) {
     std::exit(1);
 }
 
+// Windows: the process at above-normal priority (QILIN_PRIORITY=normal
+// leaves it normal), so the other programs of a busy machine (a build, say)
+// don't keep the game's threads waiting for their turn: a frame's work is
+// under a millisecond, but at normal priority the game's thread, woken from
+// its pacing sleep, or the audio worker can wait behind them for tens of
+// milliseconds. From GBTGhoulies--QilinRecomp. Nothing elsewhere.
+void run_above_background() {
+#if defined(_WIN32)
+    const char* e = SDL_getenv("QILIN_PRIORITY");
+    if (e && std::string_view(e) == "normal") return;
+    if (!SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS))
+        app::log("apb: the process's priority stays normal (error %lu)", static_cast<unsigned long>(GetLastError()));
+#endif
+}
+
 // A ROM set's error for a message box: the first lines, and how many more.
 std::string short_error(const std::string& error) {
     std::string out;
@@ -262,6 +277,7 @@ int main(int argc, char** argv) {
 #if !defined(QILIN_IOS)   // (iPadOS: stderr is the data folder's log.txt already, ios.cpp)
     app::open_log(qilin::native_path(data_folder()));   // apb.log, and apb.old.log the run before
 #endif
+    run_above_background();
     Options options;
     if (!parse(argc, argv, options)) {
         std::fprintf(stderr, "usage: apb [rom-dir] [--scale N] [--no-vsync] [--gpu N] [--frames N] [--mute]\n"
