@@ -1,0 +1,104 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "APB — All Points Bulletin",
+  "repo": "Qilin1066/ApbArcade--QilinRecomp",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Unzipped MAME apb ROM set (revision 7)",
+      "help": "Select the folder containing the 36 extracted files from your own revision 7 APB ROM set.",
+      "role": "game",
+      "formats": [
+        {
+          "type": "folder"
+        }
+      ],
+      "check": {
+        "file": "136051-1101.5t"
+      }
+    }
+  ],
+  "start": {
+    "program": [
+      "Play APB.exe",
+      "Play APB",
+      "APB.app"
+    ],
+    "args": [
+      "--recomplauncher-play"
+    ]
+  },
+  "prepare": {
+    "program": [
+      "Play APB.exe",
+      "Play APB",
+      "APB.app"
+    ],
+    "args": [
+      "--recomplauncher-prepare",
+      "--disc=game:{input:game}"
+    ],
+    "label": "Build the recomp from your game files",
+    "done": [
+      "{data}/work/built-with.txt",
+      "{data}/launcher-disc.txt"
+    ]
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [
+        {
+          "path": "{data}/apb.ini"
+        }
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "id": "fullscreen",
+      "label": "Fullscreen",
+      "in": "main",
+      "defaults": {
+        "fullscreen": "0"
+      },
+      "choices": [
+        {
+          "label": "Windowed",
+          "set": {
+            "fullscreen": "0"
+          }
+        },
+        {
+          "label": "Fullscreen",
+          "set": {
+            "fullscreen": "1"
+          }
+        }
+      ]
+    },
+    {
+      "id": "volume",
+      "label": "Volume",
+      "in": "main",
+      "slider": {
+        "key": "volume",
+        "min": 0,
+        "max": 100,
+        "step": 1
+      }
+    }
+  ],
+  "saves": [
+    "{data}/eeprom.bin"
+  ],
+  "folders": {
+    "logs": [
+      {
+        "path": "{data}"
+      }
+    ]
+  }
+}

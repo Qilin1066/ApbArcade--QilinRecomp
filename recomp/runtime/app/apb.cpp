@@ -214,6 +214,7 @@ const std::string& data_folder() {
             const char* value = SDL_getenv(name);   // UTF-8 on every platform
             return std::string(value ? value : "");
         };
+        if (const std::string managed = env("QILIN_SAVE_DIR"); !managed.empty()) return managed + "/";
         const auto sdl_folder = [] {   // SDL's own choice, when there's nothing better
             char* pref = SDL_GetPrefPath("Qilin", "apb");
             std::string path = pref ? pref : "";

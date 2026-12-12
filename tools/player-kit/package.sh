@@ -36,6 +36,7 @@ cmake --install "$build" --component apb --prefix "$pkg"
 
 "$here/trim-toolchain.sh" "$LLVM_MINGW_WINDOWS" "$pkg/kit/toolchain"
 cp "$build/qilin_launcher.exe" "$pkg/Play $TITLE.exe"
+cp "$root/recomplauncher.json" "$pkg/recomplauncher.json"
 cp "$here/Check controls and performance.bat" "$pkg/"
 # What the launcher needs to know about the game (games.sh), and the
 # compiler: the bundled llvm-mingw.

@@ -56,6 +56,7 @@ cmake --build "$build" --target qilin qilin_launcher apb_kit apb_kit_link_check 
 cmake --install "$build" --component apb --prefix "$pkg"
 
 cp "$build/qilin_launcher" "$pkg/Play $TITLE"
+cp "$root/recomplauncher.json" "$pkg/recomplauncher.json"
 chmod 755 "$pkg/Play $TITLE" "$pkg/kit/qilin"
 
 # zig, without the C libraries and headers of systems it won't compile for
