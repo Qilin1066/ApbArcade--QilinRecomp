@@ -82,6 +82,7 @@ public:
     void frame_shown();
 
 private:
+    bool original_display_ = false;
     void controls_tab();
     void display_tab();
     void move_to_display(SDL_DisplayID display);
