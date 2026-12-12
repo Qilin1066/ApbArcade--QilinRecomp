@@ -385,26 +385,6 @@ int main(int argc, char** argv) {
     CHECK(app::repeats_for(50.0) == 0 && app::repeats_for(75.0) == 0 && app::repeats_for(144.0) == 0 && app::repeats_for(165.0) == 0);
     CHECK(app::repeats_for(0.0) == 0 && app::repeats_for(300.0) == 0);
     CHECK(app::Settings{}.display.match_display == false);
-    // Presets: the defaults are Original; each preset matches itself after it's applied, and
-    // leaves full screen, vsync and the display alone; a slider moved by hand is no preset.
-    {
-        app::DisplaySettings d;
-        CHECK(app::matching_preset(d) == 0);
-        d.fullscreen = true;
-        d.vsync = false;
-        d.monitor = "Second";
-        for (std::size_t i = 0; i < app::display_presets.size(); ++i) {
-            app::apply_preset(d, i);
-            CHECK(app::matching_preset(d) == static_cast<int>(i));
-            CHECK(d.fullscreen && !d.vsync && d.monitor == "Second");
-        }
-        app::apply_preset(d, 1);   // the CRT
-        CHECK(d.effect == gfx::Effect::crt);
-        d.scanlines = 0.5f;
-        CHECK(app::matching_preset(d) == -1);
-        app::apply_preset(d, 1);
-        CHECK(d.scanlines == app::DisplaySettings{}.scanlines && app::matching_preset(d) == 1);
-    }
     std::filesystem::remove(path);
 
     // While the menu is open, the cabinet's controls rest.

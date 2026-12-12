@@ -12,7 +12,6 @@ A static recompilation of **APB — All Points Bulletin** (Atari Games, Atari Sy
 
 - **Arcade-exact** — every frame the same as MAME's CPU cores give, at a small fraction of a desktop core
 - **A CRT look** — scanlines running down the screen as on the cabinet's upright monitor, with phosphor stripes; or pixel art smoothed into lines
-- **Presets** — Original (whole multiples, plain pixels), Arcade monitor and Smooth
 - **Sharp scaling** — whole multiples, fit or fill, in a window or full screen on any display; sharp bilinear at sizes between whole multiples, so every pixel stays square and crisp (made for pixel art, in place of FSR and SMAA)
 - **Smooth pacing** — the cabinet's exact 60.1 Hz, or matched to a display near 60 Hz so every frame is shown; variable refresh (G-Sync, FreeSync) and low-latency presenting
 
@@ -25,6 +24,8 @@ A static recompilation of **APB — All Points Bulletin** (Atari Games, Atari Sy
 - **The cabinet's own switches** — coins and the self-test switch, for the game's audits and settings
 - **Windows, Linux and macOS** — on x86-64 and ARM64 (a Raspberry Pi 4 or 5 included), with a launcher that builds the game from your ROMs; and the iPad or iPhone, built and installed from the Mac
 - **Bug reports in one key** — F9 captures the next pictures, the log and the settings into one file
+
+In F1, tick **Original** to compare the original picture with your current display settings. Untick it to restore your settings.
 
 ## Status
 
@@ -114,7 +115,7 @@ The keyboard and gamepads need no setting up; the settings menu sets up everythi
 
 ### Display
 
-The Display page has presets (*Original*, *Arcade monitor*, *Smooth*), full screen, the picture's size (whole multiples, fit or fill; between whole multiples, sharp bilinear or nearest pixel), its look (plain, smoothed pixel art, or a CRT with scanlines running down the screen as on the cabinet's upright monitor), vsync, the graphics device, and the speed: exact (the cabinet's 60.1 Hz) or matched to a display near 60 Hz (every frame shown, a fraction of a percent slow). `--no-vsync` and `--gpu N` override the saved choices for one run.
+The Display page has full screen, the picture's size (whole multiples, fit or fill; between whole multiples, sharp bilinear or nearest pixel), its look (plain, smoothed pixel art, or a CRT with scanlines running down the screen as on the cabinet's upright monitor), vsync, the graphics device, and the speed: exact (the cabinet's 60.1 Hz) or matched to a display near 60 Hz (every frame shown, a fraction of a percent slow). `--no-vsync` and `--gpu N` override the saved choices for one run.
 
 ### Settings and saves
 

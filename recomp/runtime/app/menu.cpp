@@ -865,8 +865,8 @@ void Menu::move_to_display(SDL_DisplayID display) {
 void Menu::display_tab() {
     DisplaySettings& d = input_.settings.display;
     const auto apply = [&] {
-        renderer_.set_scaling(d.scaling, d.smooth);
-        renderer_.set_effect(d.effect, d.scanlines, d.mask);
+        renderer_.set_scaling(original_display_ ? gfx::Scaling::integer : d.scaling, !original_display_ && d.smooth);
+        renderer_.set_effect(original_display_ ? gfx::Effect::none : d.effect, d.scanlines, d.mask);
         renderer_.set_vsync(d.vsync && !no_vsync);
         renderer_.set_present(d.low_latency, d.variable_refresh);
     };
@@ -892,16 +892,10 @@ void Menu::display_tab() {
 
     ImGui::SeparatorText("Picture");
     bool changed = false;
-    const int preset = matching_preset(d);
-    if (ImGui::BeginCombo(labelled("Preset"), preset < 0 ? "(set by hand)" : display_presets[static_cast<std::size_t>(preset)].name)) {
-        for (std::size_t i = 0; i < display_presets.size(); ++i) {
-            if (ImGui::Selectable(display_presets[i].name, preset == static_cast<int>(i))) {
-                apply_preset(d, i);
-                changed = true;
-            }
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", display_presets[i].about);
-        }
-        ImGui::EndCombo();
+    if (ImGui::Checkbox("Original", &original_display_)) apply();
+    if (original_display_) {
+        ImGui::TextWrapped("Untick Original to use your display settings.");
+        return;
     }
     int scaling = static_cast<int>(d.scaling);
     bool scaling_changed = ImGui::RadioButton("Whole multiples (sharpest)", &scaling, static_cast<int>(gfx::Scaling::integer));
