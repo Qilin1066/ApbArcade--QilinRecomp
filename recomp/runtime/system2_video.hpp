@@ -80,7 +80,7 @@ public:
     // that's wanted: drawing costs about a millisecond a frame on a desktop.
     void draw_only(std::vector<std::uint64_t> frames) { only_ = std::move(frames); }
 
-    // The last frame completed, and how many have been.
+    // The last frame drawn, and how many frame periods have completed.
     [[nodiscard]] const Frame& frame() const noexcept { return *done_; }
     [[nodiscard]] std::uint64_t frames() const noexcept { return frames_; }
     [[nodiscard]] std::uint64_t bands() const noexcept { return bands_; }   // drawn so far

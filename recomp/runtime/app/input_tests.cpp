@@ -8,6 +8,7 @@
 
 #include <SDL3/SDL.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -15,10 +16,14 @@
 #include <fstream>
 #include <memory>
 #include <limits>
+#include <locale>
 
 namespace {
 
 int failures = 0;
+struct CommaDecimal : std::numpunct<char> {
+    char do_decimal_point() const override { return ','; }
+};
 #define CHECK(cond)                                                                    \
     do {                                                                               \
         if (!(cond)) {                                                                 \
@@ -174,6 +179,17 @@ int main(int argc, char** argv) {
     const auto heard = input.heard();
     CHECK(heard && heard->kind == app::Binding::Kind::axis && heard->index == 0 && heard->name == "Test wheel");
     if (!heard) return 1;
+    input.listen(app::Input::Listen::button);
+    SDL_Event stale{};
+    stale.type = SDL_EVENT_JOYSTICK_BUTTON_DOWN;
+    stale.jbutton.which = std::numeric_limits<SDL_JoystickID>::max();
+    input.handle(stale);
+    CHECK(!input.heard());
+    stale.type = SDL_EVENT_KEY_DOWN;
+    stale.key.scancode = SDL_SCANCODE_UNKNOWN;
+    input.handle(stale);
+    CHECK(!input.heard());
+    input.stop_listening();
 
     // Steering with it: a wrapping axis a turn a cycle, 160 counts a turn. A quarter
     // turn right (half of the axis) over 20 frames is 40 counts on the dial.
@@ -291,6 +307,9 @@ int main(int argc, char** argv) {
     input.settings.moza_angle = true;
     input.settings.moza_sdk = "D:\\Wheel tools\\MOZA_SDK.dll";
     CHECK(input.settings.save(path));
+    const auto original_locale = std::locale::global(std::locale(std::locale::classic(), new CommaDecimal));
+    CHECK(input.settings.text().find("crt_scanlines = 0.25\n") != std::string::npos);
+    std::locale::global(original_locale);
     app::Settings loaded;
     CHECK(loaded.load(path));
     CHECK(loaded.steering == app::Steering::wheel && loaded.wheel_axis.text() == input.settings.wheel_axis.text());
@@ -333,6 +352,26 @@ int main(int argc, char** argv) {
     CHECK(app::Binding::parse("key:" + std::to_string(SDL_SCANCODE_F11)).empty());
     CHECK(app::Binding::parse("axis:device:0:-1").value == -1);
     CHECK(app::Binding::parse("hat:device:0:8").value == SDL_HAT_LEFT);
+    CHECK(app::Binding::parse("axis:device:0:0:extra").empty());
+    CHECK(app::Binding::parse("button:device:2147483647").describe() == "Button 2147483648");
+    {
+        const std::string upper = "0300ABCD123456789ABCDEF012345678";
+        const std::string lower = "0300abcd123456789abcdef012345678";
+        const auto profile_path = path + ".profile";
+        {
+            std::ofstream out(profile_path);
+            out << "wheel_axis = button:" << upper << ":0\npedal_axis = axis:" << upper << ":0:1\n"
+                << "mouse_counts = 0,125\nprofile." << upper << ".steering = wheel\n"
+                << "profile." << lower << ".wheel_axis = axis:" << upper << ":0:0\npedal_released = -0x1p-1\n";
+        }
+        app::Settings recovered;
+        CHECK(recovered.load(profile_path));
+        CHECK(recovered.wheel_axis.empty() && recovered.pedal_axis.empty());
+        CHECK(recovered.mouse_counts == 0.125);
+        CHECK(recovered.pedal.released == -0.5);
+        CHECK(recovered.select_profile(lower) && recovered.wheel_axis.device == lower);
+        std::filesystem::remove(profile_path);
+    }
     CHECK(input.read({app::Binding::Kind::key, {}, {}, -1, 0}) == 0);
     CHECK(input.read({app::Binding::Kind::key, {}, {}, SDL_SCANCODE_COUNT, 0}) == 0);
     {
@@ -471,6 +510,28 @@ int main(int argc, char** argv) {
     SDL_SetJoystickVirtualButton(pad, SDL_GAMEPAD_BUTTON_START, false);
     frame(input, in);
     CHECK((in.in0 & 0x0008) != 0);
+    // An independent pad can press Start while the first pad inserts a coin.
+    SDL_Joystick* alternate = attach("Alternate gamepad", SDL_JOYSTICK_TYPE_GAMEPAD, SDL_GAMEPAD_AXIS_COUNT, SDL_GAMEPAD_BUTTON_COUNT);
+    CHECK(alternate);
+    if (alternate) {
+        frame(input, in);
+        SDL_SetJoystickVirtualButton(pad, SDL_GAMEPAD_BUTTON_BACK, true);
+        SDL_SetJoystickVirtualButton(alternate, SDL_GAMEPAD_BUTTON_START, true);
+        for (int i = 0; i < 4; ++i) frame(input, in);
+        CHECK((in.in0 & 0x0008) == 0 && (in.in1 & 0x40) == 0);
+        SDL_SetJoystickVirtualButton(pad, SDL_GAMEPAD_BUTTON_BACK, false);
+        SDL_DetachVirtualJoystick(SDL_GetJoystickID(alternate));
+        SDL_CloseJoystick(alternate);
+        frame(input, in);
+    }
+    input.set_playing(false);
+    SDL_SetJoystickVirtualButton(pad, SDL_GAMEPAD_BUTTON_BACK, true);
+    frame(input, in);
+    input.set_playing(true);
+    for (int i = 0; i < 4; ++i) frame(input, in);
+    CHECK((in.in1 & 0x40) != 0);
+    SDL_SetJoystickVirtualButton(pad, SDL_GAMEPAD_BUTTON_BACK, false);
+    frame(input, in);
     // B fires on APB's bit 1; X remains the alternate siren on bit 3.
     SDL_SetJoystickVirtualButton(pad, SDL_GAMEPAD_BUTTON_EAST, true);
     frame(input, in);
@@ -535,6 +596,11 @@ int main(int argc, char** argv) {
     SDL_SetJoystickVirtualAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 32767);
     frame(input, in);
     CHECK(in.adc[1] == 0);
+    input.settings.pedal_axis.index = SDL_GAMEPAD_AXIS_COUNT + 10;
+    input.configure();
+    // An outdated pedal assignment must leave the stock trigger usable.
+    for (int i = 0; i < 10; ++i) frame(input, in);
+    CHECK(in.adc[1] == 0);
     SDL_SetJoystickVirtualAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, -32768);
     SDL_SetJoystickVirtualAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, -32768);
     // The same device bound as the wheel (SDL knows some wheels as gamepads):
@@ -556,6 +622,60 @@ int main(int argc, char** argv) {
     SDL_CloseJoystick(pad);
     frame(input, in);
     CHECK(input.devices().size() == 2);
+    {
+        SDL_Joystick* first = attach("Duplicate wheel", SDL_JOYSTICK_TYPE_WHEEL, 1, 0);
+        SDL_Joystick* second = attach("Duplicate wheel", SDL_JOYSTICK_TYPE_WHEEL, 1, 0);
+        CHECK(first && second);
+        if (first && second) {
+            SDL_SetJoystickVirtualAxis(second, 0, 16384);
+            frame(input, in);
+            const auto& devices = input.devices();
+            CHECK(devices.size() == 4 && devices[2].guid == devices[3].guid);
+            const std::string guid = devices.back().guid;
+            input.settings.steering = app::Steering::wheel;
+            input.settings.wheel_axis = {app::Binding::Kind::axis, guid, "Duplicate wheel", 0, 0};
+            input.configure();
+            frame(input, in);
+            CHECK(std::ranges::count_if(input.devices(), [&](const auto& device) {
+                return device.guid == guid && !device.force_status.empty();
+            }) == 1);
+            SDL_DetachVirtualJoystick(SDL_GetJoystickID(first));
+            SDL_CloseJoystick(first);
+            first = nullptr;
+            frame(input, in);
+            CHECK(input.last_counts == 0);
+            SDL_SetJoystickVirtualAxis(second, 0, 24576);
+            frame(input, in);
+            CHECK(input.last_counts == 20);
+        }
+        for (SDL_Joystick* duplicate : {first, second}) if (duplicate) {
+            SDL_DetachVirtualJoystick(SDL_GetJoystickID(duplicate));
+            SDL_CloseJoystick(duplicate);
+        }
+        input.settings = app::Settings{};
+        input.configure();
+        frame(input, in);
+    }
+    {
+        SDL_Event motion{};
+        motion.type = SDL_EVENT_MOUSE_MOTION;
+        input.settings.steering = app::Steering::mouse;
+        input.configure();
+        motion.motion.xrel = std::numeric_limits<float>::quiet_NaN();
+        input.handle(motion);
+        motion.motion.xrel = 4;
+        input.handle(motion);
+        frame(input, in);
+        CHECK(input.last_counts == 1);
+        motion.motion.xrel = std::numeric_limits<float>::max();
+        input.handle(motion);
+        frame(input, in);
+        CHECK(input.last_counts == std::numeric_limits<int>::max());
+        frame(input, in);
+        CHECK(input.last_counts == 0);
+        input.settings.steering = app::Steering::keys_and_pad;
+        input.configure();
+    }
 
 #ifdef SDL_PLATFORM_WINDOWS
     // Exercise the official SDK's Win64 export names on a test DLL, with
@@ -722,11 +842,14 @@ int main(int argc, char** argv) {
         CHECK(output.state() == app::AudioOutput::State::buffering);
         CHECK(output.push(pcm));
         CHECK(output.ok() && output.state() == app::AudioOutput::State::playing);
+        CHECK(output.push({}) && output.state() == app::AudioOutput::State::playing);
+        CHECK(!output.push(std::span<const std::int16_t>(pcm).first(1)) && output.ok());
         const auto audio_report = output.diagnostics();
         CHECK(audio_report.find("Audio open attempts: 3\n") != std::string::npos);
         CHECK(audio_report.find("Audio device period / queue target source frames: 1024 / 1954\n") != std::string::npos);
         CHECK(audio_report.find("Audio submitted stereo frames: 22368\n") != std::string::npos);
         CHECK(output.pause());
+        CHECK(output.diagnostics().find("Audio last/peak queued source bytes: 0 / ") != std::string::npos);
     }
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
     SDL_Quit();

@@ -188,6 +188,32 @@ struct State {
     }
 };
 
+constexpr unsigned status_masks[] = {0x80, 0x40, 0x08, 0x02, 0x01};
+constexpr Tri State::* status_flags[] = {&State::n, &State::v, &State::d, &State::z, &State::c};
+
+Value pack_status(const State& s) {
+    Value pushed;
+    pushed.set = span_of(0x30, 0x3f) | span_of(0x70, 0x7f) | span_of(0xb0, 0xbf) | span_of(0xf0, 0xff);
+    for (std::size_t i = 0; i < std::size(status_flags); ++i) {
+        const Tri flag = s.*status_flags[i];
+        if (flag == Tri::unknown) continue;
+        each(pushed.set, [&](int p) {
+            if (((p & status_masks[i]) != 0) != (flag == Tri::yes))
+                pushed.set.reset(static_cast<std::size_t>(p));
+        });
+    }
+    return pushed;
+}
+
+void unpack_status(State& s, const ByteSet& values) {
+    for (std::size_t i = 0; i < std::size(status_flags); ++i) {
+        TriSet status;
+        each(values, [&](int p) { status.add((p & status_masks[i]) != 0); });
+        s.*status_flags[i] = status.tri();
+    }
+    s.src = {};
+}
+
 State join(const State& a, const State& b) {
     State s;
     for (int i = 0; i < 3; ++i) {
@@ -412,7 +438,7 @@ struct Interpreter {
                 s.c = s.v = Tri::unknown;
                 return;
             }
-            TriSet carry;
+            TriSet carry, overflow;
             Value result;
             result.set.reset();
             each(s.r[A].set, [&](int x) {
@@ -421,8 +447,12 @@ struct Interpreter {
                         if ((cin == 0 && s.c == Tri::yes) || (cin == 1 && s.c == Tri::no)) {
                             continue;
                         }
-                        result.set.set(static_cast<std::size_t>(sum(x, y, cin) & 0xff));
-                        carry.add(carries(sum(x, y, cin)));
+                        const int total = sum(x, y, cin);
+                        const int result_byte = total & 0xff;
+                        result.set.set(static_cast<std::size_t>(result_byte));
+                        carry.add(carries(total));
+                        const int sign_relation = subtract ? (x ^ y) : ~(x ^ y);
+                        overflow.add((sign_relation & (x ^ result_byte) & 0x80) != 0);
                     }
                 });
             });
@@ -433,12 +463,13 @@ struct Interpreter {
             const Tri c = carry.tri();
             load(s, A, std::move(result), id_of(pc, A));
             s.c = c;
-            s.v = Tri::unknown;
+            s.v = overflow.tri();
         };
         const auto compare = [&](int reg) {
             const ByteSet& r = s.r[reg].set;
             if (r.count() * m.set.count() > max_pairs) {
-                unknown_flags(s);
+                s.n = s.z = s.c = Tri::unknown;
+                s.src = {};
                 return;
             }
             TriSet n, z, c;
@@ -492,21 +523,21 @@ struct Interpreter {
         case Op::cpx: compare(X); break;
         case Op::cpy: compare(Y); break;
         case Op::bit: {
-            if (s.r[A].set.count() * m.set.count() > max_pairs) {
-                unknown_flags(s);
-                break;
-            }
-            TriSet z, n, v;
-            each(s.r[A].set, [&](int x) {
-                each(m.set, [&](int y) {
-                    z.add((x & y) == 0);
-                    n.add((y & 0x80) != 0);
-                    v.add((y & 0x40) != 0);
-                });
+            TriSet n, v;
+            each(m.set, [&](int y) {
+                n.add((y & 0x80) != 0);
+                v.add((y & 0x40) != 0);
             });
             s.n = n.tri();
-            s.z = z.tri();
             s.v = v.tri();
+            s.z = Tri::unknown;
+            if (s.r[A].set.count() * m.set.count() <= max_pairs) {
+                TriSet z;
+                each(s.r[A].set, [&](int x) {
+                    each(m.set, [&](int y) { z.add((x & y) == 0); });
+                });
+                s.z = z.tri();
+            }
             s.src = {};
             break;
         }
@@ -563,7 +594,7 @@ struct Interpreter {
             break;
         case Op::php:
             if (s.stack_known) {
-                s.stack.push_back(Value{});
+                s.stack.push_back(pack_status(s));
             }
             break;
         case Op::pla: {
@@ -573,9 +604,7 @@ struct Interpreter {
             break;
         }
         case Op::plp:
-            pop();
-            unknown_flags(s);
-            s.d = Tri::unknown;
+            unpack_status(s, pop().set);
             break;
         case Op::jmp: case Op::jsr: case Op::rts: case Op::rti: case Op::brk: case Op::kil:
         case Op::bcc: case Op::bcs: case Op::beq: case Op::bmi: case Op::bne: case Op::bpl:
@@ -627,9 +656,18 @@ struct Interpreter {
             }
             s.n = negative(s.r[reg].set);
             s.z = zero(s.r[reg].set);
-        } else if (s.src.kind == Source::Kind::compare && (tests_z || (tests_c && s.src.carry))) {
+        } else if (s.src.kind == Source::Kind::compare && (tests_n || tests_z || (tests_c && s.src.carry))) {
             const int k = s.src.operand;
-            const ByteSet allowed = tests_z ? (want ? only(k) : ~only(k)) : (want ? span_of(k, 0xff) : span_of(0, k - 1));
+            ByteSet allowed;
+            if (tests_n) {
+                each(s.r[reg].set, [&](int x) {
+                    if ((((x - k) & 0x80) != 0) == want) allowed.set(static_cast<std::size_t>(x));
+                });
+            } else if (tests_z) {
+                allowed = want ? only(k) : ~only(k);
+            } else {
+                allowed = want ? span_of(k, 0xff) : span_of(0, k - 1);
+            }
             if (!restrict_reg(s, reg, allowed)) {
                 return std::nullopt;
             }

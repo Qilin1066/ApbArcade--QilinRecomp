@@ -5,11 +5,10 @@
 #include <limits>
 #include <cstddef>
 #include <cstdio>
-#include <memory>
 #include <span>
 
 #include "gfx.hpp"
-#include "../path.hpp"
+#include "../persistence.hpp"
 
 namespace qilin::gfx {
 namespace {
@@ -43,10 +42,6 @@ bool chunk(std::FILE* file, const char* type, std::span<const uint8_t> data) {
            write_bytes(file, data) && write_bytes(file, be32(crc));
 }
 
-struct CloseFile {
-    void operator()(std::FILE* file) const { std::fclose(file); }
-};
-
 }  // namespace
 
 bool write_png(const std::string& path, const Image& image) {
@@ -60,41 +55,37 @@ bool write_png(const std::string& path, const Image& image) {
     constexpr size_t block_size = 65535;
     std::vector<uint8_t> block;
     block.reserve(block_size + 11);  // zlib header, stored block header and Adler-32
-#ifdef _WIN32
-    std::unique_ptr<std::FILE, CloseFile> file(_wfopen(native_path(path).c_str(), L"wb"));
-#else
-    std::unique_ptr<std::FILE, CloseFile> file(std::fopen(path.c_str(), "wb"));
-#endif
-    if (!file) return false;
-    const std::array<uint8_t, 8> signature{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
-    const auto w = be32(image.width), h = be32(image.height);
-    const std::array<uint8_t, 13> ihdr{w[0], w[1], w[2], w[3], h[0], h[1], h[2], h[3], 8, 6, 0, 0, 0};
-    if (!write_bytes(file.get(), signature) || !chunk(file.get(), "IHDR", ihdr)) return false;
+    return persist::replace_stream(path, [&](std::FILE* file) {
+        const std::array<uint8_t, 8> signature{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+        const auto w = be32(image.width), h = be32(image.height);
+        const std::array<uint8_t, 13> ihdr{w[0], w[1], w[2], w[3], h[0], h[1], h[2], h[3], 8, 6, 0, 0, 0};
+        if (!write_bytes(file, signature) || !chunk(file, "IHDR", ihdr)) return false;
 
-    const size_t stride = row + 1;
-    size_t remaining = stride * image.height;
-    size_t column = 0, pixel_byte = 0;
-    uint32_t a = 1, b = 0;
-    block.insert(block.end(), {0x78, 0x01});
-    while (remaining != 0) {
-        const size_t n = std::min(block_size, remaining);
-        remaining -= n;
-        block.insert(block.end(), {uint8_t(remaining == 0), uint8_t(n), uint8_t(n >> 8), uint8_t(~n), uint8_t(~n >> 8)});
-        for (size_t i = 0; i < n; ++i) {
-            const uint8_t byte = column == 0 ? 0 : image.rgba[pixel_byte++];
-            if (++column == stride) column = 0;
-            block.push_back(byte);
-            a = (a + byte) % 65521;
-            b = (b + a) % 65521;
+        const size_t stride = row + 1;
+        size_t remaining = stride * image.height;
+        size_t column = 0, pixel_byte = 0;
+        uint32_t a = 1, b = 0;
+        block.insert(block.end(), {0x78, 0x01});
+        while (remaining != 0) {
+            const size_t n = std::min(block_size, remaining);
+            remaining -= n;
+            block.insert(block.end(), {uint8_t(remaining == 0), uint8_t(n), uint8_t(n >> 8), uint8_t(~n), uint8_t(~n >> 8)});
+            for (size_t i = 0; i < n; ++i) {
+                const uint8_t byte = column == 0 ? 0 : image.rgba[pixel_byte++];
+                if (++column == stride) column = 0;
+                block.push_back(byte);
+                a = (a + byte) % 65521;
+                b = (b + a) % 65521;
+            }
+            if (remaining == 0) {
+                const auto checksum = be32((b << 16) | a);
+                block.insert(block.end(), checksum.begin(), checksum.end());
+            }
+            if (!chunk(file, "IDAT", block)) return false;
+            block.clear();
         }
-        if (remaining == 0) {
-            const auto checksum = be32((b << 16) | a);
-            block.insert(block.end(), checksum.begin(), checksum.end());
-        }
-        if (!chunk(file.get(), "IDAT", block)) return false;
-        block.clear();
-    }
-    return chunk(file.get(), "IEND", {}) && std::fclose(file.release()) == 0;
+        return chunk(file, "IEND", {});
+    });
 }
 
 }  // namespace qilin::gfx

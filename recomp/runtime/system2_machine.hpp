@@ -107,15 +107,20 @@ public:
     std::array<std::uint8_t, 16> written{};
     std::uint8_t read(unsigned offset, std::uint8_t allpot, std::int64_t sound_time) const noexcept;
     void write(unsigned offset, std::uint8_t value, std::int64_t sound_time) noexcept;
+    void reset_pots(std::int64_t sound_time) noexcept;
 private:
     void advance(std::int64_t sound_time) const noexcept;
-    mutable std::int64_t random_time_ = 0;
+    mutable std::int64_t clock_time_ = 0;
     mutable unsigned p9_ = 0, p17_ = 0;
+    mutable unsigned pot_clock_ = 0, pot_count_ = 0;
+    mutable std::uint8_t allpot_ = 0;
 };
 
 class Machine {
 public:
     Machine(std::span<const std::uint8_t> main_rom, std::span<const std::uint8_t> sound_rom);
+    Machine(const Machine&) = delete;
+    Machine& operator=(const Machine&) = delete;
 
     // The board's reset (power-on, or the watchdog): MAME's machine_reset.
     // The CPUs are the driver's to reset.
@@ -133,7 +138,9 @@ public:
         if (a < 0x1000) return static_cast<std::uint16_t>(main_ram_[a] | (main_ram_[a + 1u] << 8));
         if (a >= 0x4000) {
             const auto offset = rom_offset(a, bank_[0], bank_[1]);
-            return static_cast<std::uint16_t>(main_rom_[offset] | (main_rom_[offset + 1] << 8));
+            if (offset + 1 < main_rom_.size())
+                return static_cast<std::uint16_t>(main_rom_[offset] | (main_rom_[offset + 1] << 8));
+            return offset < main_rom_.size() ? static_cast<std::uint16_t>(0xff00 | main_rom_[offset]) : 0xffff;
         }
         return main_read_io(a);
     }
@@ -149,7 +156,7 @@ public:
 
     // ---- Sound CPU bus. ROM and RAM reads inline, the rest sound_read_io. ----
     QILIN_ALWAYS_INLINE std::uint8_t sound_read(std::uint16_t address) {
-        if (address >= 0x4000) return sound_rom_[address];
+        if (address >= 0x4000) return address < sound_rom_.size() ? sound_rom_[address] : 0xff;
         const unsigned m = address & 0x1fffu;   // 0x2000-0x3FFF mirrors everything below
         if (m < 0x1000) return sound_ram_[m];
         return sound_read_io(address);
@@ -315,6 +322,7 @@ private:
     std::uint8_t ym_address_ = 0;
     std::array<std::uint8_t, 256> ym_registers_{};
     std::int64_t ym_busy_until_ = 0;     // sound cycles
+    bool ym_running_ = true;            // the YM2151 starts out of reset
     std::uint8_t tms_data_ = 0;
     bool sound_reset_ = true, sound_irq_ = false, sndrst_state_ = false;
     void sndrst_w(bool state, std::int64_t at_sound_time);   // MAME's sndrst_6502_w

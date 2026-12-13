@@ -41,6 +41,9 @@ void test_movies() {
     fs::copy_file(fs::path(std::u8string(path.begin(), path.end())), damaged);
     { std::fstream file(damaged, std::ios::binary | std::ios::in | std::ios::out); file.seekp(580); file.put('X'); }
     CHECK(!reader.load(damaged) && reader.error().find("checksum") != std::string::npos);
+    CHECK(reader.version().empty() && reader.duration() == 0 && !reader.interrupted());
+    CHECK((reader.eeprom() == std::array<std::uint8_t, 512>{}));
+    CHECK(!reader.load((dir / "missing.qir").string()) && reader.version().empty());
     const auto order = (dir / "order.qir").string();
     { qilin::movie::Writer writer; CHECK(writer.open(order, eeprom, initial)); CHECK(!writer.frame(2, chosen)); }
     CHECK(reader.load(order) && reader.interrupted());

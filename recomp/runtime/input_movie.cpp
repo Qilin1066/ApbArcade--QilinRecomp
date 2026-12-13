@@ -98,14 +98,18 @@ bool Writer::finish(std::uint64_t duration) {
 }
 bool Reader::load(const std::string& path) {
     inputs_.clear(); error_.clear(); duration_ = 0; interrupted_ = false;
+    version_.clear();
+    eeprom_.fill(0);
     auto fail = [&](const std::string& message) { error_ = message; inputs_.clear(); return false; };
     std::ifstream input(native_path(path), std::ios::binary);
     std::vector<std::uint8_t> header(header_size);
     if (!input.read(reinterpret_cast<char*>(header.data()), static_cast<std::streamsize>(header.size())) ||
         std::memcmp(header.data(), "APBMOV1\0", 8) || !valid(header)) return fail("Invalid or truncated input recording header");
     const auto zero = std::find(header.begin() + 8, header.begin() + 40, 0);
-    version_.assign(header.begin() + 8, zero);
-    std::copy_n(header.begin() + 40, 512, eeprom_.begin());
+    const auto read_header = [&] {
+        version_.assign(header.begin() + 8, zero);
+        std::copy_n(header.begin() + 40, 512, eeprom_.begin());
+    };
     std::size_t at = 552;
     inputs_.push_back(decode(header, at));
     std::vector<std::uint8_t> record;   // reused: one allocation, not one a frame
@@ -120,17 +124,20 @@ bool Reader::load(const std::string& path) {
         at = 1;
         const auto frame_number = get(record, at, 8);
         if (type == 'E') {
-            if (frame_number > inputs_.size() || frame_number + 1 < inputs_.size() || input.peek() != EOF)
+            if (frame_number > inputs_.size() || frame_number + 1 < inputs_.size() || input.peek() != EOF || input.bad())
                 return fail("Invalid input recording end frame");
+            if (!frame_number) return fail("Recording ended before any game frames");
             duration_ = frame_number;
-            return duration_ != 0 || fail("Recording ended before any game frames");
+            read_header();
+            return true;
         }
         if (frame_number != inputs_.size() || inputs_.size() >= max_frames) return fail("Input recording frames are unordered or too long");
         inputs_.push_back(decode(record, at));
     }
-    if (!input.eof()) return fail("Input recording read failed");
+    if (input.bad() || !input.eof()) return fail("Input recording read failed");
     interrupted_ = true;
     duration_ = inputs_.size();  // replay only the complete, CRC-validated prefix
+    read_header();
     return true;
 }
 void Reader::apply(std::uint64_t frame, sys2::Inputs& input) const {

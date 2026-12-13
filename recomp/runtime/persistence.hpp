@@ -1,6 +1,8 @@
 #pragma once
 #include <array>
+#include <cstdio>
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -11,6 +13,8 @@ namespace qilin::persist {
 // A unique sibling temporary file, flushed to disk and atomically renamed.
 // Failure before replacement leaves the previous destination intact.
 bool replace(const std::string& path, std::span<const std::uint8_t> bytes, std::string* error = nullptr);
+// A streaming writer uses the same checked publication without allocating the whole output.
+bool replace_stream(const std::string& path, const std::function<bool(std::FILE*)>& write, std::string* error = nullptr);
 inline bool replace(const std::string& path, std::string_view text, std::string* error = nullptr) {
     return replace(path, {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()}, error);
 }

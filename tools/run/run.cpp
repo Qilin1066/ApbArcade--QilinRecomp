@@ -212,16 +212,20 @@ int main(int argc, char** argv) {
     }
     // The controls change at each vblank (script.attach), as in qilin_refrun.
     bool capture_failed = false;
+    std::int64_t audio_until = 0;
     scheduler.on_frame = [&](std::uint64_t frame) {
         profile::FrameMark frame_profile(profiler.get(), frame);
         if (!capture.poll(machine)) {
             capture_failed = true;
             throw game::Stop{game::Stop::frames, "frame capture failed"};
         }
-        if (worker || audio) machine.advance_speech(machine.sound_time);
-        if (worker && !worker->submit(machine.sound_time)) throw game::Stop{game::Stop::frames, "audio worker failed"};
+        if (worker || audio) {
+            audio_until = machine.sound_time;
+            machine.advance_speech(audio_until);
+        }
+        if (worker && !worker->submit(audio_until)) throw game::Stop{game::Stop::frames, "audio worker failed"};
         if (audio) {
-            audio->advance_batch(machine.sound_time);
+            audio->advance_batch(audio_until);
             sound.insert(sound.end(), audio->frames().begin(), audio->frames().end());
             audio->frames().clear();
         }
@@ -233,10 +237,14 @@ int main(int argc, char** argv) {
     if (!record_path.empty() && (!recording.active() || !recording.finish(machine.frames()))) {
         std::fprintf(stderr, "%s\n", recording.error().c_str()); return 1;
     }
+    if (audio) {
+        audio->advance(audio_until);
+        sound.insert(sound.end(), audio->frames().begin(), audio->frames().end());
+    }
+    if (worker) worker->finish();
     if (worker && !worker->drain()) {
         std::print(stderr, "qilin_run: audio worker: {}\n", worker->error()); return 1;
     }
-    if (worker) worker->finish();
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     if (profiler && !profiler->save(profile_path, "headless native run; board frames=" + std::to_string(machine.frames()))) { std::fprintf(stderr, "Cannot save profile\n"); return 1; }
 

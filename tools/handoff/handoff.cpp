@@ -1,7 +1,7 @@
 // Hands a native run over to the reference cores: the game runs natively
-// (both CPUs' lifted code) to a frame, then the board, the T-11's and the
-// 6502's state are copied to MAME's cores, which carry on with the same
-// inputs. Where the native run does something the reference doesn't (stops,
+// (both CPUs' lifted code) to a frame, then the T-11's and the 6502's state
+// are copied to MAME's cores, which carry on with the same board and inputs.
+// Where the native run does something the reference doesn't (stops,
 // runs code in RAM, takes the stack deeper), this says whether the native
 // state itself leads there on MAME's cores, or the native code went wrong
 // after it.
@@ -108,7 +108,9 @@ int main(int argc, char** argv) {
                scheduler.sound.cpu.pc);
 
     // ---- The same state on MAME's cores ----
-    sys2::Machine m = native;
+    // The devices and their callbacks stay attached to this board while
+    // the diagnostic switches both CPUs to MAME's interpreters.
+    sys2::Machine& m = native;
     m.video_sink = nullptr;
     m.sound_sink = nullptr;
     script.drive(m);

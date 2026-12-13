@@ -100,6 +100,7 @@ private:
     int applied_volume_ = 100;   // a new stream starts at full
     Uint64 retry_at_ = 0;
     SDL_AudioStream* stream_ = nullptr;
+    bool using_named_ = false, fallback_ = false;
     bool started_ = false;
     float ratio_ = 1;
     AudioPacer pacer_;

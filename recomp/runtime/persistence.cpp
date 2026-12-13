@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <charconv>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -10,7 +11,8 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
+#include <limits>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -69,16 +71,32 @@ bool adopt_folder(const std::string& from, const std::string& to, int* moved, st
     for (const auto& file : files) {
         const fs::path target = current / file.filename();
         if (fs::exists(target, ec)) continue;   // the current folder's own wins
-        ec.clear();
         // Copied as saves are written (flushed, then renamed into place), so a
         // power cut can't leave a whole-size empty eeprom.bin with the original
         // already gone: the original is removed only after every copy is complete.
-        std::ifstream in(file, std::ios::binary);
-        const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        const auto name = target.u8string();
         std::string why;
-        if (!in.good() && !in.eof()) why = "could not read it";
-        else if (!replace(std::string(name.begin(), name.end()), bytes, &why) && why.empty()) why = "could not write it";
+        if (ec) why = "could not inspect the destination: " + ec.message();
+        else {
+            std::ifstream in(file, std::ios::binary);
+            std::string bytes;
+            if (!in) why = "could not open the original";
+            else {
+                std::array<char, 65536> block;
+                for (;;) {
+                    in.read(block.data(), static_cast<std::streamsize>(block.size()));
+                    if (in.bad() || (in.fail() && !in.eof())) {
+                        why = "could not read the complete original";
+                        break;
+                    }
+                    bytes.append(block.data(), static_cast<size_t>(in.gcount()));
+                    if (in.eof()) break;
+                }
+            }
+            if (why.empty()) {
+                const auto name = target.u8string();
+                if (!replace(std::string(name.begin(), name.end()), bytes, &why) && why.empty()) why = "could not write it";
+            }
+        }
         if (!why.empty()) {
             if (error) *error = "Could not copy " + from + " to " + to + ": " + why;
             for (const auto& made : copied) fs::remove(made, ec);
@@ -101,6 +119,12 @@ bool adopt_folder(const std::string& from, const std::string& to, int* moved, st
 }
 
 bool replace(const std::string& path, std::span<const std::uint8_t> bytes, std::string* error) {
+    return replace_stream(path, [&](std::FILE* file) {
+        return bytes.empty() || std::fwrite(bytes.data(), 1, bytes.size(), file) == bytes.size();
+    }, error);
+}
+
+bool replace_stream(const std::string& path, const std::function<bool(std::FILE*)>& write, std::string* error) {
     if (error) error->clear();
     static std::atomic<unsigned> serial{0};
 #ifdef _WIN32
@@ -109,6 +133,13 @@ bool replace(const std::string& path, std::span<const std::uint8_t> bytes, std::
     const int pid = static_cast<int>(getpid());
 #endif
     const auto destination = native_path(path);
+    std::error_code status_error;
+    const auto status = std::filesystem::status(destination, status_error);
+    if ((status_error && status_error != std::errc::no_such_file_or_directory) ||
+        (std::filesystem::exists(status) && !std::filesystem::is_regular_file(status))) {
+        if (error) *error = "Not a regular output file: " + path;
+        return false;
+    }
     std::filesystem::path temporary;
     std::FILE* file = nullptr;
     for (int attempt = 0; attempt < 32 && !file; ++attempt) {
@@ -121,7 +152,15 @@ bool replace(const std::string& path, std::span<const std::uint8_t> bytes, std::
         if (!file && errno != EEXIST) break;
     }
     if (!file) { if (error) *error = "Cannot create save file: " + std::string(std::strerror(errno)); return false; }
-    bool ok = std::fwrite(bytes.data(), 1, bytes.size(), file) == bytes.size() && std::fflush(file) == 0;
+    bool ok = false;
+    try {
+        ok = write(file) && std::fflush(file) == 0 && std::ferror(file) == 0;
+    } catch (...) {
+        std::fclose(file);
+        std::error_code ignored;
+        std::filesystem::remove(temporary, ignored);
+        throw;
+    }
 #ifdef _WIN32
     if (ok) ok = _commit(_fileno(file)) == 0;
 #else
@@ -208,9 +247,12 @@ std::string beside(const std::string& eeprom_path, const char* name) {
 }
 // A copy's name and nothing else: twenty digits and ".bin" (so a request
 // can't name a file anywhere else).
-bool copy_name(std::string_view name) {
-    return name.size() == stamp_digits + 4 && name.substr(stamp_digits) == ".bin" &&
-           name.substr(0, stamp_digits).find_first_not_of("0123456789") == std::string_view::npos;
+std::optional<uint64_t> copy_time(std::string_view name) {
+    if (name.size() != stamp_digits + 4 || name.substr(stamp_digits) != ".bin") return std::nullopt;
+    const auto end = name.data() + stamp_digits;
+    uint64_t ticks = 0;
+    const auto result = std::from_chars(name.data(), end, ticks);
+    return result.ec == std::errc{} && result.ptr == end ? std::optional{ticks} : std::nullopt;
 }
 std::string join(const std::string& folder, const std::string& name) {
 #ifdef _WIN32
@@ -226,14 +268,22 @@ std::vector<std::string> copy_names(const std::string& eeprom_path) {
     for (std::filesystem::directory_iterator it(native_path(history_folder(eeprom_path)), ec), end; !ec && it != end; it.increment(ec)) {
         const auto name = it->path().filename().u8string();
         std::string text(name.begin(), name.end());
-        if (copy_name(text) && it->is_regular_file(ec) && it->file_size(ec) == std::tuple_size_v<Eeprom::Bytes>) names.push_back(std::move(text));
+        std::error_code inspect;
+        if (copy_time(text) && it->is_regular_file(inspect) && it->file_size(inspect) == std::tuple_size_v<Eeprom::Bytes> && !inspect)
+            names.push_back(std::move(text));
     }
     std::ranges::sort(names);
     return names;
 }
 }  // namespace
 
-bool keep_eeprom_copy(const std::string& eeprom_path, const Eeprom::Bytes& bytes, std::string* error) {
+static void trim_history(const std::string& eeprom_path, const std::vector<std::string>& names) {
+    const std::string folder = history_folder(eeprom_path);
+    std::error_code ec;
+    for (std::size_t i = 0; i + history_kept < names.size(); ++i) std::filesystem::remove(native_path(join(folder, names[i])), ec);
+}
+
+static bool keep_eeprom_copy_impl(const std::string& eeprom_path, const Eeprom::Bytes& bytes, std::string* error, bool prune) {
     if (error) error->clear();
     const std::string folder = history_folder(eeprom_path);
     auto names = copy_names(eeprom_path);
@@ -245,44 +295,51 @@ bool keep_eeprom_copy(const std::string& eeprom_path, const Eeprom::Bytes& bytes
         if (error) *error = "Could not create the high scores' history folder: " + ec.message();
         return false;
     }
-    auto ticks = static_cast<unsigned long long>(
-        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count());
-    std::string name;
-    for (;; ++ticks) {   // after the newest copy, whatever the clock says: the order is the copies' own
-        char stamp[stamp_digits + 1];
-        std::snprintf(stamp, sizeof stamp, "%020llu", ticks);
-        name = std::string(stamp) + ".bin";
-        if (names.empty() || name > names.back()) break;
-        ticks = std::strtoull(names.back().c_str(), nullptr, 10);
+    const auto now = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    uint64_t ticks = static_cast<uint64_t>(std::max<int64_t>(now, 0));
+    if (!names.empty()) {
+        const auto newest_tick = *copy_time(names.back());
+        if (newest_tick == std::numeric_limits<uint64_t>::max()) {
+            if (error) *error = "The high scores' history has no later timestamp";
+            return false;
+        }
+        ticks = std::max(ticks, newest_tick + 1);
     }
+    char stamp[stamp_digits + 1];
+    std::snprintf(stamp, sizeof stamp, "%020llu", static_cast<unsigned long long>(ticks));
+    const std::string name = std::string(stamp) + ".bin";
     if (!replace(join(folder, name), bytes, error)) return false;
     names.push_back(name);
-    for (std::size_t i = 0; i + history_kept < names.size(); ++i) std::filesystem::remove(native_path(join(folder, names[i])), ec);
+    if (prune) trim_history(eeprom_path, names);
     return true;
+}
+
+bool keep_eeprom_copy(const std::string& eeprom_path, const Eeprom::Bytes& bytes, std::string* error) {
+    return keep_eeprom_copy_impl(eeprom_path, bytes, error, true);
 }
 
 std::vector<EepromCopy> eeprom_copies(const std::string& eeprom_path) {
     std::vector<EepromCopy> out;
     const auto names = copy_names(eeprom_path);
     for (auto it = names.rbegin(); it != names.rend(); ++it) {
-        const auto seconds = static_cast<std::time_t>(std::strtoull(it->c_str(), nullptr, 10) / 1000000);
+        const auto seconds = static_cast<std::time_t>(*copy_time(*it) / 1000000);
         std::tm calendar{};
         // (The computer's own time, as the player knows it.)
 #ifdef _WIN32
-        localtime_s(&calendar, &seconds);
+        const bool valid = localtime_s(&calendar, &seconds) == 0;
 #else
-        localtime_r(&seconds, &calendar);
+        const bool valid = localtime_r(&seconds, &calendar) != nullptr;
 #endif
         char label[64]{};
-        std::strftime(label, sizeof label, "%Y-%m-%d %H:%M:%S", &calendar);
-        out.push_back({*it, label});
+        if (valid) std::strftime(label, sizeof label, "%Y-%m-%d %H:%M:%S", &calendar);
+        out.push_back({*it, label[0] ? label : "Unknown date"});
     }
     return out;
 }
 
 bool request_eeprom_restore(const std::string& eeprom_path, const std::string& file, std::string* error) {
     Eeprom::Bytes bytes{};
-    if (!copy_name(file) || !read_eeprom(join(history_folder(eeprom_path), file), bytes)) {
+    if (!copy_time(file) || !read_eeprom(join(history_folder(eeprom_path), file), bytes)) {
         if (error) *error = "That copy of the high scores is missing or incomplete";
         return false;
     }
@@ -293,7 +350,12 @@ Restore apply_eeprom_restore(const std::string& eeprom_path, std::string* error)
     if (error) error->clear();
     const auto request = native_path(beside(eeprom_path, "restore-save.txt"));
     std::error_code ec;
-    if (!std::filesystem::exists(request, ec)) return Restore::none;
+    const bool requested = std::filesystem::exists(request, ec);
+    if (ec) {
+        if (error) *error = "Could not inspect the high scores' restore request: " + ec.message();
+        return Restore::failed;
+    }
+    if (!requested) return Restore::none;
     std::string why;
     {
         // Closed before the request is removed: Windows won't delete an open
@@ -305,18 +367,20 @@ Restore apply_eeprom_restore(const std::string& eeprom_path, std::string* error)
             name.resize(64);
             in.read(name.data(), static_cast<std::streamsize>(name.size()));
             name.resize(static_cast<std::size_t>(in.gcount()));
+            if (in.bad() || !in.eof()) name.clear();
         }
         if (name.starts_with("\xEF\xBB\xBF")) name.erase(0, 3);
-        while (!name.empty() && (name.back() == '\n' || name.back() == '\r')) name.pop_back();
+        if (name.ends_with('\n')) name.pop_back();
+        if (name.ends_with('\r')) name.pop_back();
         Eeprom::Bytes chosen{}, present{};
-        if (!copy_name(name)) why = "the request doesn't name a copy";
+        if (!copy_time(name)) why = "the request doesn't name a copy";
         else if (!read_eeprom(join(history_folder(eeprom_path), name), chosen)) why = "the copy " + name + " is missing or incomplete";
-        // What is there now goes into the history first (the chosen copy is
-        // already read, so pruning the oldest can't lose it).
-        else if (read_eeprom(eeprom_path, present) && !keep_eeprom_copy(eeprom_path, present, &why)) { if (why.empty()) why = "the present high scores couldn't be kept"; }
+        // Keep the current scores before replacement. Prune only after success.
+        else if (read_eeprom(eeprom_path, present) && !keep_eeprom_copy_impl(eeprom_path, present, &why, false)) { if (why.empty()) why = "the present high scores couldn't be kept"; }
         else if (!replace(eeprom_path, chosen, &why)) { if (why.empty()) why = "the EEPROM couldn't be written"; }
     }
     if (why.empty()) {
+        trim_history(eeprom_path, copy_names(eeprom_path));
         std::filesystem::remove(request, ec);
         return Restore::done;
     }

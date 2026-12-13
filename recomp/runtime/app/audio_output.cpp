@@ -1,6 +1,7 @@
 #include "audio_output.hpp"
 #include "system2_audio.hpp"
 #include <algorithm>
+#include <limits>
 #include <sstream>
 #include <utility>
 
@@ -26,7 +27,7 @@ void AudioOutput::open() {
     SDL_AudioDeviceID device = SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
     std::string wanted;
     { const std::lock_guard lock(device_mutex_); wanted = device_; }
-    if (!wanted.empty()) {
+    if (!wanted.empty() && !fallback_) {
         int count = 0;
         if (SDL_AudioDeviceID* ids = SDL_GetAudioPlaybackDevices(&count)) {
             for (int i = 0; i < count; ++i)
@@ -35,17 +36,24 @@ void AudioOutput::open() {
         }
     }
     stream_ = SDL_OpenAudioDeviceStream(device, &spec, nullptr, nullptr);
+    using_named_ = stream_ && device != SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
     // (A device by name that refuses: the default rather than silence.)
     if (!stream_ && device != SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK) stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
     applied_volume_ = 100;
     pacer_.reset();
     started_ = false; ratio_ = chip_ratio; frequency_ppm_ = static_cast<int>(ratio_ * 1000000);
+    last_queued_ = 0;
+    period_frames_ = target_frames_ = extra_frames_ = 0;
     state_.store(stream_ ? State::buffering : State::unavailable);
     retry_at_ = SDL_GetTicks() + 1000;
 }
 void AudioOutput::unavailable() {
+    if (using_named_) fallback_ = true;
+    using_named_ = false;
     if (stream_) SDL_DestroyAudioStream(stream_);
     stream_ = nullptr; started_ = false; ratio_ = chip_ratio; frequency_ppm_ = static_cast<int>(ratio_ * 1000000);
+    last_queued_ = 0;
+    period_frames_ = target_frames_ = extra_frames_ = 0;
     pacer_.reset();
     state_.store(State::unavailable);
     retry_at_ = SDL_GetTicks() + 1000;
@@ -63,8 +71,13 @@ std::vector<std::string> AudioOutput::playback_devices() {
 AudioOutput::~AudioOutput() { if (stream_) SDL_DestroyAudioStream(stream_); }
 
 bool AudioOutput::push(std::span<const std::int16_t> samples) {
-    if (reopen_.exchange(false) || (!stream_ && SDL_GetTicks() >= retry_at_)) open();
-    if (stream_ && !queue(samples)) unavailable();
+    if (samples.size() % 2 || samples.size() > static_cast<size_t>(std::numeric_limits<int>::max()) / sizeof(std::int16_t))
+        return false;
+    if (reopen_.exchange(false)) {
+        fallback_ = false;
+        open();
+    } else if (!stream_ && SDL_GetTicks() >= retry_at_) open();
+    if (stream_ && !samples.empty() && !queue(samples)) unavailable();
     // Keep advancing the chips during an outage, so restored playback is
     // current gameplay rather than seconds of stale buffered sound.
     return true;
@@ -126,6 +139,7 @@ bool AudioOutput::pause() {
     if (!SDL_PauseAudioStreamDevice(stream_) || !SDL_ClearAudioStream(stream_) || !SDL_SetAudioStreamFrequencyRatio(stream_, ratio_)) {
         unavailable(); return false;
     }
+    last_queued_ = 0;
     state_.store(State::buffering);
     return true;
 }
