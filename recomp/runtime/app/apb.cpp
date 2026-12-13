@@ -66,6 +66,10 @@
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
+#if defined(__ANDROID__)
+#include <SDL3/SDL_main.h>
+#endif
+
 #if defined(QILIN_IOS)
 #include "ios.hpp"
 #endif
