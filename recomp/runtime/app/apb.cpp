@@ -677,7 +677,11 @@ int main(int argc, char** argv) {
             paced_from = frame;
             start = SDL_GetTicksNS();
         }
-        if (paused && profiler) profiler->reset_interval();
+        if (paused) {
+            menu.pause_frame_times();
+            lock_frames = -30;
+            if (profiler) profiler->reset_interval();
+        }
         if (quit) throw game::Stop{game::Stop::frames, "closed"};
         { profile::Scope measured(profiler.get(), profile::Stage::upload); renderer->write_back_buffer(pixels.data()); }
         { profile::Scope measured(profiler.get(), profile::Stage::ui); menu.frame(); }
@@ -685,13 +689,21 @@ int main(int argc, char** argv) {
         // start. Falling more than a few frames behind restarts the count,
         // rather than racing to catch up.
         if (repeats > 0 && renderer->config().lock_to_display && renderer->config().vsync) {
-            { profile::Scope measured(profiler.get(), profile::Stage::present);
-              renderer->present();
-              for (int i = 1; i < repeats; ++i) renderer->present_again(); }
-            menu.frame_shown();   // (F9: a capture takes it)
+            std::uint64_t presented_at = 0;
+            {
+                profile::Scope measured(profiler.get(), profile::Stage::present);
+                if (renderer->present()) presented_at = SDL_GetTicksNS();
+                for (int i = 1; i < repeats; ++i)
+                    if (renderer->present_again() && !presented_at) presented_at = SDL_GetTicksNS();
+            }
+            if (presented_at) menu.frame_shown(presented_at);
             const auto now = SDL_GetTicksNS();
             start = now;   // so the clock takes over smoothly if the lock ends
             paced_from = frame + 1;
+            if (!presented_at) {
+                lock_frames = -30;
+                return;
+            }
             // The display must be what paces the game: if presenting doesn't wait
             // for it (a remote or virtual display, a driver ignoring vsync), the
             // game would race. Two seconds more than 2% off its rate ends the lock.
@@ -717,8 +729,12 @@ int main(int argc, char** argv) {
             start = now;
             paced_from = frame;
         }
-        { profile::Scope measured(profiler.get(), profile::Stage::present); renderer->present(); }
-        menu.frame_shown();   // (F9: a capture takes it)
+        bool shown;
+        {
+            profile::Scope measured(profiler.get(), profile::Stage::present);
+            shown = renderer->present();
+        }
+        if (shown) menu.frame_shown(SDL_GetTicksNS());
     };
     const auto limit = options.frames ? options.frames : ~0ull;
     const auto frames_to_run = options.replay.empty() ? limit : std::min<std::uint64_t>(limit, replay.duration());
@@ -729,6 +745,8 @@ int main(int argc, char** argv) {
         app::log("apb: %s: the board resets", stop.detail.c_str());
         menu.notify("The game stopped responding; the board was reset, as the cabinet's watchdog does");
         machine.reset();
+        menu.pause_frame_times();
+        lock_frames = -30;
         stop = scheduler.run(frames_to_run);
     }
     if (recording.active() && !recording.finish(machine.frames())) app::log("apb: %s", recording.error().c_str());

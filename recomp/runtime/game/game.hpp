@@ -37,6 +37,8 @@ struct Stop {
 class Scheduler {
 public:
     explicit Scheduler(sys2::Machine& machine);
+    Scheduler(const Scheduler&) = delete;
+    Scheduler& operator=(const Scheduler&) = delete;
 
     // A different scheduler for the main CPU's runs: the diagnostic
     // MAME-scheduling mode (mame_mode.hpp). Set, it runs the sound CPU itself.
@@ -53,7 +55,7 @@ public:
     // the frame checks (the stop, on_frame).
     bool take_interrupt_at_run_start() { return take_main_interrupt(true); }
     [[nodiscard]] bool main_interrupt_was_taken() const noexcept { return main_interrupt_taken_; }
-    void external_frame_check();
+    void check_frame_limit();
 
     // Powers on and runs until a Stop; returns it.
     Stop run(std::uint64_t frames);

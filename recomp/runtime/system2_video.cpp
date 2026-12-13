@@ -47,6 +47,19 @@ Graphics::Graphics(std::span<const std::uint8_t> tiles, std::span<const std::uin
     decode(tiles, 8, true, 16, 128, tiles_, tile_count_);             // pflayout
     decode(sprites, 16, true, 32, 512, sprites_, sprite_count_);      // molayout
     decode(chars, 8, false, 16, 128, chars_, char_count_);            // anlayout
+    // Keep one blank element in an absent region so lookups can always wrap.
+    if (!tile_count_) {
+        tiles_.assign(64, 0);
+        tile_count_ = 1;
+    }
+    if (!sprite_count_) {
+        sprites_.assign(256, 15);   // transparent motion-object pen
+        sprite_count_ = 1;
+    }
+    if (!char_count_) {
+        chars_.assign(64, 0);
+        char_count_ = 1;
+    }
     char_rows_.assign(char_count_, 0);
     for (unsigned c = 0; c < char_count_; ++c)
         for (unsigned y = 0; y < 8; ++y)
@@ -234,7 +247,7 @@ void Video::draw_through(const Machine& machine, int scanline) {
 
 void Video::vblank(const Machine& machine) {
     draw_through(machine, Frame::height - 1);
-    std::swap(drawing_, done_);
+    if (next_line_ == static_cast<int>(Frame::height)) std::swap(drawing_, done_);
     next_line_ = 0;
     ++frames_;
 }

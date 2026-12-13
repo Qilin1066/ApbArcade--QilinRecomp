@@ -169,6 +169,8 @@ public:
 private:
     Device* find(const std::string& guid);
     const Device* find(const std::string& guid) const;
+    const Device* find(SDL_JoystickID id) const;
+    const Device* axis_device(const Binding& binding) const;
     void add(SDL_JoystickID id);
     void remove(SDL_JoystickID id);
     void start_force(Device& d);
@@ -194,7 +196,7 @@ private:
     // menu neither drops a coin in nor starts a game; and a Start that closed
     // the menu doesn't count until it's let go.
     int back_frames_ = 0, start_frames_ = 0;
-    bool menu_combo_ = false, start_from_menu_ = false;
+    bool menu_combo_ = false, start_from_menu_ = false, back_from_menu_ = false;
     bool held_from_menu_ = false;   // play resumed: take note of what is held
     unsigned held_mask_ = 0;        // buttons held since play resumed, ignored until released
     double mouse_dx_ = 0, mouse_carry_ = 0;
@@ -203,6 +205,7 @@ private:
     Listen listen_ = Listen::none;
     std::optional<Binding> heard_;
     struct Rest {
+        SDL_JoystickID id;
         std::string guid, name;
         std::vector<double> axes;
     };

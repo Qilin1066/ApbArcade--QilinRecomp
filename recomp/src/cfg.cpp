@@ -70,13 +70,14 @@ std::uint32_t Loc::physical() const noexcept {
 }
 
 std::expected<std::vector<Loc>, std::string> read_seeds(const std::filesystem::path& path) {
-    std::ifstream in(path);
+    std::ifstream in(path, std::ios::binary);
     const auto utf8 = path.u8string();
     const std::string name(utf8.begin(), utf8.end());
     if (!in) return std::unexpected(std::format("can't read {}", name));
     std::vector<Loc> seeds;
     std::string line;
     for (int number = 1; std::getline(in, line); ++number) {
+        if (number == 1 && line.starts_with("\xEF\xBB\xBF")) line.erase(0, 3);
         if (const auto hash = line.find('#'); hash != std::string::npos) line.erase(hash);
         while (!line.empty() && std::isspace(static_cast<unsigned char>(line.back()))) line.pop_back();
         while (!line.empty() && std::isspace(static_cast<unsigned char>(line.front()))) line.erase(line.begin());
@@ -96,6 +97,7 @@ std::expected<std::vector<Loc>, std::string> read_seeds(const std::filesystem::p
         if (!ok) return std::unexpected(std::format("{}:{}: not a location: {}", name, number, line));
         seeds.push_back(Loc{static_cast<std::uint16_t>(pc), static_cast<std::uint8_t>(bank)});
     }
+    if (in.bad()) return std::unexpected(std::format("can't finish reading {}", name));
     return seeds;
 }
 
@@ -260,6 +262,15 @@ void Program::run(Work work) {
                 if (nodes_.contains(start)) overlaps_.emplace_back(start, loc);
             }
         }
+        const auto w1 = word(loc, 2);
+        const auto w2 = word(loc, 4);
+        const auto decoded = t11::decode(*w0, w1.value_or(0), w2.value_or(0));
+        if (decoded.legal && ((decoded.words >= 2 && !w1) || (decoded.words >= 3 && !w2))) {
+            report(Issue::missing_rom, "an operand word is missing");
+            nodes_.erase(loc);
+            continue;
+        }
+
         auto& node = nodes_[loc];
         // The banks known here now: add() keeps them merged, and an item queued
         // before a merge would otherwise run with banks this location no
@@ -273,15 +284,12 @@ void Program::run(Work work) {
         node.table.clear();
         node.heuristic_table = false;
         node.writes_bank = false;
-        node.insn = t11::decode(*w0, word(loc, 2).value_or(0), word(loc, 4).value_or(0));
+        node.insn = decoded;
         const auto& insn = node.insn;
         const auto text = t11::disassemble(insn, loc.pc);
         if (insn.legal) {
             for (unsigned i = 1; i < insn.words; ++i) {
                 const Loc operand{static_cast<std::uint16_t>(loc.pc + 2 * i), loc.bank};
-                if (!word(loc, 2 * i)) {
-                    report(Issue::missing_rom, "an operand word is missing");
-                }
                 if (nodes_.contains(operand)) {
                     report(Issue::overlap, std::format("operand word at {} is also an instruction", operand.name()));
                     overlaps_.emplace_back(loc, operand);
@@ -337,18 +345,18 @@ void Program::run(Work work) {
             }
         }
 
-        // Bank selector writes: MOV #n, CLR and MOV Rn to @#1400-147F.
-        if (insn.legal && insn.operands >= 1 && insn.dst.absolute() && writes_destination(insn.op) &&
-            sys2::area(insn.dst.word) == sys2::Area::adc) {
+        // Known bank-selector writes use the same lane data as the board's bus.
+        const auto dst_address = fixed_address(insn.dst, next_pc);
+        if (insn.legal && insn.operands >= 1 && dst_address && writes_destination(insn.op) &&
+            sys2::area(*dst_address) == sys2::Area::adc) {
             node.writes_bank = true;
-            const int w = (insn.dst.word >> 1) & 1;
-            if (insn.byte) {
-                report(Issue::byte_bank_write, text);
-                out.b[w] = Banks::unknown;
-            } else if (insn.op == Op::mov && insn.src.immediate()) {
-                out.b[w] = sys2::select_rom_bank(insn.src.word);
-            } else if (insn.op == Op::clr) {
+            const int w = (*dst_address >> 1) & 1;
+            if (insn.byte) report(Issue::byte_bank_write, text);
+            if ((insn.byte && !(*dst_address & 1)) || insn.op == Op::clr) {
                 out.b[w] = sys2::select_rom_bank(0);
+            } else if (insn.op == Op::mov && insn.src.immediate()) {
+                const auto value = insn.byte ? static_cast<std::uint16_t>(insn.src.word << 8) : insn.src.word;
+                out.b[w] = sys2::select_rom_bank(value);
             } else {
                 out.b[w] = Banks::unknown;
             }
@@ -370,14 +378,15 @@ void Program::run(Work work) {
                 window_pointers_.insert(insn.src.word);
             }
         }
-        // Immediate stores to the vectors.
-        if (insn.legal && insn.op == Op::mov && !insn.byte && insn.src.immediate() && insn.dst.absolute() &&
-            is_vector(insn.dst.word)) {
-            vectors_[insn.dst.word].insert(insn.src.word);
+        // Immediate stores to the vectors (absolute or PC-relative).
+        if (insn.legal && insn.op == Op::mov && !insn.byte && insn.src.immediate() && dst_address &&
+            is_vector(*dst_address)) {
+            vectors_[*dst_address].insert(insn.src.word);
         }
 
         std::vector<Loc> next;
         std::vector<Loc> callees;   // explored, but not successors within the caller
+        const Banks entry_to_callee = out;
         const auto fall_through = [&] {
             if (const auto l = locate(next_pc); l) {
                 next.push_back(*l);
@@ -469,10 +478,9 @@ void Program::run(Work work) {
                     if (loc.window() >= 0) {
                         out.b[loc.window()] = loc.bank;
                     }
-                    const Loc site{next_pc, loc.window() >= 0 ? loc.bank : std::uint8_t{0}};
-                    if (next_pc >= 0x4000) {
-                        return_sites_.insert(site);
-                        next.push_back(site);
+                    if (const auto site = locate(next_pc)) {
+                        return_sites_.insert(*site);
+                        next.push_back(*site);
                     }
                 }
                 break;
@@ -500,34 +508,21 @@ void Program::run(Work work) {
                 } else if (insn.op == Op::xor_ && insn.reg == 7) {
                     fall_through();   // XOR PC,dst reads PC: harmless
                 } else {
-                    // A write to our own window's selector fetches the next
-                    // instruction from the new bank.
-                    if (node.writes_bank && loc.window() >= 0) {
-                        const int w = loc.window();
-                        if (out.b[w] != loc.bank) {
-                            if (out.b[w] == Banks::unknown) {
-                                node.window_entry = w;
-                                report(Issue::unknown_bank, text + " switches the bank it runs from");
-                            } else {
-                                next.push_back(Loc{next_pc, static_cast<std::uint8_t>(out.b[w])});
-                            }
-                            break;
-                        }
-                    }
+                    // The following instruction is fetched using the selector of its own window.
                     fall_through();
                 }
                 break;
             }
         }
         node.next = next;
-        next.insert(next.end(), callees.begin(), callees.end());
-        for (const auto& successor : next) {
-            Banks banks = out;
+        const auto queue = [&](Loc successor, Banks banks) {
             if (successor.window() >= 0) {
                 banks.b[successor.window()] = successor.bank;
             }
             add(successor, banks, work);
-        }
+        };
+        for (const Loc successor : next) queue(successor, out);
+        for (const Loc callee : callees) queue(callee, entry_to_callee);
     }
 }
 

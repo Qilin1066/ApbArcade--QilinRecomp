@@ -76,7 +76,8 @@ double gain(std::uint8_t latch, int first, std::initializer_list<double> resisto
 PokeySound::PokeySound() { (void)polys(); }
 
 void PokeySound::write(unsigned reg, std::uint8_t value) {
-    switch (reg & 15) {
+    reg &= 15;
+    switch (reg) {
     case 0: case 2: case 4: case 6: ch_[reg >> 1].audf = value; break;
     case 1: case 3: case 5: case 7: ch_[reg >> 1].audc = value; dirty_ = true; break;
     case 8:
@@ -200,31 +201,12 @@ void PokeySound::step() {
     }
 }
 
-std::uint32_t PokeySound::run(int n) {
+std::uint64_t PokeySound::run(int n) {
+    if (n <= 0) return 0;
     constexpr std::uint32_t gain = 32767 / 11 / 4;   // POKEY_DEFAULT_GAIN
     auto level = [&] { return std::min(out_ * gain, 32767u); };
-    std::uint32_t sum = 0;
-    // Silent: no channel has a volume or forces its output. APB keeps its
-    // POKEYs like this (every register 0, AUDCTL 0x78: two 16-bit channels
-    // at 1.79 MHz, borrowing every 7 cycles), which costs a step per cycle
-    // to follow. Nothing can be heard until a register changes, so the
-    // channels are left where they are; only the polynomial counters and the
-    // clock dividers move on. A channel that becomes audible starts from the
-    // counter it stopped at, a difference in phase only.
-    if (std::ranges::all_of(ch_, [](const Channel& c) { return (c.audc & (VOLUME_ONLY | VOLUME_MASK)) == 0; })) {
-        if (skctl_ & SK_RESET) {
-            const auto q = static_cast<std::uint32_t>(n);
-            p4_ = (p4_ + q) % 0x0f;
-            p5_ = (p5_ + q) % 0x1f;
-            p9_ = (p9_ + q) % 0x1ff;
-            p17_ = (p17_ + q) % 0x1ffff;
-            clock_cnt_[CLK_28] = (clock_cnt_[CLK_28] + n) % DIV_64;
-            clock_cnt_[CLK_114] = (clock_cnt_[CLK_114] + n) % DIV_15;
-        }
-        out_ = 0;
-        dirty_ = false;
-        return 0;
-    }
+    std::uint64_t sum = 0;
+
     while (n > 0) {
         const bool pending = ch_[0].borrow || ch_[1].borrow || ch_[2].borrow || ch_[3].borrow || dirty_;
         if (!pending) {
@@ -254,7 +236,7 @@ std::uint32_t PokeySound::run(int n) {
                     if (hi1) ch_[0].counter += quiet;
                     if (hi3) ch_[2].counter += quiet;
                 }
-                sum += level() * static_cast<std::uint32_t>(quiet);
+                sum += std::uint64_t{level()} * static_cast<std::uint32_t>(quiet);
                 n -= quiet;
                 continue;
             }
@@ -276,61 +258,109 @@ struct Audio::Ym {
 Audio::Audio() : ym_(std::make_unique<Ym>()) {
     ym_->chip.reset();
     frames_.reserve(4096);
+    dry_.reserve(2048);
 }
 
 Audio::~Audio() = default;
 
 void Audio::pokey_write(int which, unsigned reg, std::uint8_t value, std::int64_t sound_time) {
-    advance(sound_time);
+    if (which < 0 || static_cast<std::size_t>(which) >= pokey_.size()) return;
+    render_until(sound_time);
     pokey_[static_cast<std::size_t>(which)].write(reg, value);
 }
 
 void Audio::ym_write(bool data, std::uint8_t value, std::int64_t sound_time) {
-    advance(sound_time);
+    render_until(sound_time);
     if (!ym_running_) return;   // held in reset: MAME's ym2151_device ignores writes
     if (data) ym_->chip.write_data(value);
     else ym_->chip.write_address(value);
 }
 
 void Audio::ym_reset(bool running, std::int64_t sound_time) {
-    advance(sound_time);
+    render_until(sound_time);
     if (running == ym_running_) return;
     ym_running_ = running;
     if (running) ym_->chip.reset();
 }
 
 void Audio::mixer_write(std::uint8_t value, std::int64_t sound_time) {
-    advance(sound_time);
+    render_until(sound_time);
     ym_gain_ = gain(value, 0, {100, 47, 22});
     pokey_gain_ = gain(value, 3, {47, 22});
     speech_gain_ = gain(value, 5, {100, 47, 22});
 }
 
 void Audio::speech_sample(std::int16_t value, std::int64_t main_cycle) {
+    if (!speech_.empty()) {
+        if (main_cycle < speech_.back().at) return;
+        if (main_cycle == speech_.back().at) {
+            speech_.back().value = value;
+            return;
+        }
+    } else if (main_cycle < speech_last_.at) {
+        return;
+    }
     speech_.push_back({main_cycle, value});
 }
 
 void Audio::advance(std::int64_t sound_time) {
+    // Timed writes advance the synthesizers, but speech may still need a
+    // following sample from the board. Only publish PCM through this cutoff.
+    mix_ready(sound_time);
+    // A trace can advance by many minutes at a time. Mix the new samples in
+    // chunks once speech is ready, keeping the intermediate buffer small.
+    constexpr auto chunk_cycles = std::int64_t{2048} * cycles_per_sample;
     while (time_ < sound_time) {
-        const auto into = static_cast<int>(time_ % cycles_per_sample);
-        const auto n = static_cast<int>(std::min<std::int64_t>(cycles_per_sample - into, sound_time - time_));
-        pokey_sum_[0] += pokey_[0].run(n);
-        pokey_sum_[1] += pokey_[1].run(n);
-        time_ += n;
-        if (time_ % cycles_per_sample == 0) emit();
+        render_until(time_ + std::min(sound_time - time_, chunk_cycles));
+        mix_ready(sound_time);
     }
 }
 
-void Audio::emit() {
+void Audio::mix_ready(std::int64_t sound_time) {
+    auto mixed = dry_.begin();
+    while (mixed != dry_.end() && sound_time > mixed_until_ && sound_time - mixed_until_ >= cycles_per_sample) {
+        mixed_until_ += cycles_per_sample;
+        const double speech = speech_at(mixed_until_) * mixed->speech_gain;
+        for (const double sample : mixed->stereo)
+            frames_.push_back(static_cast<std::int16_t>(std::clamp(std::lround((sample + speech) * 32767.0), -32768L, 32767L)));
+        ++mixed;
+    }
+    dry_.erase(dry_.begin(), mixed);
+}
+
+void Audio::render_until(std::int64_t sound_time) {
+    while (time_ < sound_time) {
+        const auto into = static_cast<int>(time_ % cycles_per_sample);
+        const auto n = static_cast<int>(std::min<std::int64_t>(cycles_per_sample - into, sound_time - time_));
+        // A volume-latch write can split a sample. Each interval keeps the
+        // gain that was live while the POKEYs generated it.
+        pokey_sum_[0] += static_cast<double>(pokey_[0].run(n)) * pokey_gain_;
+        pokey_sum_[1] += static_cast<double>(pokey_[1].run(n)) * pokey_gain_;
+        ym_gain_sum_ += n * ym_gain_;
+        speech_gain_sum_ += n * speech_gain_;
+        time_ += n;
+        if (time_ % cycles_per_sample == 0) render_sample();
+    }
+}
+
+void Audio::render_sample() {
     ymfm::ym2151::output_data out;
     ym_->chip.generate(&out, 1);
     // MAME's levels, as fractions of full scale: the YM2151's 16-bit
     // outputs, and each POKEY's output averaged over the frame's cycles.
     constexpr double pokey_scale = 1.0 / 32768.0 / cycles_per_sample;
-    const double pokey[2] = {pokey_sum_[0] * pokey_scale, pokey_sum_[1] * pokey_scale};
+    DrySample sample{{}, speech_gain_sum_ / cycles_per_sample};
+    for (int side = 0; side < 2; ++side)
+        sample.stereo[side] = out.data[side] / 32768.0 * 0.60 * (ym_gain_sum_ / cycles_per_sample) +
+                              pokey_sum_[side] * pokey_scale * 1.35;
     pokey_sum_ = {};
+    ym_gain_sum_ = speech_gain_sum_ = 0.0;
+    dry_.push_back(sample);
+}
+
+double Audio::speech_at(std::int64_t sound_time) {
     // Speech at the middle of this frame's cycles, between the samples either side.
-    const double at = static_cast<double>(time_ - cycles_per_sample / 2) * sound_clock_den / sound_clock_num;
+    const double at = static_cast<double>(sound_time - cycles_per_sample / 2) * sound_clock_den / sound_clock_num;
     while (!speech_.empty() && static_cast<double>(speech_.front().at) <= at) {
         speech_last_ = speech_.front();
         speech_.pop_front();
@@ -341,11 +371,7 @@ void Audio::emit() {
         const double f = (at - static_cast<double>(speech_last_.at)) / static_cast<double>(next.at - speech_last_.at);
         speech += (next.value - speech_last_.value) * std::clamp(f, 0.0, 1.0);
     }
-    speech = speech / 32768.0 * 0.75 * speech_gain_;
-    for (int side = 0; side < 2; ++side) {
-        const double v = out.data[side] / 32768.0 * 0.60 * ym_gain_ + pokey[side] * 1.35 * pokey_gain_ + speech;
-        frames_.push_back(static_cast<std::int16_t>(std::clamp(std::lround(v * 32767.0), -32768L, 32767L)));
-    }
+    return speech / 32768.0 * 0.75;
 }
 
 } // namespace qilin::sys2

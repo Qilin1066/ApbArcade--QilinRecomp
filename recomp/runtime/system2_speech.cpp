@@ -78,8 +78,15 @@ bool Speech::not_ready(std::int64_t at) {
 }
 
 void Speech::set_divider(int divider, std::int64_t at) {
+    if (divider != 3 && divider != 4) return;  // the board's two clock settings
     advance(at);
-    cycles_per_clock_ = 4 * divider;   // 20 MHz / 4 / divider / 2 against 10 MHz
+    const int cycles = 4 * divider;   // 20 MHz / 4 / divider / 2 against 10 MHz
+    if (!mame_samples_due && next_sample_ > now_ && cycles != cycles_per_clock_) {
+        // The rate changes partway through the current sample period.
+        const auto remaining = next_sample_ - now_;
+        next_sample_ = now_ + (remaining * cycles + cycles_per_clock_ - 1) / cycles_per_clock_;
+    }
+    cycles_per_clock_ = cycles;
 }
 
 void Speech::reset(std::int64_t at) {

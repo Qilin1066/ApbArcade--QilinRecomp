@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <utility>
 
 namespace qilin::rt {
 void Board::service() { scheduler->main_service(); }
@@ -60,6 +61,7 @@ Scheduler::Scheduler(sys2::Machine& machine) : m_(machine) {
 }
 
 Stop Scheduler::run(std::uint64_t frames) {
+    if (m_.frames() >= frames) return Stop{Stop::frames, {}};
     stop_frames_ = frames;
     // From the CPUs' reset: at power-on, or again after the board's reset
     // (the watchdog's), the machine's time and frame count carrying on.
@@ -76,7 +78,16 @@ Stop Scheduler::run(std::uint64_t frames) {
     frames_seen_ = m_.frames();
     // The 6502 caught up before a sound command or sound reset takes effect
     // (MAME's mode does this its own way).
-    if (!external) m_.sync_sound = [this] { run_sound(); };
+    std::function<void()> native_sync;
+    if (!external) native_sync = [this] { run_sound(); };
+    struct RestoreSoundSync {
+        std::function<void()>* hook;
+        std::function<void()> previous;
+        ~RestoreSoundSync() {
+            if (hook) *hook = std::move(previous);
+        }
+    } sync{external ? nullptr : &m_.sync_sound, {}};
+    if (sync.hook) sync.previous = std::exchange(*sync.hook, std::move(native_sync));
     main.cpu = {};
     main.cpu.r[6] = 0376;   // MAME's T-11 reset: SP, PC from the mode word, priority 7
     main.cpu.r[7] = t11_start;
@@ -111,7 +122,7 @@ void Scheduler::next_main_slice() {
     main.icount = main_given_ = static_cast<std::int32_t>(std::clamp<std::int64_t>(until_event, 1, quantum));
 }
 
-void Scheduler::external_frame_check() {
+void Scheduler::check_frame_limit() {
     // The frame's callback first: the last frame is still captured.
     if (m_.frames() != frames_seen_) {
         frames_seen_ = m_.frames();
@@ -127,11 +138,7 @@ void Scheduler::main_service() {
     run_sound();
     m_.run_events(m_.main_time);
     if (m_.take_watchdog_expiry()) throw Stop{Stop::watchdog, "the watchdog ran out at frame " + std::to_string(m_.frames())};
-    if (m_.frames() >= stop_frames_) throw Stop{Stop::frames, {}};
-    if (m_.frames() != frames_seen_) {
-        frames_seen_ = m_.frames();
-        if (on_frame) on_frame(frames_seen_);
-    }
+    check_frame_limit();
     next_main_slice();
     // MAME checks the lines at the start of each timeslice (and after RTI,
     // RTT and MTPS: main_check_interrupts).
@@ -156,11 +163,7 @@ void Scheduler::main_wait() {
         run_sound();
         m_.run_events(m_.main_time);
         if (m_.take_watchdog_expiry()) throw Stop{Stop::watchdog, "the watchdog ran out in WAIT"};
-        if (m_.frames() >= stop_frames_) throw Stop{Stop::frames, {}};
-        if (m_.frames() != frames_seen_) {
-            frames_seen_ = m_.frames();
-            if (on_frame) on_frame(frames_seen_);
-        }
+        check_frame_limit();
         next_main_slice();
         // Any interrupt ends the WAIT, whether its handler came back here or
         // switched to another task (the lifted WAIT then leaves for the dispatcher).

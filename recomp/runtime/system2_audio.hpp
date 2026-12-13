@@ -41,8 +41,8 @@ public:
     // output's level (pokey.cpp's linear output: volumes x 744, clipped).
     // Between ticks of the 64 or 15 kHz clock and wraps of fast-clocked
     // counters nothing but counting happens, so those stretches are skipped
-    // in one go. A POKEY with every channel silent isn't run (see run()).
-    std::uint32_t run(int n);
+    // in one go, including while the output is silent.
+    std::uint64_t run(int n);
 
 private:
     struct Channel {
@@ -88,18 +88,24 @@ public:
     // after them to interpolate towards (the speech chip's samples reach only
     // the batch's end). The rest comes with the next batch.
     static constexpr std::int64_t speech_hold = 256;   // sound cycles: more than one 7.8 kHz speech period (229)
-    void advance_batch(std::int64_t sound_time) { advance(sound_time - speech_hold); }
+    void advance_batch(std::int64_t sound_time) {
+        if (sound_time > speech_hold) advance(sound_time - speech_hold);
+    }
     // Stereo frames made so far (left, right, ...), taken by the caller.
     std::vector<std::int16_t>& frames() noexcept { return frames_; }
 
 private:
-    void emit();
+    void render_until(std::int64_t sound_time);
+    void render_sample();
+    void mix_ready(std::int64_t sound_time);
+    [[nodiscard]] double speech_at(std::int64_t sound_time);
 
     struct Ym;                   // ymfm's chip, kept out of this header (its warnings stay its own)
     std::unique_ptr<Ym> ym_;
     bool ym_running_ = true;   // MAME's ym2151_device starts out of reset
     std::array<PokeySound, 2> pokey_;
-    std::array<std::uint32_t, 2> pokey_sum_{};
+    std::array<double, 2> pokey_sum_{};
+    double ym_gain_sum_ = 0.0, speech_gain_sum_ = 0.0;
     double ym_gain_ = 1.0, pokey_gain_ = 1.0, speech_gain_ = 1.0;
     struct SpeechSample {
         std::int64_t at;
@@ -107,6 +113,12 @@ private:
     };
     SpeechSample speech_last_{0, 0};
     std::deque<SpeechSample> speech_;
+    struct DrySample {
+        std::array<double, 2> stereo;
+        double speech_gain;
+    };
+    std::vector<DrySample> dry_;
+    std::int64_t mixed_until_ = 0;
     std::int64_t time_ = 0;
     std::vector<std::int16_t> frames_;
 };

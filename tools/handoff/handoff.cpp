@@ -1,7 +1,7 @@
 // Hands a native run over to the reference cores: the game runs natively
-// (both CPUs' lifted code) to a frame, then the board, the T-11's and the
-// 6502's state are copied to MAME's cores, which carry on with the same
-// inputs. Where the native run does something the reference doesn't (stops,
+// (both CPUs' lifted code) to a frame, then the T-11's and the 6502's state
+// are copied to MAME's cores, which carry on with the same board and inputs.
+// Where the native run does something the reference doesn't (stops,
 // runs code in RAM, takes the stack deeper), this says whether the native
 // state itself leads there on MAME's cores, or the native code went wrong
 // after it.
@@ -22,6 +22,7 @@
 
 #include <charconv>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <print>
 #include <string_view>
@@ -67,10 +68,12 @@ int main(int argc, char** argv) {
     tools::Script script;
     for (int i = 2; i + 1 < argc; i += 2) {
         const std::string_view flag = argv[i], value = argv[i + 1];
-        std::uint64_t number = 0;
-        std::from_chars(value.data(), value.data() + value.size(), number);
-        if (flag == "--at") at = number;
-        else if (flag == "--frames") frames = number;
+        if (flag == "--at" || flag == "--frames") {
+            if (!tools::parse_integer(value, flag == "--at" ? at : frames)) {
+                std::print(stderr, "qilin_handoff: {} needs an unsigned frame count\n", flag);
+                return 2;
+            }
+        }
         else if (flag == "--quantum") {
             std::int32_t cycles = 0;
             const auto parsed = std::from_chars(value.data(), value.data() + value.size(), cycles);
@@ -88,6 +91,11 @@ int main(int argc, char** argv) {
     if (!script.error().empty()) {
         std::fprintf(stderr, "%s\n", script.error().c_str()); return 2;
     }
+    if (frames > std::numeric_limits<std::uint64_t>::max() - at) {
+        std::print(stderr, "qilin_handoff: --at plus --frames exceeds the frame counter\n");
+        return 2;
+    }
+    const std::uint64_t end = at + frames;
     const auto set = rom::RomSet::load(native_path(argv[1]));
     if (!set) {
         std::print(stderr, "qilin_handoff: {}\n", set.error());
@@ -108,7 +116,9 @@ int main(int argc, char** argv) {
                scheduler.sound.cpu.pc);
 
     // ---- The same state on MAME's cores ----
-    sys2::Machine m = native;
+    // The devices and their callbacks stay attached to this board while
+    // the diagnostic switches both CPUs to MAME's interpreters.
+    sys2::Machine& m = native;
     m.video_sink = nullptr;
     m.sound_sink = nullptr;
     script.drive(m);
@@ -132,7 +142,6 @@ int main(int argc, char** argv) {
     std::uint16_t lowest = 0xffff;
     std::uint64_t last_frame = m.frames(), outside = 0;
     std::uint16_t first_outside = 0;
-    const std::uint64_t end = at + frames;
     bool sound_held = m.sound_held_in_reset();
     while (m.frames() < end) {
         if (m.frames() != last_frame) {

@@ -10,6 +10,7 @@
 // renderer's overlay pass, with its SDL3 backend for mouse, keys and pads.
 // While it's open the game is paused.
 
+#include "frame_times.hpp"
 #include "gfx.hpp"
 #include "input.hpp"
 #include "persistence.hpp"
@@ -79,7 +80,8 @@ public:
     void set_frame_source(std::function<bool(std::vector<std::uint8_t>& rgba, std::uint32_t& width, std::uint32_t& height)> source) {
         frame_source_ = std::move(source);
     }
-    void frame_shown();
+    void frame_shown(std::uint64_t presented_ns);
+    void pause_frame_times() { last_frame_ns_ = 0; }
 
 private:
     bool original_display_ = false;
@@ -95,17 +97,7 @@ private:
     void apply_scale();
     void take_capture_frame();
     void finish_capture();
-    // The frame times over the last 20 s (F3's, and F9's info.txt); frames 0 while there are too few.
-    struct FrameSummary {
-        double fps = 0, average_ms = 0, low1_fps = 0, low01_fps = 0, worst_ms = 0;
-        std::size_t frames = 0;
-    };
-    [[nodiscard]] FrameSummary frame_summary() const;
-
-    // F3: the last 20 s of intervals between frames shown, in ms.
-    static constexpr std::size_t frame_history = 1200;
-    std::vector<float> frame_ms_ = std::vector<float>(frame_history, 0.0f);
-    std::size_t frame_next_ = 0, frame_count_ = 0;
+    host::FrameTimes frame_times_;
     std::uint64_t last_frame_ns_ = 0;
     int page_ = 0;                          // the page showing: Controls, Display, Game
     int select_page_ = -1;                  // a page asked for by Page Up/Down or a shoulder button
@@ -140,9 +132,7 @@ private:
     std::vector<std::vector<std::uint8_t>> frames_;
     std::string banner_;
     std::uint64_t banner_until_ = 0;
-    // When F9 was pressed, and the frames shown by then: with no new frame a
-    // second later (the game stuck), the picture as it is, once.
-    std::uint64_t capture_asked_ms_ = 0, frames_shown_ = 0, capture_asked_frame_ = 0;
+    std::uint64_t capture_last_frame_ms_ = 0, frames_shown_ = 0;
     bool capture_stuck_ = false;
 };
 

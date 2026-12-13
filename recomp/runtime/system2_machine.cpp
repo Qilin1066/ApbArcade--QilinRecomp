@@ -16,26 +16,49 @@ std::uint16_t combine(std::uint16_t old_value, std::uint16_t data, std::uint16_t
 } // namespace
 
 void Pokey::advance(std::int64_t time) const noexcept {
-    if (time > random_time_) {
+    if (time > clock_time_) {
         if (written[15] & 3) {
-            const auto elapsed = static_cast<std::uint64_t>(time - random_time_);
+            const auto elapsed = static_cast<std::uint64_t>(time - clock_time_);
             p9_ = static_cast<unsigned>((p9_ + elapsed) % 511);
             p17_ = static_cast<unsigned>((p17_ + elapsed) % 131071);
+            const auto clocks = pot_clock_ + elapsed;
+            pot_clock_ = static_cast<unsigned>(clocks % 114);
+            if (pot_count_ < 228) {
+                const auto ticks = (written[15] & 4) ? elapsed : clocks / 114;
+                pot_count_ += static_cast<unsigned>(std::min<std::uint64_t>(ticks, 228 - pot_count_));
+                if (pot_count_ == 228) allpot_ = 0xff;
+            }
         }
-        random_time_ = time;
+        clock_time_ = time;
     }
 }
 void Pokey::write(unsigned offset, std::uint8_t value, std::int64_t time) noexcept {
     advance(time);
     offset &= 15;
-    if (offset == 15 && written[offset] != value && !(value & 3)) p9_ = p17_ = 0;
+    if (offset == 11 && (written[15] & 3)) reset_pots(time);
+    if (offset == 15 && written[offset] != value && !(value & 3)) p9_ = p17_ = pot_clock_ = 0;
     written[offset] = value;
 }
 
+void Pokey::reset_pots(std::int64_t time) noexcept {
+    advance(time);
+    pot_count_ = 0;
+    allpot_ = 0;
+}
+
 std::uint8_t Pokey::read(unsigned offset, std::uint8_t allpot, std::int64_t sound_time) const noexcept {
-    switch (offset & 15) {
+    advance(sound_time);
+    offset &= 15;
+    if (offset < 8) {
+        // Neither POKEY has analog pots on System 2. An unconnected input
+        // reaches the end of the conversion at 228.
+        return static_cast<std::uint8_t>((allpot_ & (1u << offset)) ? 228 : pot_count_);
+    }
+    switch (offset) {
     case 0x08:   // ALLPOT: System 2 wires the DIP switches here
-        return allpot;
+        if (written[15] & 3) allpot_ = allpot;
+        return allpot_;
+    case 0x09: return 0x09;  // KBCODE: no keyboard is wired.
     case 0x0a: {
         // MAME 0.264 pokey.cpp: RANDOM reads the low byte of poly9 or
         // bits 8..15 of poly17. Counters advance at the chip clock only
@@ -59,14 +82,11 @@ std::uint8_t Pokey::read(unsigned offset, std::uint8_t allpot, std::int64_t soun
             }
         };
         static const RandomTables tables;
-        advance(sound_time);
         return written[8] & 0x80 ? tables.p9[p9_] : tables.p17[p17_];
     }
-    case 0x0e:   // IRQST: no POKEY interrupt is pending (active low)
-    case 0x0f:   // SKSTAT: no serial or key activity
-        return 0xff;
-    default:
-        return 0x00;
+    case 0x0d: return 0;     // SERIN: no serial data has been received.
+    case 0x0e: return 0xF7;  // IRQST: serial output complete is asserted while idle (active low).
+    default: return 0xFF;     // SKSTAT has no activity, and unimplemented read ports drive high.
     }
 }
 
@@ -81,6 +101,7 @@ Machine::Machine(std::span<const std::uint8_t> main_rom, std::span<const std::ui
 
 void Machine::reset() {
     speech_.reset(main_time);   // MAME resets every device with the machine
+    for (auto& pokey : pokey_) pokey.reset_pots(sound_cycles_at(main_time));
     video_.reset_slapstic();
     soundlatch_.pending = mainlatch_.pending = false;   // generic_latch_8's reset
     interrupt_enable_ = 0;
@@ -122,12 +143,6 @@ std::uint16_t Machine::main_read_io(std::uint16_t address) {
         return static_cast<std::uint16_t>(0xff00 | mainlatch_.data);
     case Area::video:
         return video_.read_window(address);
-    case Area::rom_window0:
-    case Area::rom_window1:
-    case Area::rom_fixed: {
-        const auto offset = rom_offset(address, bank_[0], bank_[1]);
-        return static_cast<std::uint16_t>(main_rom_[offset] | (main_rom_[offset + 1] << 8));
-    }
     default:
         return 0xffff;   // write-only registers and unmapped space read high
     }
@@ -276,6 +291,7 @@ void Machine::switch_w(std::uint8_t value, std::int64_t at_main_time) {
 void Machine::sndrst_w(bool state, std::int64_t at_sound_time) {
     if (state == sndrst_state_) return;
     sndrst_state_ = state;
+    ym_running_ = state;
     if (sound_sink) sound_sink->ym_reset(state, at_sound_time);
     if (mame) mame->ym_reset_line(state);
     if (state) {   // 0 -> 1: the TMS5220 reset and mixer_w(0)
@@ -307,11 +323,11 @@ std::uint8_t Machine::sound_read_chips(std::uint16_t address) {
     case 1: return inputs.leta[r & 3];
     case 3: return mame ? mame->pokey_read(1, r & 15) : pokey_[1].read(r, inputs.dsw1, sound_time);
     case 4:   // IN1
-        return static_cast<std::uint8_t>((inputs.in1 & 0xf0) | (soundlatch_.pending ? 0x01 : 0) | (mainlatch_.pending ? 0x02 : 0) |
+        return static_cast<std::uint8_t>((inputs.in1 & 0xf0) | 0x08 | (soundlatch_.pending ? 0x01 : 0) | (mainlatch_.pending ? 0x02 : 0) |
                                          (speech_.not_ready(mame ? mame->speech_time() : main_cycles_at(sound_time)) ? 0x04 : 0));
-    case 5:   // YM2151 status: busy, no timer flags
-        if (mame) return (r & 1) ? (mame->ym_busy() ? 0x80 : 0x00) : 0xff;   // ym2151::read: the data port reads 0xFF
-        return sound_time < ym_busy_until_ ? 0x80 : 0x00;
+    case 5:   // YM2151: the odd port reports status, the even port reads high
+        if (!(r & 1)) return 0xff;
+        return (mame ? mame->ym_busy() : sound_time < ym_busy_until_) ? 0x80 : 0x00;
     case 6:   // sound_6502_r: the main CPU's command; clocks CP0 and drops the NMI
         p2portrd_ = (interrupt_enable_ & 1) != 0;
         if (mame) {
@@ -352,6 +368,7 @@ void Machine::sound_write(std::uint16_t address, std::uint8_t value) {
         if (sound_sink) sound_sink->pokey_write(static_cast<int>(r >> 5), r & 15, value, sound_time);
         return;
     case 5:
+        if (!ym_running_) return;
         if (sound_sink) sound_sink->ym_write((r & 1) != 0, value, sound_time);
         if (r & 1) {
             ym_registers_[ym_address_] = value;

@@ -16,9 +16,18 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <optional>
 
 namespace qilin::controls {
+
+inline int dial_counts(double& carry) {
+    if (!std::isfinite(carry)) { carry = 0; return 0; }
+    const double whole = std::trunc(carry + std::copysign(1e-9, carry));
+    carry -= whole;
+    return static_cast<int>(std::clamp(whole, static_cast<double>(std::numeric_limits<int>::min()),
+                                       static_cast<double>(std::numeric_limits<int>::max())));
+}
 
 struct WheelSettings {
     double rotation = 360;          // degrees the wheel turns in one full cycle of its wrapping axis (-1 to 1)
@@ -33,6 +42,7 @@ class AxisTravel {
 public:
     void reset() { last_.reset(); travel_ = 0; }
     double observe(double axis) {
+        if (!std::isfinite(axis)) return 0;
         axis = std::clamp(axis, -1.0, 1.0);
         double delta = last_ ? axis - *last_ : 0;
         if (delta > 1) delta -= 2;
@@ -50,8 +60,13 @@ private:
 // One wheel axis to dial counts, a frame at a time.
 class Wheel {
 public:
-    explicit Wheel(const WheelSettings& settings = {}) : s_(settings) { reset(); }
-    void configure(const WheelSettings& settings) { s_ = settings; reset(); }
+    explicit Wheel(const WheelSettings& settings = {}) { configure(settings); }
+    void configure(const WheelSettings& settings) {
+        s_ = settings;
+        if (!std::isfinite(s_.rotation) || s_.rotation <= 0) s_.rotation = WheelSettings{}.rotation;
+        if (!std::isfinite(s_.counts_per_turn) || s_.counts_per_turn <= 0) s_.counts_per_turn = WheelSettings{}.counts_per_turn;
+        reset();
+    }
     void reset() { motion_.reset(); last_degrees_.reset(); carry_ = 0; }
 
     // Called for each SDL axis event, not just the last position each frame.
@@ -84,9 +99,7 @@ public:
 private:
     int take(double counts) {
         carry_ += counts;
-        const double whole = std::trunc(carry_ + std::copysign(1e-9, carry_));
-        carry_ -= whole;
-        return static_cast<int>(whole);
+        return dial_counts(carry_);
     }
     WheelSettings s_;
     AxisTravel motion_;
@@ -107,20 +120,24 @@ public:
     double curve = 2;
     // A stick's deflection, -1..1.
     int update(double x) {
+        if (!std::isfinite(x)) return 0;
         x = std::clamp(x, -1.0, 1.0);
         const double a = std::abs(x);
-        return add(a > deadzone ? std::copysign(std::pow((a - deadzone) / (1 - deadzone), curve), x) : 0.0);
+        const double zone = std::isfinite(deadzone) ? std::clamp(deadzone, 0.0, 1.0) : 0.15;
+        const double exponent = std::isfinite(curve) && curve > 0 ? curve : 2;
+        return add(a > zone ? std::copysign(std::pow((a - zone) / (1 - zone), exponent), x) : 0.0);
     }
     // A fraction of the full speed, -1..1, as it is (keys).
-    int update_linear(double fraction) { return add(std::clamp(fraction, -1.0, 1.0)); }
+    int update_linear(double fraction) {
+        return std::isfinite(fraction) ? add(std::clamp(fraction, -1.0, 1.0)) : 0;
+    }
 
 private:
     int add(double fraction) {
+        if (!std::isfinite(counts_at_full) || counts_at_full < 0) return 0;
         carry_ += fraction * counts_at_full;
         // A whole count less a rounding error (0.6 x 3 is 1.7999...) counts as whole.
-        const double whole = std::trunc(carry_ + std::copysign(1e-9, carry_));
-        carry_ -= whole;
-        return static_cast<int>(whole);
+        return dial_counts(carry_);
     }
 
 private:
@@ -137,15 +154,19 @@ struct PedalSettings {
 
 // How far down the pedal is, 0 to 1.
 inline double pedal_travel(double axis, const PedalSettings& p) {
-    if (p.floored == p.released) return 0;
-    const double t = std::clamp((axis - p.released) / (p.floored - p.released), 0.0, 1.0);
-    if (t <= p.deadzone) return 0;
-    if (t >= 1 - p.deadzone) return 1;
-    return (t - p.deadzone) / (1 - 2 * p.deadzone);
+    if (!std::isfinite(axis) || !std::isfinite(p.released) || !std::isfinite(p.floored)) return 0;
+    const double released = std::clamp(p.released, -1.0, 1.0), floored = std::clamp(p.floored, -1.0, 1.0);
+    if (floored == released) return 0;
+    const double zone = std::isfinite(p.deadzone) ? std::clamp(p.deadzone, 0.0, 0.5) : PedalSettings{}.deadzone;
+    const double t = std::clamp((std::clamp(axis, -1.0, 1.0) - released) / (floored - released), 0.0, 1.0);
+    if (t <= zone) return 0;
+    if (t >= 1 - zone) return 1;
+    return (t - zone) / (1 - 2 * zone);
 }
 
 // APB's gas pedal on ADC1: 0x3F released, 0 floored (MAME's PORT_INVERT).
 inline std::uint8_t pedal_adc(double travel) {
+    if (!std::isfinite(travel)) return 0x3f;
     return static_cast<std::uint8_t>(0x3f - std::lround(std::clamp(travel, 0.0, 1.0) * 0x3f));
 }
 

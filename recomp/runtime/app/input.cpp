@@ -8,12 +8,13 @@
 #include "text.hpp"
 
 #include <algorithm>
-#include <cerrno>
 #include <charconv>
-#include <cstdlib>
 #include <cmath>
 #include <fstream>
 #include <filesystem>
+#include <iomanip>
+#include <limits>
+#include <locale>
 #include <map>
 #include <sstream>
 
@@ -39,11 +40,52 @@ std::string guid_of(SDL_JoystickID id) {
 }
 
 double number(std::string_view text, double fallback) {
-    const std::string s(text);
-    char* end = nullptr;
-    errno = 0;
-    const double v = std::strtod(s.c_str(), &end);
-    return end != s.c_str() && end == s.c_str() + s.size() && errno != ERANGE && std::isfinite(v) ? v : fallback;
+    std::string localized;
+    if (const auto comma = text.find(','); comma != std::string_view::npos) {
+        localized = text;
+        localized[comma] = '.';
+        text = localized;
+    }
+    if (text.starts_with('+')) {
+        text.remove_prefix(1);
+        if (text.starts_with('-')) return fallback;
+    }
+    if (text.empty()) return fallback;
+    const bool negative = text.starts_with('-');
+    auto magnitude = negative ? text.substr(1) : text;
+    auto format = std::chars_format::general;
+    if (magnitude.starts_with("0x") || magnitude.starts_with("0X")) {
+        magnitude.remove_prefix(2);
+        format = std::chars_format::hex;
+        if (magnitude.empty() || magnitude.starts_with('-')) return fallback;
+    } else {
+        magnitude = text;
+    }
+    double value = 0;
+    const auto result = std::from_chars(magnitude.data(), magnitude.data() + magnitude.size(), value, format);
+    if (result.ec != std::errc{} || result.ptr != magnitude.data() + magnitude.size() || !std::isfinite(value)) return fallback;
+    return format == std::chars_format::hex && negative ? -value : value;
+}
+
+bool is_guid(std::string_view device) {
+    return device.size() == 32 && device.find_first_not_of("0123456789abcdefABCDEF") == std::string_view::npos;
+}
+
+std::string normalized_device(std::string_view device) {
+    std::string result(device);
+    if (is_guid(device))
+        for (char& c : result)
+            if (c >= 'A' && c <= 'F') c = static_cast<char>(c - 'A' + 'a');
+    return result;
+}
+
+bool bindable_key(int key) {
+    if (key <= SDL_SCANCODE_UNKNOWN || key >= SDL_SCANCODE_COUNT) return false;
+    switch (key) {
+    case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_F1: case SDL_SCANCODE_F2: case SDL_SCANCODE_F3:
+    case SDL_SCANCODE_F9: case SDL_SCANCODE_F11: return false;
+    default: return true;
+    }
 }
 
 }  // namespace
@@ -62,44 +104,42 @@ std::string Binding::text() const {
 
 Binding Binding::parse(std::string_view text) {
     Binding b;
-    std::vector<std::string_view> parts;
+    std::array<std::string_view, 4> parts;
+    std::size_t count = 0;
     for (std::size_t at = 0;;) {
+        if (count == parts.size()) return {};
         const auto colon = text.find(':', at);
-        parts.push_back(text.substr(at, colon == std::string_view::npos ? std::string_view::npos : colon - at));
+        parts[count++] = text.substr(at, colon == std::string_view::npos ? std::string_view::npos : colon - at);
         if (colon == std::string_view::npos) break;
         at = colon + 1;
     }
     auto num = [&](std::size_t i) -> std::optional<int> {
-        if (parts.size() <= i) return std::nullopt;
         int value = 0;
         const auto part = parts[i];
+        if (part.empty()) return std::nullopt;
         const auto result = std::from_chars(part.data(), part.data() + part.size(), value);
         if (result.ec != std::errc{} || result.ptr != part.data() + part.size()) return std::nullopt;
         return value;
     };
-    if (parts[0] == "key" && parts.size() == 2) {
+    if (parts[0] == "key" && count == 2) {
         const auto index = num(1);
-        if (!index || *index <= SDL_SCANCODE_UNKNOWN || *index >= SDL_SCANCODE_COUNT) return {};
-        switch (*index) {   // the program's own keys: Escape, F1, F2, F3, F9, F11
-        case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_F1: case SDL_SCANCODE_F2: case SDL_SCANCODE_F3: case SDL_SCANCODE_F9: case SDL_SCANCODE_F11: return {};
-        default: break;
-        }
+        if (!index || !bindable_key(*index)) return {};
         b.kind = Kind::key;
         b.index = *index;
-    } else if (parts[0] == "button" && parts.size() == 3) {
+    } else if (parts[0] == "button" && count == 3) {
         const auto index = num(2);
         if (parts[1].empty() || !index || *index < 0) return {};
         b.kind = Kind::button;
-        b.device = parts[1];
+        b.device = normalized_device(parts[1]);
         b.index = *index;
-    } else if ((parts[0] == "axis" || parts[0] == "hat") && parts.size() == 4) {
+    } else if ((parts[0] == "axis" || parts[0] == "hat") && count == 4) {
         const auto index = num(2), value = num(3);
         if (parts[1].empty() || !index || *index < 0 || !value) return {};
         if (parts[0] == "axis") {
             if (*value < -1 || *value > 1) return {};
         } else if (*value != SDL_HAT_UP && *value != SDL_HAT_DOWN && *value != SDL_HAT_LEFT && *value != SDL_HAT_RIGHT) return {};
         b.kind = parts[0] == "axis" ? Kind::axis : Kind::hat;
-        b.device = parts[1];
+        b.device = normalized_device(parts[1]);
         b.index = *index;
         b.value = *value;
     }
@@ -108,12 +148,13 @@ Binding Binding::parse(std::string_view text) {
 
 std::string Binding::describe() const {
     const std::string on = name.empty() ? std::string() : " on " + name;
+    const auto ordinal = static_cast<long long>(index) + 1;
     switch (kind) {
     case Kind::key: return strf("Key %s", SDL_GetScancodeName(static_cast<SDL_Scancode>(index)));
-    case Kind::button: return strf("Button %d%s", index + 1, on.c_str());
+    case Kind::button: return strf("Button %lld%s", ordinal, on.c_str());
     case Kind::axis:
-        return value == 0 ? strf("Axis %d%s", index + 1, on.c_str()) : strf("Axis %d %s%s", index + 1, value > 0 ? "+" : "-", on.c_str());
-    case Kind::hat: return strf("Hat %d %s%s", index + 1,
+        return value == 0 ? strf("Axis %lld%s", ordinal, on.c_str()) : strf("Axis %lld %s%s", ordinal, value > 0 ? "+" : "-", on.c_str());
+    case Kind::hat: return strf("Hat %lld %s%s", ordinal,
                                 value == SDL_HAT_UP ? "up" : value == SDL_HAT_DOWN ? "down" : value == SDL_HAT_LEFT ? "left" : "right", on.c_str());
     default: return "(none)";
     }
@@ -137,9 +178,12 @@ bool Settings::load(const std::string& path) {
             s.erase(s.find_last_not_of(" \t\r") + 1);
             return s;
         };
-        kv[trim(line.substr(0, eq))] = trim(line.substr(eq + 1));
+        auto key = trim(line.substr(0, eq));
+        if (key.starts_with("profile.") && key.size() > 41 && key[40] == '.')
+            key.replace(8, 32, normalized_device(std::string_view(key).substr(8, 32)));
+        kv[std::move(key)] = trim(line.substr(eq + 1));
     }
-    if (in.bad()) return false; // never apply a partially read configuration
+    if (in.bad() || !in.eof()) return false;
     std::string prefix;
     auto get = [&](std::string_view key) -> std::string_view {
         const auto it = kv.find(prefix + std::string(key));
@@ -156,6 +200,7 @@ bool Settings::load(const std::string& path) {
         const auto steer = get("steering");
         c.steering = steer == "wheel" ? Steering::wheel : steer == "mouse" ? Steering::mouse : Steering::keys_and_pad;
         c.wheel_axis = binding("wheel_axis");
+        if (c.wheel_axis.kind != Binding::Kind::axis || c.wheel_axis.value != 0) c.wheel_axis = {};
         c.wheel.rotation = std::clamp(num("wheel_rotation", c.wheel.rotation), 90.0, 10000.0);
         c.wheel.counts_per_turn = std::clamp(num("wheel_counts_per_turn", c.wheel.counts_per_turn), 8.0, 2048.0);
         c.wheel.invert = num("wheel_invert", 0) != 0;
@@ -170,6 +215,7 @@ bool Settings::load(const std::string& path) {
         }
         c.moza_sdk = std::string(get("moza_sdk"));
         c.pedal_axis = binding("pedal_axis");
+        if (c.pedal_axis.kind != Binding::Kind::axis || c.pedal_axis.value != 0) c.pedal_axis = {};
         c.pedal.released = std::clamp(num("pedal_released", c.pedal.released), -1.0, 1.0);
         c.pedal.floored = std::clamp(num("pedal_floored", c.pedal.floored), -1.0, 1.0);
         c.pedal.deadzone = std::clamp(num("pedal_deadzone", c.pedal.deadzone), 0.0, 0.3);
@@ -202,7 +248,7 @@ bool Settings::load(const std::string& path) {
         (void)value;
         if (key.starts_with("profile.") && key.size() > 41 && key[40] == '.') {
             const std::string guid = key.substr(8, 32);
-            if (guid.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos) profiles.try_emplace(guid);
+            if (is_guid(guid)) profiles.try_emplace(guid);
         }
     }
     for (auto& [guid, profile] : profiles) {
@@ -218,6 +264,8 @@ bool Settings::load(const std::string& path) {
 namespace {
 void write_controls(std::ostream& destination, const ControlSettings& c, const std::string& prefix) {
     std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out << std::setprecision(9);
     auto binding = [&](std::string_view key, const Binding& b) {
         out << key << " = " << b.text() << '\n';
         if (!b.name.empty()) out << key << "_name = " << b.name << '\n';
@@ -225,18 +273,19 @@ void write_controls(std::ostream& destination, const ControlSettings& c, const s
     for (std::size_t i = 0; i < c.buttons.size(); ++i) binding(button_keys[i], c.buttons[i]);
     out << "steering = " << (c.steering == Steering::wheel ? "wheel" : c.steering == Steering::mouse ? "mouse" : "keys") << '\n';
     binding("wheel_axis", c.wheel_axis);
-    out << strf("wheel_rotation = %.9g\nwheel_counts_per_turn = %.9g\nwheel_invert = %d\n",
-                c.wheel.rotation, c.wheel.counts_per_turn, c.wheel.invert ? 1 : 0);
+    out << "wheel_rotation = " << c.wheel.rotation << "\nwheel_counts_per_turn = " << c.wheel.counts_per_turn
+        << "\nwheel_invert = " << c.wheel.invert << '\n';
     out << "moza_angle = " << (c.moza_angle ? 1 : 0) << "\nmoza_sdk = " << c.moza_sdk << '\n';
     binding("pedal_axis", c.pedal_axis);
-    out << strf("pedal_released = %.9g\npedal_floored = %.9g\npedal_deadzone = %.9g\n", c.pedal.released, c.pedal.floored, c.pedal.deadzone);
-    out << strf("mouse_counts = %.9g\nstick_speed = %.9g\nstick_curve = %.9g\nfriction = %d\n", c.mouse_counts, c.stick_speed, c.stick_curve, c.friction);
+    out << "pedal_released = " << c.pedal.released << "\npedal_floored = " << c.pedal.floored
+        << "\npedal_deadzone = " << c.pedal.deadzone << "\nmouse_counts = " << c.mouse_counts
+        << "\nstick_speed = " << c.stick_speed << "\nstick_curve = " << c.stick_curve << "\nfriction = " << c.friction << '\n';
     std::istringstream lines(out.str());
     for (std::string line; std::getline(lines, line);) destination << prefix << line << '\n';
 }
 }
 void Settings::remember_controls() {
-    if (steering == Steering::wheel && wheel_axis.device.size() == 32 && wheel_axis.device.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos)
+    if (steering == Steering::wheel && is_guid(wheel_axis.device))
         profiles[wheel_axis.device] = static_cast<const ControlSettings&>(*this);
 }
 bool Settings::select_profile(const std::string& guid) {
@@ -249,20 +298,22 @@ bool Settings::save(const std::string& path) const { return persist::replace(pat
 
 std::string Settings::text() const {
     std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out << std::setprecision(9);
     out << "# apb settings, written by the game's settings menu (F1).\n";
     write_controls(out, *this, "");
     const char* scaling = display.scaling == gfx::Scaling::fit ? "fit" : display.scaling == gfx::Scaling::stretch ? "stretch" : "integer";
     out << strf("scaling = %s\nsmooth = %d\nvsync = %d\nmatch_display = %d\nfullscreen = %d\n", scaling, display.smooth ? 1 : 0,
                 display.vsync ? 1 : 0, display.match_display ? 1 : 0, display.fullscreen ? 1 : 0);
     const char* effect = display.effect == gfx::Effect::pixel_art ? "pixel_art" : display.effect == gfx::Effect::crt ? "crt" : "none";
-    out << strf("effect = %s\ncrt_scanlines = %.9g\ncrt_mask = %.9g\n", effect, display.scanlines, display.mask);
+    out << "effect = " << effect << "\ncrt_scanlines = " << display.scanlines << "\ncrt_mask = " << display.mask << '\n';
     out << "monitor = " << display.monitor << "\ngpu = " << display.gpu << '\n';
     out << strf("low_latency = %d\nvariable_refresh = %d\n", display.low_latency ? 1 : 0, display.variable_refresh ? 1 : 0);
     out << "performance_overlay = " << (display.performance_overlay ? 1 : 0) << '\n';
     out << "volume = " << sound.volume << "\nsound_device = " << sound.device << '\n';
     out << "rom_dir = " << rom_dir << '\n';
     auto saved_profiles = profiles;
-    if (steering == Steering::wheel && wheel_axis.device.size() == 32 && wheel_axis.device.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos)
+    if (steering == Steering::wheel && is_guid(wheel_axis.device))
         saved_profiles[wheel_axis.device] = static_cast<const ControlSettings&>(*this);
     for (const auto& [guid, profile] : saved_profiles) write_controls(out, profile, "profile." + guid + ".");
     return out.str();
@@ -319,6 +370,18 @@ const Input::Device* Input::find(const std::string& guid) const {
     return nullptr;
 }
 
+const Input::Device* Input::find(SDL_JoystickID id) const {
+    for (const auto& d : devices_)
+        if (d.id == id) return &d;
+    return nullptr;
+}
+
+const Input::Device* Input::axis_device(const Binding& binding) const {
+    if (binding.kind != Binding::Kind::axis || binding.index < 0) return nullptr;
+    const Device* device = find(binding.device);
+    return device && static_cast<std::size_t>(binding.index) < device->axis_min.size() ? device : nullptr;
+}
+
 void Input::add(SDL_JoystickID id) {
     if (std::ranges::any_of(devices_, [&](const Device& d) { return d.id == id; })) return;
     Device d;
@@ -343,7 +406,7 @@ void Input::add(SDL_JoystickID id) {
                 d.gamepad ? "; buttons and sticks as a gamepad" : "; raw axes and buttons only");
     std::fflush(stdout);
     devices_.push_back(std::move(d));
-    if (devices_.back().guid == settings.wheel_axis.device) reset_motion();
+    if (find(settings.wheel_axis.device) == &devices_.back()) reset_motion();
     if (!active_profile_.empty() && !find(settings.wheel_axis.device) && settings.profiles.contains(devices_.back().guid)) configure();
     else start_force(devices_.back());
 }
@@ -351,7 +414,7 @@ void Input::add(SDL_JoystickID id) {
 void Input::remove(SDL_JoystickID id) {
     const auto it = std::ranges::find_if(devices_, [&](const Device& d) { return d.id == id; });
     if (it == devices_.end()) return;
-    if (it->guid == settings.wheel_axis.device) reset_motion();
+    const bool wheel_removed = &*it == find(settings.wheel_axis.device);
     if (it->haptic) {
         SDL_StopHapticEffects(it->haptic);
         SDL_CloseHaptic(it->haptic);
@@ -361,14 +424,21 @@ void Input::remove(SDL_JoystickID id) {
     std::printf("apb: controller disconnected: %s\n", it->name.c_str());
     std::fflush(stdout);
     devices_.erase(it);
-    if (!find(settings.wheel_axis.device)) configure();
+    if (wheel_removed) {
+        if (!find(settings.wheel_axis.device)) configure();
+        else {
+            reset_motion();
+            for (auto& d : devices_) start_force(d);
+        }
+    }
 }
 
 // The wheel the steering is bound to gets the cabinet's feel: no centring
 // spring (APB's wheel spins freely) and, if set, some friction (or damping,
 // where the wheel has no friction effect), so it doesn't spin on its own.
 void Input::start_force(Device& d) {
-    const bool bound = playing && settings.steering == Steering::wheel && settings.wheel_axis.device == d.guid;
+    const bool bound = playing && settings.steering == Steering::wheel &&
+                      (settings.moza_angle ? find(settings.wheel_axis.device) : axis_device(settings.wheel_axis)) == &d;
     if (!bound) {
         if (d.haptic) {
             SDL_StopHapticEffects(d.haptic);
@@ -451,7 +521,7 @@ void Input::reset_motion() {
     pedal_ = 0;
     moza_degrees_.reset();
     if (settings.steering == Steering::wheel && !settings.moza_angle)
-        if (const Device* d = find(settings.wheel_axis.device)) wheel_.observe(axis_of(d->joystick, settings.wheel_axis.index));
+        if (const Device* d = axis_device(settings.wheel_axis)) wheel_.observe(axis_of(d->joystick, settings.wheel_axis.index));
 }
 
 void Input::set_playing(bool value) {
@@ -471,7 +541,7 @@ void Input::set_focused(bool value) {
 
 void Input::begin_wheel_measurement() {
     measurement_.reset();
-    measurement_.observe(read(settings.wheel_axis));
+    if (const Device* d = axis_device(settings.wheel_axis)) measurement_.observe(axis_of(d->joystick, settings.wheel_axis.index));
     measuring_wheel_ = true;
 }
 
@@ -482,19 +552,21 @@ double Input::read(const Binding& b) const {
     case Binding::Kind::key: {
         int count = 0;
         const bool* keys = SDL_GetKeyboardState(&count);
-        return b.index >= 0 && b.index < count && keys[b.index] ? 1 : 0;
+        return keys && b.index >= 0 && b.index < count && keys[b.index] ? 1 : 0;
     }
     case Binding::Kind::button:
-        if (const Device* d = find(b.device)) return SDL_GetJoystickButton(d->joystick, b.index) ? 1 : 0;
+        if (const Device* d = find(b.device); d && b.index >= 0 && b.index < SDL_GetNumJoystickButtons(d->joystick))
+            return SDL_GetJoystickButton(d->joystick, b.index) ? 1 : 0;
         return 0;
     case Binding::Kind::axis:
-        if (const Device* d = find(b.device)) {
+        if (const Device* d = axis_device(b)) {
             const double v = axis_of(d->joystick, b.index);
             return b.value == 0 ? v : std::max(0.0, v * b.value);
         }
         return 0;
     case Binding::Kind::hat:
-        if (const Device* d = find(b.device)) return (SDL_GetJoystickHat(d->joystick, b.index) & b.value) ? 1 : 0;
+        if (const Device* d = find(b.device); d && b.index >= 0 && b.index < SDL_GetNumJoystickHats(d->joystick))
+            return (SDL_GetJoystickHat(d->joystick, b.index) & b.value) ? 1 : 0;
         return 0;
     default: return 0;
     }
@@ -513,7 +585,7 @@ void Input::handle(const SDL_Event& e) {
             d.axis_max[e.jaxis.axis] = std::max(d.axis_max[e.jaxis.axis], static_cast<int>(e.jaxis.value));
         }
         if (settings.steering == Steering::wheel && e.jaxis.axis == settings.wheel_axis.index) {
-            const Device* d = find(settings.wheel_axis.device);
+            const Device* d = axis_device(settings.wheel_axis);
             if (d && d->id == e.jaxis.which) {
                 const double axis = e.jaxis.value < 0 ? e.jaxis.value / 32768.0 : e.jaxis.value / 32767.0;
                 if (playing && !resuming_ && !settings.moza_angle) wheel_.observe(axis);
@@ -522,32 +594,27 @@ void Input::handle(const SDL_Event& e) {
         }
         break;
     case SDL_EVENT_MOUSE_MOTION:
-        if (playing) mouse_dx_ += e.motion.xrel;
+        if (playing && std::isfinite(e.motion.xrel)) mouse_dx_ += e.motion.xrel;
         break;
     case SDL_EVENT_KEY_DOWN:
         // Escape, F1, F2, F3, F9 and F11 are the program's (the menu, the test
         // switch, frame times, a capture for a report, full screen), never a cabinet button.
-        if (listen_ == Listen::button && !e.key.repeat && e.key.scancode != SDL_SCANCODE_ESCAPE && e.key.scancode != SDL_SCANCODE_F1 &&
-            e.key.scancode != SDL_SCANCODE_F2 && e.key.scancode != SDL_SCANCODE_F3 && e.key.scancode != SDL_SCANCODE_F9 &&
-            e.key.scancode != SDL_SCANCODE_F11) {
+        if (listen_ == Listen::button && !e.key.repeat && bindable_key(e.key.scancode)) {
             heard_ = Binding{Binding::Kind::key, {}, {}, static_cast<int>(e.key.scancode), 0};
             listen_ = Listen::none;
         }
         break;
     case SDL_EVENT_JOYSTICK_BUTTON_DOWN:
-        if (listen_ == Listen::button) {
-            const std::string guid = guid_of(e.jbutton.which);
-            const Device* d = find(guid);
-            heard_ = Binding{Binding::Kind::button, guid, d ? d->name : "", e.jbutton.button, 0};
+        if (const Device* d = find(e.jbutton.which); listen_ == Listen::button && d &&
+            e.jbutton.button < SDL_GetNumJoystickButtons(d->joystick)) {
+            heard_ = Binding{Binding::Kind::button, d->guid, d->name, e.jbutton.button, 0};
             listen_ = Listen::none;
         }
         break;
     case SDL_EVENT_JOYSTICK_HAT_MOTION:
-        if (listen_ == Listen::button && (e.jhat.value == SDL_HAT_UP || e.jhat.value == SDL_HAT_DOWN || e.jhat.value == SDL_HAT_LEFT ||
-                                          e.jhat.value == SDL_HAT_RIGHT)) {
-            const std::string guid = guid_of(e.jhat.which);
-            const Device* d = find(guid);
-            heard_ = Binding{Binding::Kind::hat, guid, d ? d->name : "", e.jhat.hat, e.jhat.value};
+        if (const Device* d = find(e.jhat.which); listen_ == Listen::button && d && e.jhat.hat < SDL_GetNumJoystickHats(d->joystick) &&
+            (e.jhat.value == SDL_HAT_UP || e.jhat.value == SDL_HAT_DOWN || e.jhat.value == SDL_HAT_LEFT || e.jhat.value == SDL_HAT_RIGHT)) {
+            heard_ = Binding{Binding::Kind::hat, d->guid, d->name, e.jhat.hat, e.jhat.value};
             listen_ = Listen::none;
         }
         break;
@@ -559,8 +626,8 @@ void Input::handle(const SDL_Event& e) {
 void Input::baseline() {
     rest_.clear();
     for (const auto& d : devices_) {
-        Rest r{d.guid, d.name, {}};
-        for (int a = 0; a < SDL_GetNumJoystickAxes(d.joystick); ++a) r.axes.push_back(axis_of(d.joystick, a));
+        Rest r{d.id, d.guid, d.name, {}};
+        for (std::size_t a = 0; a < d.axis_min.size(); ++a) r.axes.push_back(axis_of(d.joystick, static_cast<int>(a)));
         rest_.push_back(std::move(r));
     }
 }
@@ -569,6 +636,7 @@ void Input::listen(Listen what) {
     listen_ = what;
     heard_.reset();
     pedal_candidate_ = {};
+    pedal_rest_ = pedal_far_ = 0.0;
     baseline();
 }
 
@@ -585,16 +653,18 @@ void Input::apply(sys2::Inputs& in) {
         reset_motion();
         resuming_ = false;
         start_from_menu_ = true;   // cleared below unless a Start is still down
+        back_from_menu_ = true;
         held_from_menu_ = true;    // the buttons too (A or Space on Close, say): each ignored until let go
     }
-    if (measuring_wheel_) measurement_.observe(read(settings.wheel_axis));
+    if (measuring_wheel_)
+        if (const Device* d = axis_device(settings.wheel_axis)) measurement_.observe(axis_of(d->joystick, settings.wheel_axis.index));
     // Listening: the axis that has moved furthest from where it was.
     if (listen_ == Listen::wheel || listen_ == Listen::pedal || listen_ == Listen::button) {
         double best = 0;
         Binding found;
         double rest_value = 0, now_value = 0;
         for (const auto& r : rest_) {
-            const Device* d = find(r.guid);
+            const Device* d = find(r.id);
             if (!d) continue;
             for (std::size_t a = 0; a < r.axes.size(); ++a) {
                 const double now = axis_of(d->joystick, static_cast<int>(a));
@@ -615,15 +685,11 @@ void Input::apply(sys2::Inputs& in) {
             found.value = now_value > rest_value ? 1 : -1;
             heard_ = found;
             listen_ = Listen::none;
-        } else if (listen_ == Listen::pedal && best > 0.3) {
-            // The pedal: keep the furthest reading seen; the menu's Done ends it.
-            if (pedal_candidate_.empty() || pedal_candidate_.device != found.device || pedal_candidate_.index != found.index) {
-                pedal_candidate_ = found;
-                pedal_rest_ = rest_value;
-                pedal_far_ = now_value;
-            } else if (std::abs(now_value - pedal_rest_) > std::abs(pedal_far_ - pedal_rest_)) {
-                pedal_far_ = now_value;
-            }
+        } else if (listen_ == Listen::pedal && best > std::max(0.3, std::abs(pedal_far_ - pedal_rest_))) {
+            // Keep the greatest excursion of the entire calibration.
+            pedal_candidate_ = found;
+            pedal_rest_ = rest_value;
+            pedal_far_ = now_value;
         }
     }
 
@@ -635,9 +701,11 @@ void Input::apply(sys2::Inputs& in) {
     // left stick, their pedals as triggers), and that would steer twice, or
     // hold the gas down where the mapping has a pedal the wrong way round.
     // (A real gamepad with one trigger bound as the pedal keeps its stick.)
-    const bool wheel_bound = settings.steering == Steering::wheel && !settings.wheel_axis.empty();
-    auto is_wheel = [&](const Device& d) { return wheel_bound && settings.wheel_axis.device == d.guid; };
-    auto is_pedal = [&](const Device& d) { return !settings.pedal_axis.empty() && settings.pedal_axis.device == d.guid; };
+    const Device* wheel_device = settings.steering != Steering::wheel ? nullptr :
+        settings.moza_angle ? find(settings.wheel_axis.device) : axis_device(settings.wheel_axis);
+    const Device* pedal_device = axis_device(settings.pedal_axis);
+    auto is_wheel = [&](const Device& d) { return wheel_device == &d; };
+    auto is_pedal = [&](const Device& d) { return pedal_device == &d; };
     auto stick_from = [&](const Device& d) {
         return d.gamepad && !is_wheel(d) && (!is_pedal(d) || d.type == SDL_JOYSTICK_TYPE_GAMEPAD);
     };
@@ -652,13 +720,16 @@ void Input::apply(sys2::Inputs& in) {
 
     // Back (coin 1) and Start (siren/start), which together are the menu's.
     const bool back = pad(SDL_GAMEPAD_BUTTON_BACK), start = pad(SDL_GAMEPAD_BUTTON_START);
-    if (back && start) menu_combo_ = true;
+    if (back && start && std::ranges::any_of(devices_, [](const Device& d) {
+        return d.gamepad && SDL_GetGamepadButton(d.gamepad, SDL_GAMEPAD_BUTTON_BACK) && SDL_GetGamepadButton(d.gamepad, SDL_GAMEPAD_BUTTON_START);
+    })) menu_combo_ = true;
     else if (!back && !start) menu_combo_ = false;
     if (!start) start_from_menu_ = false;
+    if (!back) back_from_menu_ = false;
     back_frames_ = back ? std::min(back_frames_ + 1, 1000) : 0;
     start_frames_ = start ? std::min(start_frames_ + 1, 1000) : 0;
     // 3 frames: 50 ms, shorter than any press, longer than two thumbs landing apart.
-    const bool back_coin = back_frames_ >= 3 && !menu_combo_;
+    const bool back_coin = back_frames_ >= 3 && !menu_combo_ && !back_from_menu_;
     const bool start_press = start_frames_ >= 3 && !menu_combo_ && !start_from_menu_;
 
     // IN0, active low: siren/start, fire and the self-test switch.
@@ -694,10 +765,7 @@ void Input::apply(sys2::Inputs& in) {
     // Up key, a d-pad's up and gamepad triggers move a pedal 8 steps a frame,
     // as a foot would.
     double travel = 0;
-    if (!settings.pedal_axis.empty() && find(settings.pedal_axis.device)) {
-        const Device* d = find(settings.pedal_axis.device);
-        travel = controls::pedal_travel(axis_of(d->joystick, settings.pedal_axis.index), settings.pedal);
-    }
+    if (pedal_device) travel = controls::pedal_travel(axis_of(pedal_device->joystick, settings.pedal_axis.index), settings.pedal);
     int target = key[SDL_SCANCODE_UP] || pad(SDL_GAMEPAD_BUTTON_DPAD_UP) ? 0x3f : 0;
     for (const auto& d : devices_)
         if (trigger_from(d)) target = std::max(target, SDL_GetGamepadAxis(d.gamepad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) * 0x3f / 32767);
@@ -717,7 +785,7 @@ void Input::apply(sys2::Inputs& in) {
             const double x = SDL_GetGamepadAxis(d.gamepad, SDL_GAMEPAD_AXIS_LEFTX) / 32767.0;
             if (std::abs(x) > std::abs(stick)) stick = x;
         }
-    int counts = keys != 0 ? stick_.update_linear(keys) : stick_.update(stick);
+    int64_t counts = keys != 0 ? stick_.update_linear(keys) : stick_.update(stick);
     if (settings.steering == Steering::wheel) {
         if (settings.moza_angle) {
             moza_degrees_ = moza_.read();
@@ -728,19 +796,19 @@ void Input::apply(sys2::Inputs& in) {
             if (moza_degrees_ && reading) counts += wheel_.update_degrees(*moza_degrees_);   // in the menu too, for its reading
             else wheel_.reset();
         } else if (!settings.wheel_axis.empty()) {
-            if (const Device* d = find(settings.wheel_axis.device); d && reading)   // in the menu too, for its reading (resuming rebases it)
-                counts += wheel_.update(axis_of(d->joystick, settings.wheel_axis.index));
+            if (wheel_device && reading)   // in the menu too, for its reading (resuming rebases it)
+                counts += wheel_.update(axis_of(wheel_device->joystick, settings.wheel_axis.index));
             else wheel_.reset();   // unplugged or away: a fresh baseline when it's back
         }
     }
     if (settings.steering == Steering::mouse) {
-        mouse_carry_ += mouse_dx_ * settings.mouse_counts;
-        const double whole = std::trunc(mouse_carry_);
-        mouse_carry_ -= whole;
-        counts += static_cast<int>(whole);
+        if (std::isfinite(settings.mouse_counts) && settings.mouse_counts > 0)
+            mouse_carry_ += mouse_dx_ * settings.mouse_counts;
+        counts += controls::dial_counts(mouse_carry_);
     }
     mouse_dx_ = 0;
-    last_counts = reading ? counts : 0;   // the menu's "Dial counts this frame"
+    last_counts = reading ? static_cast<int>(std::clamp<int64_t>(counts, std::numeric_limits<int>::min(),
+                                                                 std::numeric_limits<int>::max())) : 0;
     if (!live) {   // the cabinet's controls rest; resuming rebases the wheel (reset_motion)
         counts = 0;
         stick_.reset();

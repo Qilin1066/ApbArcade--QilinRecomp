@@ -145,15 +145,17 @@ State transfer(const t11::Instruction& insn, State in) {
                 // MOVB to a register sign-extends: a value already in -128..127 is unchanged.
                 const auto sv = signed_view(src);
                 write(src.constant() ? constant((src.lo & 0x80) ? (0xff00u | (src.lo & 0xffu)) : (src.lo & 0xffu))
-                                     : (sv && sv->lo >= -128 && sv->hi <= 127 && !src.top() ? src : top),
+                                     : (sv && sv->lo >= -128 && sv->hi <= 127 ? src : Interval{-128, 127}),
                       true);
+                // The sign-extended destination has the same sign and zero tests as the byte.
+                cond = {Cond::result, static_cast<std::uint8_t>(d), 0, false, true};
             }
         }
         break;
     case Op::clr:
         if (dst_reg) {
             const auto uv = unsigned_view(before);
-            write(insn.byte ? (uv && uv->hi <= 0xff ? constant(0) : top) : constant(0), true);
+            write(insn.byte ? (uv ? make(uv->lo & 0xff00, uv->hi & 0xff00) : Interval{0, 0xff00}) : constant(0), true);
         }
         break;
     case Op::inc:
@@ -194,7 +196,11 @@ State transfer(const t11::Instruction& insn, State in) {
             const auto kept = static_cast<std::int32_t>((insn.byte ? 0xff00u | ~static_cast<unsigned>(src.lo)
                                                                    : ~static_cast<unsigned>(src.lo)) & 0xffffu);
             const auto uv = unsigned_view(before);
-            write(src.constant() ? Interval{0, uv ? std::min(uv->hi, kept) : kept} : top, true);
+            if (src.constant() && before.constant()) {
+                write(constant(static_cast<unsigned>(before.lo & kept)), true);
+            } else {
+                write(src.constant() ? Interval{0, uv ? std::min(uv->hi, kept) : kept} : top, true);
+            }
         }
         break;
     case Op::bis:
@@ -430,10 +436,14 @@ std::map<Loc, Registers> analyze(const cfg::Program& program) {
             } else if (is_conditional(node.insn.op)) {
                 // The CFG lists a branch's target first, when it could place it.
                 const bool taken = i == 0 && node.target && successor == *node.target;
-                if (const auto edge = narrow(state, node.insn.op, taken)) {
-                    State edge_out = *edge;
-                    edge_out.cond = {};
-                    merge(successor, edge_out);
+                if (const auto edge = narrow(state, node.insn.op, taken)) merge(successor, *edge);
+            } else if (node.insn.op == Op::sob && node.insn.reg < out.r.size()) {
+                const bool taken = i == 0 && node.target && successor == *node.target;
+                auto tested = out;
+                tested.cond = {Cond::result, node.insn.reg, 0, false, false};
+                if (auto edge = narrow(tested, Op::bne, taken)) {
+                    edge->cond = out.cond;   // SOB branches on the new value without changing PSW.
+                    merge(successor, *edge);
                 }
             } else {
                 merge(successor, out);

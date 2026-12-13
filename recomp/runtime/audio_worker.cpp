@@ -1,5 +1,6 @@
 #include "audio_worker.hpp"
 #include "profile.hpp"
+#include <algorithm>
 #include <exception>
 #include <stdexcept>
 
@@ -13,7 +14,8 @@ void AudioWorker::record(Kind kind, int a, int b, std::int64_t time) {
     if (!failed_.load()) pending_.push_back({kind, a, b, time});
 }
 void AudioWorker::pokey_write(int which, unsigned reg, std::uint8_t value, std::int64_t time) {
-    record(Kind::pokey, which * 16 + static_cast<int>(reg), value, time);
+    if (which < 0 || which >= 2) return;
+    record(Kind::pokey, which * 16 + static_cast<int>(reg & 15), value, time);
 }
 void AudioWorker::ym_write(bool data, std::uint8_t value, std::int64_t time) { record(Kind::ym, data ? 1 : 0, value, time); }
 void AudioWorker::ym_reset(bool running, std::int64_t time) { record(Kind::reset, running ? 1 : 0, 0, time); }
@@ -45,12 +47,18 @@ std::string AudioWorker::error() const { std::lock_guard lock(mutex_); return er
 
 void AudioWorker::run() {
     try {
+        const auto publish = [this] {
+            auto& frames = audio_.frames();
+            if (!frames.empty() && !output_(frames)) throw std::runtime_error("Audio output rejected samples");
+            frames.clear();
+        };
+        std::int64_t last_until = 0;
         for (;;) {
             Batch batch;
             {
                 std::unique_lock lock(mutex_);
                 changed_.wait(lock, [&] { return closing_ || !queue_.empty(); });
-                if (queue_.empty()) return;
+                if (queue_.empty()) break;
                 batch = std::move(queue_.front()); queue_.pop_front(); busy_ = true;
                 changed_.notify_all();
             }
@@ -64,15 +72,18 @@ void AudioWorker::run() {
                 case Kind::speech: audio_.speech_sample(static_cast<std::int16_t>(e.a), e.time); break;
                 }
             }
-            audio_.advance_batch(batch.until);
-            if (!output_(audio_.frames())) throw std::runtime_error("Audio output rejected samples");
-            audio_.frames().clear(); batch.events.clear();
+            last_until = std::max(last_until, batch.until);
+            audio_.advance_batch(last_until);
+            publish();
+            batch.events.clear();
             {
                 std::lock_guard lock(mutex_);
                 reusable_.push_back(std::move(batch.events)); busy_ = false;
             }
             changed_.notify_all();
         }
+        audio_.advance(last_until);
+        publish();
     } catch (const std::exception& e) {
         std::lock_guard lock(mutex_); error_ = e.what(); failed_.store(true); queue_.clear(); busy_ = false;
     } catch (...) {

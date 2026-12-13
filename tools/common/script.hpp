@@ -20,29 +20,35 @@
 
 namespace qilin::tools {
 
+template<class Integer>
+bool parse_integer(std::string_view text, Integer& value, int base = 10) {
+    if (text.empty()) return false;
+    Integer parsed{};
+    const auto end = text.data() + text.size();
+    const auto result = std::from_chars(text.data(), end, parsed, base);
+    if (result.ec != std::errc{} || result.ptr != end) return false;
+    value = parsed;
+    return true;
+}
+
 class Script {
 public:
     // Takes the option if it is one of the script's; false if it isn't.
     bool option(std::string_view flag, std::string_view value) {
-        auto parse = [](std::string_view text, auto& parsed, int base = 10) {
-            if (text.empty()) return false;
-            const auto result = std::from_chars(text.data(), text.data() + text.size(), parsed, base);
-            return result.ec == std::errc{} && result.ptr == text.data() + text.size();
-        };
         auto invalid = [&] { error_ = "Invalid value for " + std::string(flag) + ": " + std::string(value); };
         std::uint64_t number = 0;
         if (flag == "--steer") {
             int signed_value = 0;
-            if (!parse(value, signed_value) || signed_value < -128 || signed_value > 127) invalid();
+            if (!parse_integer(value, signed_value) || signed_value < -128 || signed_value > 127) invalid();
             else steer_ = signed_value;
         } else if (flag == "--press") {
             const auto colon = value.find(':');
             unsigned mask = 0;
-            if (colon == std::string_view::npos || !parse(value.substr(0, colon), mask, 16) || mask > 0xffff ||
-                !parse(value.substr(colon + 1), number)) invalid();
+            if (colon == std::string_view::npos || !parse_integer(value.substr(0, colon), mask, 16) || mask > 0xffff ||
+                !parse_integer(value.substr(colon + 1), number)) invalid();
             else presses_.emplace_back(static_cast<std::uint16_t>(mask), number);
         } else if (flag == "--coin" || flag == "--pedal" || flag == "--monkey" || flag == "--test-switch") {
-            if (!parse(value, number)) invalid();
+            if (!parse_integer(value, number)) invalid();
             else if (flag == "--coin") coins_.push_back(number);
             else if (flag == "--pedal") {
                 if (number > 63) invalid(); else pedal_ = static_cast<int>(number);

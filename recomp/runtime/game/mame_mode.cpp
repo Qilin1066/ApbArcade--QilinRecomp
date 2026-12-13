@@ -200,7 +200,7 @@ void MameRun::end_main_run() {
 
 void MameRun::check_stop() {
     if (watchdog_fired_) throw Stop{Stop::watchdog, "the watchdog ran out at frame " + std::to_string(m_.frames())};
-    s_.external_frame_check();
+    s_.check_frame_limit();
 }
 
 void MameRun::main_service() {

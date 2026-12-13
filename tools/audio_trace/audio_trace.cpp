@@ -2,6 +2,8 @@
 // CPU scheduling and controller inputs are absent from this comparison.
 #include "system2_audio.hpp"
 #include "wav.hpp"
+#include "command_line.hpp"
+#include "path.hpp"
 #include <charconv>
 #include <cstdio>
 #include <fstream>
@@ -18,6 +20,9 @@ template<class T> bool number(const std::string& text, T& out, int base = 10) {
 }
 }
 int main(int argc, char** argv) {
+    const qilin::CommandLine command_line(argc, argv);
+    argc = command_line.count();
+    argv = command_line.values();
     if (argc != 4) {
         std::fprintf(stderr, "usage: qilin_audio_trace TRACE OUTPUT.wav STEREO_FRAMES\n"); return 2;
     }
@@ -25,7 +30,7 @@ int main(int argc, char** argv) {
     if (!number(std::string(argv[3]), samples) || samples <= 0 || samples > (14318181LL * 3600 + 255) / 256) {
         std::fprintf(stderr, "invalid frame count (maximum one hour)\n"); return 2;
     }
-    std::ifstream trace(argv[1]);
+    std::ifstream trace(qilin::native_path(argv[1]));
     if (!trace) { std::fprintf(stderr, "cannot open trace\n"); return 1; }
     using namespace qilin;
     const std::vector<std::uint8_t> main_rom(0x90000), sound_rom(0x10000);
@@ -33,6 +38,7 @@ int main(int argc, char** argv) {
     sys2::Audio audio;
     machine.sound_sink = &audio;
     const auto until = samples * sys2::Audio::cycles_per_sample;
+    constexpr auto maximum_main_cycles = 3601LL * 10000000;
     std::int64_t previous = 0;
     std::size_t line_number = 0, writes = 0, all_writes = 0;
     bool ended = false;
@@ -40,7 +46,8 @@ int main(int argc, char** argv) {
         ++line_number;
         if (line.starts_with("# end ")) {
             std::int64_t end = 0;
-            if (ended || !number(line.substr(6), end) || end < previous || end < sys2::main_cycles_at(until)) {
+            if (ended || !number(line.substr(6), end) || end < previous || end > maximum_main_cycles ||
+                end < sys2::main_cycles_at(until)) {
                 std::fprintf(stderr, "missing coverage in end marker\n"); return 1;
             }
             ended = true;
@@ -54,7 +61,7 @@ int main(int argc, char** argv) {
         if (!(fields >> kind >> address_text >> value_text >> time_text) || fields >> extra ||
             (kind != "r" && kind != "w") || !number(address_text, address, 16) || address > 0xffff ||
             !number(value_text, value, 16) || value > 255 || !number(time_text, time) ||
-            time < previous || time > 3601LL * 10000000 ||
+            time < previous || time > maximum_main_cycles ||
             (address & 0x1fff) < 0x1800 || address >= 0x4000) {
             std::fprintf(stderr, "invalid or unordered trace at line %zu\n", line_number); return 1;
         }
@@ -65,6 +72,7 @@ int main(int argc, char** argv) {
         machine.main_time = time;
         // Speech is a board device; advance it before chip writes can mix.
         machine.advance_speech(machine.sound_time);
+        audio.advance_batch(machine.sound_time);
         if (kind == "w") {
             machine.sound_write(static_cast<std::uint16_t>(address), static_cast<std::uint8_t>(value));
             ++writes;

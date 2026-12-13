@@ -33,6 +33,8 @@ inline std::expected<gfx::Config, std::string> parse_capture_look(std::string_vi
         !capture_integer(value.substr(x + 1), config.output_height) || !config.output_height ||
         (effect != "none" && effect != "pixel_art" && effect != "crt"))
         return std::unexpected("--look wants EFFECT:WxH (EFFECT none, pixel_art or crt)");
+    if (config.output_width > gfx::kMaxImageDimension || config.output_height > gfx::kMaxImageDimension)
+        return std::unexpected("--look dimensions must be at most " + std::to_string(gfx::kMaxImageDimension));
     config.effect = effect == "crt" ? gfx::Effect::crt : effect == "pixel_art" ? gfx::Effect::pixel_art : gfx::Effect::none;
     return config;
 }

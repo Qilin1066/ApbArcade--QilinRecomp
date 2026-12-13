@@ -49,6 +49,7 @@
 #include <optional>
 #include <vector>
 #include <charconv>
+#include <cmath>
 #include <print>
 #include <string_view>
 
@@ -78,9 +79,25 @@ int main(int argc, char** argv) {
     tools::FrameCapture capture;
     for (int i = 2; i + 1 < argc; i += 2) {
         const std::string_view flag = argv[i], value = argv[i + 1];
-        std::uint64_t number = 0;
-        std::from_chars(value.data(), value.data() + value.size(), number);
-        if (flag == "--frames") { frames = number; frames_specified = true; }
+        if (flag == "--frames") {
+            if (!tools::parse_integer(value, frames)) {
+                std::print(stderr, "qilin_run: {} needs an unsigned frame count\n", flag);
+                return 2;
+            }
+            frames_specified = true;
+        } else if (flag == "--mame-scheduling" || flag == "--audio-threaded" ||
+                   flag == "--draw" || flag == "--mame-pixels") {
+            std::uint64_t number = 0;
+            if (!tools::parse_integer(value, number)) {
+                std::print(stderr, "qilin_run: {} needs an unsigned integer\n", flag);
+                return 2;
+            }
+            const bool enabled = number != 0;
+            if (flag == "--mame-scheduling") mame_scheduling = enabled;
+            else if (flag == "--audio-threaded") threaded = enabled;
+            else if (flag == "--draw") capture.draw_all = enabled;
+            else capture.mame_pixels = enabled;
+        }
         else if (flag == "--profile") profile_path = value;
         else if (flag == "--record") record_path = value;
         else if (flag == "--replay") replay_path = value;
@@ -90,18 +107,22 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr, "--quantum needs a positive 32-bit cycle count\n"); return 2;
             }
         }
-        else if (flag == "--mame-scheduling") mame_scheduling = number != 0;
         else if (flag == "--mame-log") mame_log_path = value;
-        else if (flag == "--mame-log-until") mame_log_until = std::strtod(std::string(value).c_str(), nullptr);
+        else if (flag == "--mame-log-until") {
+            const char* end = value.data() + value.size();
+            const auto parsed = std::from_chars(value.data(), end, mame_log_until);
+            if (parsed.ec != std::errc{} || parsed.ptr != end ||
+                !std::isfinite(mame_log_until) || mame_log_until < 0) {
+                std::print(stderr, "qilin_run: {} needs a finite nonnegative duration in seconds\n", flag);
+                return 2;
+            }
+        }
         else if (flag == "--log") log_path = value;
         else if (flag == "--wav") wav_path = value;
-        else if (flag == "--audio-threaded") threaded = number != 0;
         else if (script.option(flag, value)) {}
         else if (flag == "--frame-hashes") capture.hashes_path = value;
         else if (flag == "--io-trace") io_trace_path = value;
         else if (flag == "--input-trace") input_trace_path = value;
-        else if (flag == "--draw") capture.draw_all = number != 0;
-        else if (flag == "--mame-pixels") capture.mame_pixels = number != 0;
         else if (flag == "--look") {
             if (!capture.look(value)) return 2;
         }
@@ -212,31 +233,40 @@ int main(int argc, char** argv) {
     }
     // The controls change at each vblank (script.attach), as in qilin_refrun.
     bool capture_failed = false;
+    std::int64_t audio_until = 0;
     scheduler.on_frame = [&](std::uint64_t frame) {
         profile::FrameMark frame_profile(profiler.get(), frame);
         if (!capture.poll(machine)) {
             capture_failed = true;
             throw game::Stop{game::Stop::frames, "frame capture failed"};
         }
-        if (worker || audio) machine.advance_speech(machine.sound_time);
-        if (worker && !worker->submit(machine.sound_time)) throw game::Stop{game::Stop::frames, "audio worker failed"};
+        if (worker || audio) {
+            audio_until = machine.sound_time;
+            machine.advance_speech(audio_until);
+        }
+        if (worker && !worker->submit(audio_until)) throw game::Stop{game::Stop::frames, "audio worker failed"};
         if (audio) {
-            audio->advance_batch(machine.sound_time);
+            audio->advance_batch(audio_until);
             sound.insert(sound.end(), audio->frames().begin(), audio->frames().end());
             audio->frames().clear();
         }
     };
     const auto start = std::chrono::steady_clock::now();
     const auto stop = scheduler.run(frames);
-    if (capture_failed || !capture.finish(machine)) return 1;
+    const bool capture_finished = capture.finish(machine);
+    if (capture_failed || !capture_finished) return 1;
     if (io_trace) std::print(io_trace.get(), "# end {}\n", sys2::main_cycles_at(machine.sound_time));
     if (!record_path.empty() && (!recording.active() || !recording.finish(machine.frames()))) {
         std::fprintf(stderr, "%s\n", recording.error().c_str()); return 1;
     }
+    if (audio) {
+        audio->advance(audio_until);
+        sound.insert(sound.end(), audio->frames().begin(), audio->frames().end());
+    }
+    if (worker) worker->finish();
     if (worker && !worker->drain()) {
         std::print(stderr, "qilin_run: audio worker: {}\n", worker->error()); return 1;
     }
-    if (worker) worker->finish();
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     if (profiler && !profiler->save(profile_path, "headless native run; board frames=" + std::to_string(machine.frames()))) { std::fprintf(stderr, "Cannot save profile\n"); return 1; }
 

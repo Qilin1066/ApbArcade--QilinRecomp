@@ -174,7 +174,7 @@ public:
     const std::string& device_name() const override { return device_name_; }
     const Config& config() const override { return config_; }
     void clear(const Rect* rects, uint32_t count, const float rgba[4]) override;
-    void present() override;
+    bool present() override;
     uint64_t frames_presented() const override { return frames_; }
     uint32_t back_index() const override { return back_; }
     uint32_t front_index() const override { return front_; }
@@ -203,10 +203,11 @@ public:
         config_.lock_to_display = lock;
         swapchain_stale_ = config_.vsync;   // it only changes anything with vsync
     }
-    void present_again() override {
+    bool present_again() override {
         end_pass();
-        if (surface_ && frames_) show(color_[front_]);
+        const bool shown = surface_ && frames_ && show(color_[front_]);
         submit();
+        return shown;
     }
     bool smooth_supported() const override { return true; }   // (sharp bilinear filters in its shader)
     void set_present(bool low_latency, bool variable_refresh) override {
@@ -259,7 +260,7 @@ private:
     void create_swapchain();
     void destroy_swapchain();
     void recreate_surface();                         // the window's surface was lost: a new one, and a swapchain at the next present
-    void show(Target& frame);                        // draws a frame into the window and presents it
+    bool show(Target& frame);                        // draws a frame into the window and presents it
     // Draws a frame as the window's picture into an image of that size
     // (scaled, through the effect if any), leaving it in final_layout.
     void draw_picture(Target& frame, VkImage image, VkImageView view, VkExtent2D extent, VkImageLayout final_layout);
@@ -574,7 +575,7 @@ Target VulkanRenderer::create_target(VkFormat format, VkImageUsageFlags usage, V
 
 bool VulkanRenderer::init(const Config& config, std::string* error) {
     config_ = config;
-    if (config_.width == 0 || config_.height == 0 || config_.width > 16384 || config_.height > 16384 || config_.back_buffers == 0 ||
+    if (config_.width == 0 || config_.height == 0 || config_.width > kMaxImageDimension || config_.height > kMaxImageDimension || config_.back_buffers == 0 ||
         config_.back_buffers > 3) {
         *error = "bad frame buffer size or count";
         return false;
@@ -605,7 +606,7 @@ bool VulkanRenderer::init(const Config& config, std::string* error) {
         create_effects();
         create_swapchain();
     } else if (config_.output_width && config_.output_height) {
-        if (config_.output_width > 16384 || config_.output_height > 16384) {
+        if (config_.output_width > kMaxImageDimension || config_.output_height > kMaxImageDimension) {
             *error = "bad output size";
             return false;
         }
@@ -880,9 +881,9 @@ void VulkanRenderer::draw_picture(Target& frame, VkImage image, VkImageView view
     }
 }
 
-void VulkanRenderer::show(Target& frame) {
+bool VulkanRenderer::show(Target& frame) {
     if (swapchain_stale_) create_swapchain();
-    if (!swapchain_) return;
+    if (!swapchain_) return false;
     uint32_t index = 0;
     // Bounded: a compositor that stops releasing images (a covered window on
     // some Wayland ones, a display asleep) drops this picture instead of
@@ -891,12 +892,15 @@ void VulkanRenderer::show(Target& frame) {
     VkResult r = vkAcquireNextImageKHR(device_, swapchain_, acquire_wait_ns, acquired_, VK_NULL_HANDLE, &index);
     if (r == VK_ERROR_OUT_OF_DATE_KHR) {
         create_swapchain();
-        if (!swapchain_) return;
+        if (!swapchain_) return false;
         r = vkAcquireNextImageKHR(device_, swapchain_, acquire_wait_ns, acquired_, VK_NULL_HANDLE, &index);
     }
-    if (r == VK_ERROR_OUT_OF_DATE_KHR) return;   // still changing: try again next frame
-    if (r == VK_ERROR_SURFACE_LOST_KHR) return recreate_surface();
-    if (r == VK_TIMEOUT || r == VK_NOT_READY) return;   // (the semaphore wasn't signalled: nothing to undo)
+    if (r == VK_ERROR_OUT_OF_DATE_KHR) return false;   // still changing: try again next frame
+    if (r == VK_ERROR_SURFACE_LOST_KHR) {
+        recreate_surface();
+        return false;
+    }
+    if (r == VK_TIMEOUT || r == VK_NOT_READY) return false;   // (the semaphore wasn't signalled: nothing to undo)
     if (r != VK_SUBOPTIMAL_KHR) check(r, "vkAcquireNextImageKHR");
 
     record();
@@ -918,7 +922,9 @@ void VulkanRenderer::show(Target& frame) {
         }
     } else if (r == VK_ERROR_SURFACE_LOST_KHR) recreate_surface();
     else check(r, "vkQueuePresentKHR");
-    if (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR) surfaces_lost_ = 0;
+    const bool shown = r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR;
+    if (shown) surfaces_lost_ = 0;
+    return shown;
 }
 
 VkBuffer VulkanRenderer::host_buffer(VkBufferUsageFlags usage, VkDeviceSize bytes, VkDeviceMemory* memory) {
@@ -1221,10 +1227,11 @@ void VulkanRenderer::submit(VkSemaphore wait, VkSemaphore signal) {
     check(vkResetFences(device_, 1, &fence_), "vkResetFences");
 }
 
-void VulkanRenderer::present() {
+bool VulkanRenderer::present() {
     end_pass();
+    bool shown = true;
     if (surface_) {
-        show(color_[back_]);
+        shown = show(color_[back_]);
     } else if (output_.image) {
         record();
         draw_picture(color_[back_], output_.image, output_.view, {config_.output_width, config_.output_height},
@@ -1235,6 +1242,7 @@ void VulkanRenderer::present() {
     front_ = back_;
     back_ = (back_ + 1) % uint32_t(color_.size());
     ++frames_;
+    return shown;
 }
 
 Image VulkanRenderer::read(Target& t, uint32_t width, uint32_t height) {

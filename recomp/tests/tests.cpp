@@ -21,9 +21,11 @@
 #include "audio_worker.hpp"
 #include "system2_video.hpp"
 #include "t11_decoder.hpp"
+#include "vrange.hpp"
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -357,6 +359,125 @@ struct Image {
     rom::RomSet set() const { return rom::RomSet::from_regions(data, populated); }
 };
 
+void test_cfg_rom_boundaries() {
+    namespace cfg = qilin::cfg;
+    Image image;
+    image.put(0x8000, {000207});
+    image.put(0x8100, {000207});
+
+    constexpr unsigned bank2 = 0x10000 + 2 * 0x2000;
+    // The last complete two-word JSR in a window returns into the immediately following address region.
+    image.put(bank2 + 0x1FFC, {004737, 0x8100});
+    auto set = image.set();
+    auto program = cfg::Program::analyze(set, {{0x5FFC, 2}, {0x7FFC, 2}});
+    CHECK(!program.nodes().contains(cfg::Loc{0x6000, 2}));
+    CHECK(!program.return_sites().contains(cfg::Loc{0x6000, 2}));
+    CHECK(program.return_sites().contains(cfg::Loc{0x8000, 0}));
+    CHECK(!program.return_sites().contains(cfg::Loc{0x8000, 2}));
+
+    // A valid opcode without its immediate operand cannot become translated code or a synthetic jump.
+    image.put(0xFFFE, {012707});  // MOV #n,PC: the immediate would be in RAM after wrap
+    set = image.set();
+    program = cfg::Program::analyze(set, {{0xFFFE, 0}});
+    CHECK(!program.nodes().contains(cfg::Loc{0xFFFE, 0}));
+    CHECK(std::ranges::any_of(program.findings(), [](const cfg::Finding& f) {
+        return f.issue == cfg::Issue::missing_rom && f.at == cfg::Loc{0xFFFE, 0};
+    }));
+
+    // A write to window 0's bank at its last instruction does not pick window 1's unknown selector.
+    image.put(bank2 + 0x1FFA, {012737, 0x0C00, 0x1400});
+    set = image.set();
+    program = cfg::Program::analyze(set, {{0x5FFA, 2}});
+    const auto& switch_node = program.nodes().at(cfg::Loc{0x5FFA, 2});
+    CHECK(switch_node.next.empty() && switch_node.window_entry == 1);
+}
+
+void test_cfg_bank_write_lanes() {
+    namespace cfg = qilin::cfg;
+    Image image;
+    image.put(0x8000, {0112737, 0x0C, 0x1401, 000137, 0x4100}); // MOVB #0C,@#1401 selects bank 0
+    image.put(0x10000 + 0x100, {000207});
+    image.put(0x8020, {0112737, 0xFF, 0x1400, 000137, 0x4120}); // low byte leaves bank selector input bits zero
+    image.put(0x10000 + 12 * 0x2000 + 0x120, {000207});
+    image.put(0x8040, {012767, 0x0C00, static_cast<std::uint16_t>(0x1400 - 0x8046), 000137, 0x4140});
+    image.put(0x10000 + 0x140, {000207});
+    const auto set = image.set();
+    const auto program = cfg::Program::analyze(set, {{0x8020, 0}, {0x8040, 0}});
+    CHECK(program.nodes().at(cfg::Loc{0x8006, 0}).target == (cfg::Loc{0x4100, 0}));
+    CHECK(program.nodes().at(cfg::Loc{0x8026, 0}).target == (cfg::Loc{0x4120, 12}));
+    CHECK(program.nodes().at(cfg::Loc{0x8046, 0}).target == (cfg::Loc{0x4140, 0}));
+}
+
+void test_cfg_banked_call_and_vector() {
+    namespace cfg = qilin::cfg;
+    Image image;
+    image.put(0x8000, {012737, 0x0400, 0x1400, 004737, 0x8100, 000207}); // select bank 8 and call fixed ROM
+    image.put(0x8100, {000137, 0x4100});
+    image.put(0x10000 + 8 * 0x2000 + 0x100, {000207});
+    image.put(0x8200, {012767, 0x8040, static_cast<std::uint16_t>(0060 - 0x8206), 000207});
+    image.put(0x8040, {000002}); // RTI
+    const auto set = image.set();
+    const auto program = cfg::Program::analyze(set, {{0x8200, 0}});
+    CHECK(program.nodes().at(cfg::Loc{0x8100, 0}).target == (cfg::Loc{0x4100, 8}));
+    CHECK(program.nodes().at(cfg::Loc{0x800A, 0}).banks_in.b[0] == cfg::Banks::unknown);
+    CHECK(program.vector_stores().contains(0060) && program.vector_stores().at(0060).contains(0x8040));
+    CHECK(program.functions().contains(cfg::Loc{0x8040, 0}));
+}
+
+void test_cfg_seed_file() {
+    namespace cfg = qilin::cfg;
+    namespace fs = std::filesystem;
+    const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto path = fs::temp_directory_path() / ("qilin-cfg-seeds-" + std::to_string(nonce) + ".txt");
+    {
+        std::ofstream out(path, std::ios::binary);
+        out << "\xEF\xBB\xBF" "8000 # fixed\r\n 4100/b12 \r\n";
+        CHECK(bool(out));
+    }
+    const auto seeds = cfg::read_seeds(path);
+    CHECK(seeds && *seeds == (std::vector<cfg::Loc>{{0x8000, 0}, {0x4100, 12}}));
+    fs::remove(path);
+}
+
+void test_cfg_value_ranges() {
+    namespace cfg = qilin::cfg;
+    namespace vrange = qilin::vrange;
+    Image image;
+    image.put(0x8000, {
+        012700, 0xABCD, // MOV #ABCD,R0
+        0105000,       // CLRB R0
+        0042700, 0xF0FF, // BIC #F0FF,R0
+        000207,
+    });
+    image.put(0x8100, {
+        0113700, 0x1000, // MOVB @#1000,R0
+        0100401,        // BMI 8108
+        000207,
+        000207,
+    });
+    image.put(0x8200, {
+        005700,         // TST R0
+        0100402,        // BMI 8208
+        001401,         // BEQ 8208
+        000207,
+        000207,
+    });
+    image.put(0x8300, {
+        012700, 1,      // MOV #1,R0
+        077002,        // SOB R0,8302 (taken if the decremented value is nonzero)
+        000207,
+    });
+    const auto set = image.set();
+    const auto program = cfg::Program::analyze(set, {{0x8100, 0}, {0x8200, 0}, {0x8300, 0}});
+    const auto ranges = vrange::analyze(program);
+    CHECK(ranges.at(cfg::Loc{0x8006, 0})[0] == (vrange::Interval{0xAB00, 0xAB00}));
+    CHECK(ranges.at(cfg::Loc{0x800A, 0})[0] == (vrange::Interval{0x0B00, 0x0B00}));
+    CHECK(ranges.at(cfg::Loc{0x8106, 0})[0] == (vrange::Interval{0, 127}));
+    CHECK(ranges.at(cfg::Loc{0x8108, 0})[0] == (vrange::Interval{-128, -1}));
+    CHECK(ranges.at(cfg::Loc{0x8206, 0})[0] == (vrange::Interval{1, 32767}));
+    CHECK(ranges.at(cfg::Loc{0x8306, 0})[0] == (vrange::Interval{0, 0}));
+}
+
 void test_cfg() {
     namespace cfg = qilin::cfg;
     Image image;
@@ -678,6 +799,27 @@ void test_sound_cfg() {
     CHECK(!nodes.contains(0x4400) && !nodes.contains(0x4254));
     CHECK(nodes.at(0x4252).always_taken && program.functions().contains(0x4250));
     CHECK(program.findings().empty());
+}
+
+void test_sound_cfg_flags() {
+    const auto always = [](std::initializer_list<std::uint8_t> body, unsigned branch) {
+        std::vector<std::uint8_t> memory(0x10000, 0x02);
+        std::copy(body.begin(), body.end(), memory.begin() + 0x4000);
+        memory[0x4f00] = 0x40;
+        memory[0xfffa] = memory[0xfffc] = memory[0xfffe] = 0;
+        memory[0xfffb] = memory[0xffff] = 0x4f;
+        memory[0xfffd] = 0x40;
+        const auto program = qilin::m6502::Program::analyze(memory);
+        const auto at = program.nodes().find(static_cast<std::uint16_t>(0x4000 + branch));
+        return at != program.nodes().end() && at->second.always_taken;
+    };
+    CHECK(always({0xb8, 0xcd, 0x00, 0x02, 0x50, 0x01, 0xea, 0x60}, 4));  // CLV; CMP (unknowns); BVC
+    CHECK(always({0x38, 0x2c, 0x00, 0x02, 0xb0, 0x01, 0xea, 0x60}, 4));  // SEC; BIT (unknowns); BCS
+    CHECK(always({0xd8, 0x18, 0xa9, 0x7f, 0x69, 0x01, 0x70, 0x01, 0xea, 0x60}, 6));  // ADC overflow
+    CHECK(always({0xd8, 0x38, 0xa9, 0x80, 0xe9, 0x01, 0x70, 0x01, 0xea, 0x60}, 6));  // SBC overflow
+    CHECK(always({0x38, 0x08, 0x68, 0x29, 0x31, 0xc9, 0x31, 0xf0, 0x01, 0xea, 0x60}, 7));  // PHP forces bits 4:5
+    CHECK(always({0xa9, 0xc9, 0x48, 0x28, 0x70, 0x01, 0xea, 0x60}, 4));  // PLP restores V
+    CHECK(always({0xad, 0x00, 0x02, 0xc9, 0x80, 0x30, 0x01, 0x60, 0x90, 0x01, 0xea, 0x60}, 8));  // BMI narrows CMP's C
 }
 
 } // namespace
@@ -1016,6 +1158,36 @@ void test_controls() {
     CHECK(pedal_adc(1) == 0);
     const PedalSettings flat{0.5, 0.5, 0.04};
     CHECK(pedal_travel(0.7, flat) == 0);              // uncalibrated: no throttle, not a stuck one
+    const double invalid = std::numeric_limits<double>::quiet_NaN();
+    const double infinity = std::numeric_limits<double>::infinity();
+    AxisTravel interrupted;
+    interrupted.observe(0.75);
+    CHECK(interrupted.observe(invalid) == 0 && interrupted.observe(infinity) == 0);
+    CHECK(interrupted.observe(-0.75) == 0.5 && interrupted.travel() == 0.5);
+    Wheel bad_calibration({invalid, -2, false});
+    CHECK(bad_calibration.update(0) == 0 && bad_calibration.update(0.5) == 40);
+    Rate invalid_events;
+    invalid_events.counts_at_full = 1.5;
+    CHECK(invalid_events.update_linear(0.5) == 0);
+    CHECK(invalid_events.update_linear(invalid) == 0 && invalid_events.update(infinity) == 0);
+    CHECK(invalid_events.update_linear(0.5) == 1);
+    invalid_events.counts_at_full = infinity;
+    CHECK(invalid_events.update_linear(1) == 0);
+    invalid_events.counts_at_full = 1;
+    CHECK(invalid_events.update_linear(0.5) == 1);
+    Rate malformed_curve;
+    malformed_curve.deadzone = -0.5;
+    malformed_curve.curve = invalid;
+    CHECK(malformed_curve.update(0) == 0 && malformed_curve.update(0.5) == 0);
+    Rate overspeed;
+    overspeed.counts_at_full = 1e12;
+    CHECK(overspeed.update_linear(1) == std::numeric_limits<int>::max());
+    CHECK(overspeed.update_linear(-1) == std::numeric_limits<int>::min());
+    CHECK(pedal_travel(invalid, reversed) == 0);
+    CHECK(pedal_travel(0.5, {invalid, 1.0, 0.1}) == 0);
+    CHECK(pedal_travel(1, {-1, 1, 8}) == 1 && pedal_travel(-1, {-1, 1, 8}) == 0);
+    CHECK(pedal_travel(0, {-1, 1, invalid}) == 0.5);
+    CHECK(pedal_adc(invalid) == 0x3f && pedal_adc(infinity) == 0x3f);
 }
 
 void test_movies_and_profiles() {
@@ -1062,10 +1234,13 @@ void test_movies_and_profiles() {
     profiler.add(qilin::profile::Stage::video, milliseconds(1));
     profiler.add(qilin::profile::Stage::video, milliseconds(2));
     profiler.add(qilin::profile::Stage::video, milliseconds(3));
+    profiler.add(qilin::profile::Stage::audio_worker, milliseconds(2));
+    profiler.add(qilin::profile::Stage::audio_worker, milliseconds(6));
     const auto report = (dir / "profile.txt").string();
     CHECK(profiler.save(report, "test renderer"));
     std::ifstream in(report); std::string text((std::istreambuf_iterator<char>(in)), {}); in.close();
     CHECK(text.find("video_cpu\t3\t6.0000\t2.0000\t2.0000\t3.0000\t3.0000\t3") != std::string::npos);
+    CHECK(text.find("audio_worker\t2\t8.0000\t4.0000\t4.0000\t6.0000\t6.0000\t2") != std::string::npos);
     const auto base = qilin::profile::Profiler::Clock::time_point{} + seconds(1);
     profiler.begin_frame(base, 40);
     profiler.end_frame(base + milliseconds(1));
@@ -1323,10 +1498,23 @@ void test_persistence() {
         copies = persist::eeprom_copies(nv);
         CHECK(!copies.empty());
         if (!copies.empty()) {
+            { std::ofstream out(folder / "restore-save.txt", std::ios::binary);
+              out << copies[0].file << std::string(64, '\n') << "trailing text"; }
+            CHECK(persist::apply_eeprom_restore(nv, &error) == persist::Restore::failed);
+            CHECK(Eeprom(nv).load(after) == Eeprom::Loaded::primary && after == bytes_of(3));
             { std::ofstream out(folder / "restore-save.txt", std::ios::binary); out << "\xEF\xBB\xBF" << copies[0].file << "\r\n"; }
             CHECK(persist::apply_eeprom_restore(nv, &error) == persist::Restore::done);
             CHECK(Eeprom(nv).load(after) == Eeprom::Loaded::primary && after == bytes_of(0x99));
         }
+        const auto history = folder / "eeprom.bin.history";
+        const auto overflow = history / "99999999999999999999.bin";
+        CHECK(persist::replace(u8(overflow), bytes_of(0x20)));
+        CHECK(persist::keep_eeprom_copy(nv, bytes_of(0x21), &error));
+        CHECK(fs::exists(overflow));
+        const auto latest = history / "18446744073709551615.bin";
+        CHECK(persist::replace(u8(latest), bytes_of(0x22)));
+        CHECK(!persist::keep_eeprom_copy(nv, bytes_of(0x23), &error) && !error.empty());
+        CHECK(fs::exists(latest));
     }
 
     // An older data folder brought into the current one (apb's move from
@@ -1498,6 +1686,11 @@ int main() {
     test_watchdog_and_interrupts();
     test_decoder();
     test_cfg();
+    test_cfg_rom_boundaries();
+    test_cfg_bank_write_lanes();
+    test_cfg_banked_call_and_vector();
+    test_cfg_seed_file();
+    test_cfg_value_ranges();
     test_cfg_mask_table_and_window_pointer();
     test_cfg_wrapped_index();
     test_cfg_table_over_guess();
@@ -1508,6 +1701,7 @@ int main() {
     test_audio();
     test_speech();
     test_sound_cfg();
+    test_sound_cfg_flags();
     if (failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);
         return 1;

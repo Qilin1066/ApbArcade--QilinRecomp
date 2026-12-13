@@ -8,7 +8,7 @@ std::unique_ptr<Renderer> Renderer::create(const Config& config, std::string*) {
 }
 int main() {
     qilin::tools::FrameCapture capture;
-    for (const char* value : {"crt:640junkx480","crt:640x480junk","none:0x480","none:640x0"})
+    for (const char* value : {"crt:640junkx480","crt:640x480junk","none:0x480","none:640x0","none:16385x480","none:640x16385"})
         if (capture.look(value) || created) return 1;
     if (capture.add("1junk:frame.png") || capture.add("1:") || !capture.empty()) return 1;
     if (!capture.add("1:frame.png") || capture.empty()) return 1;
@@ -49,6 +49,26 @@ int main() {
         if (!bad.add("0:"+qilin::utf8_path(root/"absent-parent"/"failed.png")) || !bad.attach(set,machine)) return 1;
         machine.video_sink->vblank(machine);
         if (bad.finish(machine) || machine.video_sink != &existing) return 1;
+    }
+    {
+        qilin::tools::FrameCapture missed;
+        const auto absent = root / "later.png";
+        if (!missed.add("7:" + qilin::utf8_path(absent)) || !missed.attach(set, machine)) return 1;
+        auto* const attached = machine.video_sink;
+        if (missed.attach(set, machine) || machine.video_sink != attached) return 1;
+        machine.video_sink->vblank(machine);
+        if (missed.finish(machine) || machine.video_sink != &existing || fs::exists(absent)) return 1;
+    }
+    {
+        qilin::tools::FrameCapture reused;
+        const auto shot = root / "again.png";
+        if (!reused.add("0:" + qilin::utf8_path(shot))) return 1;
+        for (int round = 0; round < 2; ++round) {
+            if (!reused.attach(set, machine)) return 1;
+            machine.video_sink->vblank(machine);
+            if (!reused.finish(machine) || machine.video_sink != &existing || !fs::is_regular_file(shot)) return 1;
+            fs::remove(shot);
+        }
     }
     {
         qilin::tools::FrameCapture hashes;
