@@ -10,6 +10,10 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#if defined(__APPLE__)
+#include <cstdlib>
+#include <locale.h>
+#endif
 #include <fstream>
 #include <filesystem>
 #include <iomanip>
@@ -51,6 +55,27 @@ double number(std::string_view text, double fallback) {
         if (text.starts_with('-')) return fallback;
     }
     if (text.empty()) return fallback;
+#if defined(__APPLE__)
+    // Older Apple libc++ provides integer from_chars only.
+    if (text.find_first_of(" \t\n\r\f\v") != std::string_view::npos || text.starts_with('+')) return fallback;
+    const std::string number_text(text);
+    const auto locale = newlocale(LC_NUMERIC_MASK, "C", nullptr);
+    if (!locale) return fallback;
+    char* end = nullptr;
+    const auto value = strtod_l(number_text.c_str(), &end, locale);
+    freelocale(locale);
+    if (end != number_text.c_str() + number_text.size() || !std::isfinite(value)) return fallback;
+    if (value == 0) {
+        // A nonzero significand rounding to zero is outside from_chars' range.
+        auto significand = text.starts_with('-') ? text.substr(1) : text;
+        const bool hex = significand.starts_with("0x") || significand.starts_with("0X");
+        if (hex) significand.remove_prefix(2);
+        significand = significand.substr(0, significand.find_first_of(hex ? "pP" : "eE"));
+        if (significand.find_first_of(hex ? "123456789abcdefABCDEF" : "123456789") != std::string_view::npos)
+            return fallback;
+    }
+    return value;
+#else
     const bool negative = text.starts_with('-');
     auto magnitude = negative ? text.substr(1) : text;
     auto format = std::chars_format::general;
@@ -65,6 +90,7 @@ double number(std::string_view text, double fallback) {
     const auto result = std::from_chars(magnitude.data(), magnitude.data() + magnitude.size(), value, format);
     if (result.ec != std::errc{} || result.ptr != magnitude.data() + magnitude.size() || !std::isfinite(value)) return fallback;
     return format == std::chars_format::hex && negative ? -value : value;
+#endif
 }
 
 bool is_guid(std::string_view device) {
