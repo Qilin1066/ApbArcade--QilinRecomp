@@ -11,6 +11,8 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 ## [Unreleased]
 
+## [0.26.1] - 2026-12-13
+
 ## [0.26.0] - 2026-12-10
 
 ### Added
