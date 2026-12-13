@@ -527,7 +527,8 @@ void Menu::draw_frame_times() {
         const int repeats = display_repeats(window_, input_.settings.display, &hz);
         if (repeats > 1) ImGui::Text("display %.0f Hz: each frame shown %d times", hz, repeats);
         else if (hz > 0) ImGui::Text("display %.0f Hz%s", hz, repeats == 1 ? ": locked" : "");
-        const auto recent = frame_times_.recent(240);
+        std::array<float, 240> samples;
+        const auto recent = frame_times_.recent(samples);
         ImGui::PlotLines("##ft", recent.data(), static_cast<int>(recent.size()), 0, nullptr, 0.0f, 50.0f, ImVec2(240.0f, 48.0f));
     }
     ImGui::End();
