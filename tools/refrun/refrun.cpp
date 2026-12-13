@@ -136,9 +136,12 @@ int main(int argc, char** argv) {
     for (int i = 2; i + 1 < argc; i += 2) {
         const std::string_view flag = argv[i];
         const std::string_view value = argv[i + 1];
-        std::uint64_t number = 0;
-        std::from_chars(value.data(), value.data() + value.size(), number);
-        if (flag == "--frames") frames_wanted = number;
+        if (flag == "--frames") {
+            if (!tools::parse_integer(value, frames_wanted)) {
+                std::print(stderr, "qilin_refrun: {} needs an unsigned frame count\n", flag);
+                return 2;
+            }
+        }
         else if (flag == "--quantum") {
             std::int32_t cycles = 0;
             const auto parsed = std::from_chars(value.data(), value.data() + value.size(), cycles);
@@ -262,7 +265,10 @@ int main(int argc, char** argv) {
     if (!capture.attach(*set, m)) return 1;
     script.attach(m);   // the controls change at each vblank, on the cycle qilin_run changes them
     while (m.frames() < frames_wanted) {
-        if (!capture.poll(m)) return 1;
+        if (!capture.poll(m)) {
+            capture.finish(m);
+            return 1;
+        }
         const auto slice_end = std::min(m.next_event(), m.main_time + quantum);
         sync_lines();
         bool first = true;

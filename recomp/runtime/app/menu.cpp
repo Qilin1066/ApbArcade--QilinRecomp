@@ -250,7 +250,7 @@ void Menu::handle(const SDL_Event& e) {
         }
         if (e.key.key == SDLK_F9 && ok_ && !frames_wanted_) {   // a capture of the next frames, for a report
             frames_wanted_ = capture_frames, frames_.clear();
-            capture_asked_ms_ = SDL_GetTicks(), capture_asked_frame_ = frames_shown_;
+            capture_last_frame_ms_ = SDL_GetTicks();
         }
         if (e.key.key == SDLK_F1) toggle();
         if (open_ && ok_ && (e.key.key == SDLK_PAGEUP || e.key.key == SDLK_PAGEDOWN) && listening_button_ < 0 && !ImGui::GetIO().WantTextInput)
@@ -314,23 +314,12 @@ void Menu::notify(std::string text) {
 
 void Menu::frame(bool away) {
     const std::uint64_t now = SDL_GetTicks();
-    // Every shown frame's interval, for F3 (recorded whether it's showing or not).
-    const std::uint64_t ns = SDL_GetTicksNS();
-    const bool paused = open_ || away;
-    if (last_frame_ns_ && !paused) {
-        frame_ms_[frame_next_] = static_cast<float>(static_cast<double>(ns - last_frame_ns_) / 1e6);
-        frame_next_ = (frame_next_ + 1) % frame_history;
-        frame_count_ = std::min(frame_count_ + 1, frame_history);
-    }
-    last_frame_ns_ = paused ? 0 : ns;   // a paused game's frames aren't the game's
     std::erase_if(notices_, [&](const Notice& n) { return n.until <= now; });
-    // F9 with the game paused under the menu: its picture, once. With the
-    // game showing no new frame a second after F9 (stuck: what a report most
-    // needs), the picture as it is, with the log so far.
-    if (ok_ && frames_wanted_ && (open_ || (now - capture_asked_ms_ > 1000 && frames_shown_ == capture_asked_frame_))) {
+    // A paused or stalled game may stop before all requested frames arrive.
+    if (ok_ && frames_wanted_ && (open_ || now - capture_last_frame_ms_ >= 1000)) {
         capture_stuck_ = !open_;
-        if (capture_stuck_) app::log("apb: F9: the game has shown no new frame since it was pressed: capturing the picture as it is");
-        take_capture_frame();
+        if (capture_stuck_) app::log("apb: F9: no new frame for a second: finishing the capture");
+        if (frames_.empty()) take_capture_frame();
         finish_capture();
         capture_stuck_ = false;
     }
@@ -449,9 +438,13 @@ void Menu::frame(bool away) {
     }
 }
 
-void Menu::frame_shown() {
+void Menu::frame_shown(std::uint64_t presented_ns) {
     ++frames_shown_;
+    if (last_frame_ns_ && presented_ns > last_frame_ns_)
+        frame_times_.add(static_cast<double>(presented_ns - last_frame_ns_) / 1e6);
+    last_frame_ns_ = presented_ns;
     if (!ok_ || !frames_wanted_) return;
+    capture_last_frame_ms_ = SDL_GetTicks();
     take_capture_frame();
     if (--frames_wanted_ == 0) finish_capture();
 }
@@ -459,7 +452,9 @@ void Menu::frame_shown() {
 void Menu::take_capture_frame() {
     std::vector<std::uint8_t> rgba;
     std::uint32_t w = 0, h = 0;
-    if (frame_source_ && frame_source_(rgba, w, h) && !rgba.empty()) frames_.push_back(host::png_rgb(rgba.data(), w, h));
+    if (!frame_source_ || !frame_source_(rgba, w, h)) return;
+    auto png = host::png_rgb(rgba, w, h);
+    if (!png.empty()) frames_.push_back(std::move(png));
 }
 
 // captures/capture-<date>-<time>.tar in the data folder: the pictures, the
@@ -491,12 +486,12 @@ void Menu::finish_capture() {
     info += "graphics device: " + renderer_.device_name() + "\n";
     const gfx::Config& c = renderer_.config();
     info += strf("internal resolution: 1x (%u x %u, the board's own)\n", static_cast<unsigned>(c.width), static_cast<unsigned>(c.height));
-    const FrameSummary ft = frame_summary();
+    const auto ft = frame_times_.summary();
     info += strf("frame times: %.1f fps (%.2f ms), 1%% low %.1f, 0.1%% low %.1f, worst %.1f ms over %u frames\n", ft.fps, ft.average_ms,
                  ft.low1_fps, ft.low01_fps, ft.worst_ms, static_cast<unsigned>(ft.frames));
     info += "frames captured: " + std::to_string(frames_.size()) +
             (open_            ? " (the settings menu was open: the paused picture)\n"
-             : capture_stuck_ ? " (the game showed no new frame for a second after F9: stuck? the picture as it was)\n"
+             : capture_stuck_ ? " (the game stopped drawing before capture completed)\n"
                               : "\n");
     info += "frames shown so far: " + std::to_string(frames_shown_) + "\n";
     tar.add(name + "/info.txt", info.data(), info.size());
@@ -507,37 +502,7 @@ void Menu::finish_capture() {
     app::log("apb: %s", banner_.c_str());
 }
 
-// The lows are the frame rates of the slowest 1% and 0.1% of frames over the
-// last 20 s.
-Menu::FrameSummary Menu::frame_summary() const {
-    FrameSummary s;
-    if (frame_count_ < 2) return s;
-    std::vector<float> sorted;
-    sorted.reserve(frame_count_);
-    double total = 0;
-    for (std::size_t i = 0; i < frame_count_; ++i) {
-        const float ms = frame_ms_[(frame_next_ + frame_history - 1 - i) % frame_history];
-        sorted.push_back(ms);
-        total += ms;
-    }
-    std::ranges::sort(sorted, std::greater<>());
-    const auto low = [&](double share) {   // the frame rate of the slowest share of frames
-        const auto n = std::max<std::size_t>(1, static_cast<std::size_t>(static_cast<double>(sorted.size()) * share));
-        double sum = 0;
-        for (std::size_t i = 0; i < n; ++i) sum += sorted[i];
-        return 1000.0 / (sum / static_cast<double>(n));
-    };
-    s.average_ms = total / static_cast<double>(frame_count_);
-    s.fps = 1000.0 / s.average_ms;
-    s.low1_fps = low(0.01);
-    s.low01_fps = low(0.001);
-    s.worst_ms = static_cast<double>(sorted.front());
-    s.frames = frame_count_;
-    return s;
-}
-
-// F3: how evenly frames reach the screen, top left, as in the other recomps
-// (frame_summary).
+// F3: how evenly frames reach the screen, at the top left.
 void Menu::draw_frame_times() {
 #if defined(QILIN_IOS)
     const Area safe = safe_area(window_);
@@ -549,7 +514,7 @@ void Menu::draw_frame_times() {
     ImGui::SetNextWindowBgAlpha(0.55f);
     ImGui::Begin("##frame times", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs |
                                                ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoSavedSettings);
-    const FrameSummary ft = frame_summary();
+    const auto ft = frame_times_.summary();
     if (ft.frames == 0) {
         ImGui::TextUnformatted("frame times: waiting for frames");
     } else {
@@ -562,9 +527,7 @@ void Menu::draw_frame_times() {
         const int repeats = display_repeats(window_, input_.settings.display, &hz);
         if (repeats > 1) ImGui::Text("display %.0f Hz: each frame shown %d times", hz, repeats);
         else if (hz > 0) ImGui::Text("display %.0f Hz%s", hz, repeats == 1 ? ": locked" : "");
-        std::vector<float> recent(std::min<std::size_t>(frame_count_, 240));
-        for (std::size_t i = 0; i < recent.size(); ++i)
-            recent[recent.size() - 1 - i] = frame_ms_[(frame_next_ + frame_history - 1 - i) % frame_history];
+        const auto recent = frame_times_.recent(240);
         ImGui::PlotLines("##ft", recent.data(), static_cast<int>(recent.size()), 0, nullptr, 0.0f, 50.0f, ImVec2(240.0f, 48.0f));
     }
     ImGui::End();

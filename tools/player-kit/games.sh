@@ -13,10 +13,35 @@ RELEASE="the rev 7 ROM set, MAME's apb: 36 files"
 STUDIO="Atari Games, arcade, 1987"
 
 # Fills a template's @NAME@ places with the game's details.
-fill() {
-    sed -e "s|@GAME@|$game|g" -e "s|@TITLE@|$TITLE|g" -e "s|@PACKAGE@|$PACKAGE|g" -e "s|@EXE@|$EXE|g" \
-        -e "s|@BUILD_TITLE@|$BUILD_TITLE|g" -e "s|@RELEASE@|$RELEASE|g" -e "s|@STUDIO@|$STUDIO|g" "$1"
-}
+fill() (
+    export FILL_GAME="$game"
+    export FILL_TITLE="$TITLE"
+    export FILL_PACKAGE="$PACKAGE"
+    export FILL_EXE="$EXE"
+    export FILL_BUILD_TITLE="$BUILD_TITLE"
+    export FILL_RELEASE="$RELEASE"
+    export FILL_STUDIO="$STUDIO"
+    awk '
+        function subst(line,   out, i, rest, j, name) {
+            out = ""
+            while ((i = index(line, "@")) > 0) {
+                rest = substr(line, i + 1)
+                j = index(rest, "@")
+                if (j == 0) break
+                name = substr(rest, 1, j - 1)
+                if (name ~ /^[A-Z][A-Z0-9_]*$/ && ("FILL_" name) in ENVIRON) {
+                    out = out substr(line, 1, i - 1) ENVIRON["FILL_" name]
+                    line = substr(rest, j + 1)
+                } else {
+                    out = out substr(line, 1, i)
+                    line = rest
+                }
+            }
+            return out line
+        }
+        { print subst($0) }
+    ' "$1"
+)
 
 # What the Windows downloads before the launcher (up to 0.22.0: Play APB.bat
 # and kit/play.ps1) left that the launcher doesn't remove by itself (it

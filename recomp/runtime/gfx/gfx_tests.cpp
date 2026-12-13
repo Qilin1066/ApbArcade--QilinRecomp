@@ -56,7 +56,8 @@ int main(int argc, char** argv) {
 
     // Present flips: the frame becomes the front buffer; the next back buffer is the other one.
     CHECK(r->back_index() == 0 && r->front_index() == 1);
-    r->present();
+    CHECK(r->present());
+    CHECK(!r->present_again());  // no window can accept a repeated presentation
     CHECK(r->frames_presented() == 1 && r->back_index() == 1 && r->front_index() == 0);
     gfx::Image front = r->read_front_buffer();
     CHECK(pixel_is(front, 0, 0, 0, 0, 255, 255) && pixel_is(front, 50, 45, 255, 0, 0, 255));

@@ -16,6 +16,8 @@
 
 namespace qilin::gfx {
 
+inline constexpr uint32_t kMaxImageDimension = 16384;
+
 // How a frame fills the window: the largest whole multiple of its size that
 // fits (pixel-exact; below 1x, the largest fit), the largest fit with its
 // shape kept, or the whole window.
@@ -115,7 +117,8 @@ public:
     // the oldest buffer becomes the new back buffer. With a window, the frame
     // is also shown there, scaled to fit with its aspect ratio kept (by a
     // whole number where it fits), centred on black.
-    virtual void present() = 0;
+    // Returns true for a headless flip or when the window accepted the frame.
+    virtual bool present() = 0;
     // The window's size in pixels changed, or its display did (the swapchain is rebuilt at the next present).
     virtual void resize_window(uint32_t width, uint32_t height) = 0;
     // How frames fill the window, from the next present.
@@ -127,8 +130,8 @@ public:
     virtual void set_lock_to_display(bool lock) = 0;
     // Config::low_latency and Config::variable_refresh (the swapchain is rebuilt at the next present).
     virtual void set_present(bool low_latency, bool variable_refresh) = 0;
-    // Shows the last presented frame again (for a display refreshing at a multiple of the frame rate).
-    virtual void present_again() = 0;
+    // Returns whether the window accepted another display of the last frame.
+    virtual bool present_again() = 0;
     // Whether the device can scale smoothly (sharp bilinear, in a shader: always).
     virtual bool smooth_supported() const = 0;
     // The names of the Vulkan devices that can run the renderer, best first.

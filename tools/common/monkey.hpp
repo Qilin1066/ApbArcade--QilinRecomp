@@ -16,7 +16,10 @@ namespace qilin::tools {
 
 class Monkey {
 public:
-    explicit Monkey(std::uint64_t seed) : state_(seed * 0x9e3779b97f4a7c15ull + 1) {}
+    explicit Monkey(std::uint64_t seed) : state_(seed * 0x9e3779b97f4a7c15ull + 1) {
+        // Xorshift cannot leave an all-zero state.
+        if (state_ == 0) state_ = 1;
+    }
 
     // The controls for a frame; call once per frame, in order.
     void apply(std::uint64_t frame, sys2::Inputs& in) {

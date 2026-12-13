@@ -636,6 +636,7 @@ void Input::listen(Listen what) {
     listen_ = what;
     heard_.reset();
     pedal_candidate_ = {};
+    pedal_rest_ = pedal_far_ = 0.0;
     baseline();
 }
 
@@ -684,15 +685,11 @@ void Input::apply(sys2::Inputs& in) {
             found.value = now_value > rest_value ? 1 : -1;
             heard_ = found;
             listen_ = Listen::none;
-        } else if (listen_ == Listen::pedal && best > 0.3) {
-            // The pedal: keep the furthest reading seen; the menu's Done ends it.
-            if (pedal_candidate_.empty() || pedal_candidate_.device != found.device || pedal_candidate_.index != found.index) {
-                pedal_candidate_ = found;
-                pedal_rest_ = rest_value;
-                pedal_far_ = now_value;
-            } else if (std::abs(now_value - pedal_rest_) > std::abs(pedal_far_ - pedal_rest_)) {
-                pedal_far_ = now_value;
-            }
+        } else if (listen_ == Listen::pedal && best > std::max(0.3, std::abs(pedal_far_ - pedal_rest_))) {
+            // Keep the greatest excursion of the entire calibration.
+            pedal_candidate_ = found;
+            pedal_rest_ = rest_value;
+            pedal_far_ = now_value;
         }
     }
 

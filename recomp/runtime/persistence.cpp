@@ -25,12 +25,41 @@
 #include <process.h>
 #else
 #include <fcntl.h>
+#ifdef __linux__
+#include <sys/syscall.h>
+#endif
 #include <unistd.h>
 #endif
 
 namespace qilin::persist {
 namespace {
+enum class Publication { failed, written, exists };
+
+bool valid_path(std::string_view path) {
+    return !path.empty() && path.find('\0') == std::string_view::npos;
+}
+
+Publication publish_file(const std::filesystem::path& requested, const std::function<bool(std::FILE*)>& write,
+                         bool overwrite, std::string* error);
+
+#ifndef _WIN32
+bool publish_new(const std::filesystem::path& source, const std::filesystem::path& destination) {
+#if defined(__linux__) && defined(SYS_renameat2)
+    constexpr unsigned rename_noreplace = 1;
+    if (syscall(SYS_renameat2, AT_FDCWD, source.c_str(), AT_FDCWD, destination.c_str(), rename_noreplace) == 0) return true;
+    if (errno != ENOSYS && errno != EINVAL && errno != EOPNOTSUPP) return false;
+#elif defined(__APPLE__) && defined(RENAME_EXCL)
+    if (renamex_np(source.c_str(), destination.c_str(), RENAME_EXCL) == 0) return true;
+    if (errno != EINVAL && errno != EOPNOTSUPP && errno != ENOTSUP) return false;
+#endif
+    if (link(source.c_str(), destination.c_str()) != 0) return false;
+    (void)unlink(source.c_str());
+    return true;
+}
+#endif
+
 bool read_eeprom(const std::string& path, Eeprom::Bytes& bytes) {
+    if (!valid_path(path)) return false;
     std::ifstream in(native_path(path), std::ios::binary | std::ios::ate);
     if (!in || in.tellg() != static_cast<std::streamoff>(bytes.size())) return false;
     in.seekg(0);
@@ -45,6 +74,10 @@ bool adopt_folder(const std::string& from, const std::string& to, int* moved, st
     namespace fs = std::filesystem;
     if (moved) *moved = 0;
     if (error) error->clear();
+    if (!valid_path(from) || !valid_path(to)) {
+        if (error) *error = "Invalid data folder path";
+        return false;
+    }
     const fs::path old = native_path(from), current = native_path(to);
     std::error_code ec;
     const bool old_directory = fs::is_directory(old, ec);
@@ -70,35 +103,36 @@ bool adopt_folder(const std::string& from, const std::string& to, int* moved, st
     }
     for (const auto& file : files) {
         const fs::path target = current / file.filename();
-        if (fs::exists(target, ec)) continue;   // the current folder's own wins
+        const auto target_status = fs::symlink_status(target, ec);
+        if (ec == std::errc::no_such_file_or_directory) ec.clear();
+        if (!ec && fs::exists(target_status)) continue;   // the current folder's own wins
         // Copied as saves are written (flushed, then renamed into place), so a
         // power cut can't leave a whole-size empty eeprom.bin with the original
         // already gone: the original is removed only after every copy is complete.
         std::string why;
+        Publication result = Publication::failed;
         if (ec) why = "could not inspect the destination: " + ec.message();
         else {
-            std::ifstream in(file, std::ios::binary);
-            std::string bytes;
-            if (!in) why = "could not open the original";
+            std::ifstream in(file, std::ios::binary | std::ios::ate);
+            const auto size = in.tellg();
+            if (size < 0 || !in.seekg(0)) why = "could not open the original";
             else {
-                std::array<char, 65536> block;
-                for (;;) {
-                    in.read(block.data(), static_cast<std::streamsize>(block.size()));
-                    if (in.bad() || (in.fail() && !in.eof())) {
-                        why = "could not read the complete original";
-                        break;
+                result = publish_file(target, [&](std::FILE* staged) {
+                    std::array<char, 65536> block;
+                    for (auto left = static_cast<std::streamoff>(size); left > 0;) {
+                        const auto count = std::min<std::streamoff>(left, block.size());
+                        if (!in.read(block.data(), static_cast<std::streamsize>(count)) ||
+                            std::fwrite(block.data(), 1, static_cast<std::size_t>(count), staged) != static_cast<std::size_t>(count))
+                            return false;
+                        left -= count;
                     }
-                    bytes.append(block.data(), static_cast<size_t>(in.gcount()));
-                    if (in.eof()) break;
-                }
-            }
-            if (why.empty()) {
-                const auto name = target.u8string();
-                if (!replace(std::string(name.begin(), name.end()), bytes, &why) && why.empty()) why = "could not write it";
+                    return in.peek() == std::char_traits<char>::eof() && in.eof() && !in.bad();
+                }, false, &why);
             }
         }
-        if (!why.empty()) {
-            if (error) *error = "Could not copy " + from + " to " + to + ": " + why;
+        if (result == Publication::exists) continue;
+        if (result == Publication::failed) {
+            if (error) *error = "Could not copy " + from + " to " + to + ": " + (why.empty() ? "could not write it" : why);
             for (const auto& made : copied) fs::remove(made, ec);
             return false;
         }
@@ -126,24 +160,40 @@ bool replace(const std::string& path, std::span<const std::uint8_t> bytes, std::
 
 bool replace_stream(const std::string& path, const std::function<bool(std::FILE*)>& write, std::string* error) {
     if (error) error->clear();
+    if (!valid_path(path)) {
+        if (error) *error = "Invalid output path";
+        return false;
+    }
+    return publish_file(native_path(path), write, true, error) == Publication::written;
+}
+
+namespace {
+Publication publish_file(const std::filesystem::path& requested, const std::function<bool(std::FILE*)>& write,
+                         bool overwrite, std::string* error) {
     static std::atomic<unsigned> serial{0};
 #ifdef _WIN32
     const int pid = _getpid();
 #else
     const int pid = static_cast<int>(getpid());
 #endif
-    const auto destination = native_path(path);
     std::error_code status_error;
-    const auto status = std::filesystem::status(destination, status_error);
+    const auto destination = std::filesystem::absolute(requested, status_error);
+    if (status_error) {
+        if (error) *error = "Cannot resolve output path: " + status_error.message();
+        return Publication::failed;
+    }
+    const auto status = overwrite ? std::filesystem::status(destination, status_error) : std::filesystem::symlink_status(destination, status_error);
+    if (!overwrite && !status_error && std::filesystem::exists(status)) return Publication::exists;
     if ((status_error && status_error != std::errc::no_such_file_or_directory) ||
         (std::filesystem::exists(status) && !std::filesystem::is_regular_file(status))) {
-        if (error) *error = "Not a regular output file: " + path;
-        return false;
+        if (error) *error = "Not a regular output file: " + utf8_path(destination);
+        return Publication::failed;
     }
     std::filesystem::path temporary;
     std::FILE* file = nullptr;
     for (int attempt = 0; attempt < 32 && !file; ++attempt) {
-        temporary = native_path(path + ".tmp." + std::to_string(pid) + "." + std::to_string(serial.fetch_add(1)));
+        temporary = destination.parent_path() /
+                    (".qilin.tmp.save." + std::to_string(pid) + "." + std::to_string(serial.fetch_add(1, std::memory_order_relaxed)));
 #ifdef _WIN32
         file = _wfopen(temporary.c_str(), L"wbx");
 #else
@@ -151,7 +201,10 @@ bool replace_stream(const std::string& path, const std::function<bool(std::FILE*
 #endif
         if (!file && errno != EEXIST) break;
     }
-    if (!file) { if (error) *error = "Cannot create save file: " + std::string(std::strerror(errno)); return false; }
+    if (!file) {
+        if (error) *error = "Cannot create save file: " + std::string(std::strerror(errno));
+        return Publication::failed;
+    }
     bool ok = false;
     try {
         ok = write(file) && std::fflush(file) == 0 && std::ferror(file) == 0;
@@ -167,13 +220,19 @@ bool replace_stream(const std::string& path, const std::function<bool(std::FILE*
     if (ok) ok = fsync(fileno(file)) == 0;
 #endif
     if (std::fclose(file) != 0) ok = false;
+    bool exists = false;
     if (ok) {
 #ifdef _WIN32
-        ok = MoveFileExW(temporary.c_str(), destination.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+        const DWORD flags = MOVEFILE_WRITE_THROUGH | (overwrite ? MOVEFILE_REPLACE_EXISTING : 0);
+        ok = MoveFileExW(temporary.c_str(), destination.c_str(), flags) != 0;
+        if (!ok && !overwrite) {
+            const DWORD failure = GetLastError();
+            exists = failure == ERROR_FILE_EXISTS || failure == ERROR_ALREADY_EXISTS ||
+                     GetFileAttributesW(destination.c_str()) != INVALID_FILE_ATTRIBUTES;
+        }
 #else
-        std::error_code ec;
-        std::filesystem::rename(temporary, destination, ec);
-        ok = !ec;
+        ok = overwrite ? rename(temporary.c_str(), destination.c_str()) == 0 : publish_new(temporary, destination);
+        exists = !ok && !overwrite && errno == EEXIST;
         if (ok) {
             const auto parent = destination.has_parent_path() ? destination.parent_path() : std::filesystem::path(".");
             const int directory = open(parent.c_str(), O_RDONLY | O_DIRECTORY);
@@ -184,10 +243,11 @@ bool replace_stream(const std::string& path, const std::function<bool(std::FILE*
     if (!ok) {
         std::error_code ignored;
         std::filesystem::remove(temporary, ignored);
-        if (error) *error = "Could not complete save replacement: " + path;
+        if (!exists && error) *error = "Could not complete save publication: " + utf8_path(destination);
     }
-    return ok;
+    return ok ? Publication::written : exists ? Publication::exists : Publication::failed;
 }
+} // namespace
 
 Eeprom::Loaded Eeprom::load(Bytes& bytes) {
     error_.clear();

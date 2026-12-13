@@ -268,6 +268,9 @@ int main(int argc, char** argv) {
         SDL_SetJoystickVirtualAxis(pedals, 0, v);
         frame(input, in);
     }
+    // Releasing the pedal and nudging the wheel must not change which axis won.
+    SDL_SetJoystickVirtualAxis(wheel, 0, 16000);
+    frame(input, in);
     const auto& found = input.pedal_candidate();
     CHECK(found.kind == app::Binding::Kind::axis && found.index == 0 && found.name == "Test pedals");
     const auto [rest, far] = input.pedal_range();
@@ -276,6 +279,7 @@ int main(int argc, char** argv) {
     input.settings.pedal.released = rest;
     input.settings.pedal.floored = far;
     input.stop_listening();
+    SDL_SetJoystickVirtualAxis(wheel, 0, 32767);
     frame(input, in);
     CHECK(in.adc[1] == 0x3f);                     // released
     SDL_SetJoystickVirtualAxis(pedals, 0, -32768);
