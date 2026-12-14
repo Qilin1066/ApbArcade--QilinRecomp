@@ -11,6 +11,34 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 ## [Unreleased]
 
+## [0.26.3] - 2026-12-14
+
+- Fix Windows launchers reporting a complete player kit as incomplete
+- Fix a compiler error in the desktop launcher build
+- Handle long Windows launcher input and tool paths
+- Fix Windows launcher reopening player kit files
+- Keep the active Android game intact until its replacement is ready
+- Recover Android on-device builds and serialize game imports
+- Preserve pending F9 reports on exit and track accepted presents
+- Finish F9 reports with the readable frames collected
+- Keep settings navigation in focus and consume picture preview presses
+- Route Escape to active settings widgets and reset menu state between visits
+- Track settings shortcuts in event order and honor binding deadlines
+- Keep settings menus usable after resizing, reopening and controller changes
+- Allocate enough sampled-image descriptors for the Vulkan settings menu
+- Preserve captures when optional logs or output paths are unusable
+- Keep update backups private and preserve files if rollback fails
+- Make update verification cancellable and retain unpack errors
+- Align CUE and GDI launcher checks with Dreamcast readers
+- Invalidate iPad transfer receipts before repairing device files
+- Check game file contents before reusing iOS transfer receipts
+- Keep frame timing history over a fixed playing duration
+- Keep capture reports when PNG encoding runs out of memory
+- Keep capture archives when an optional source stream is interrupted
+- Read saved disc paths consistently across launcher modes
+- Validate RecompLauncher options and route disc inputs
+- Preserve current launcher files during legacy cleanup
+
 ## [0.26.2] - 2026-12-14
 
 ### Fixed
