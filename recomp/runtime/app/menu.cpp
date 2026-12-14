@@ -230,7 +230,9 @@ void Menu::handle(const SDL_Event& e) {
     // see it, or the button still focused (or under the mouse) would press again.
     const bool ends_peek = peek_ && ((e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
                                      e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN);
-    if (ok_ && !ends_peek && (open_ || SDL_GetTicks() < hint_until_ || !notices_.empty())) ImGui_ImplSDL3_ProcessEvent(&e);
+    const bool gamepads_changed = e.type == SDL_EVENT_GAMEPAD_ADDED || e.type == SDL_EVENT_GAMEPAD_REMOVED;
+    if (ok_ && !ends_peek && (open_ || gamepads_changed || SDL_GetTicks() < hint_until_ || !notices_.empty()))
+        ImGui_ImplSDL3_ProcessEvent(&e);
     switch (e.type) {
     case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
     case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
@@ -394,12 +396,14 @@ void Menu::frame(bool away) {
         // (on a line of their own when the window is too narrow for both:
         // APB's own window is upright, 384 pixels wide at 1x).
         const ImGuiStyle& st = ImGui::GetStyle();
-        const float buttons = ImGui::CalcTextSize("Close (Esc)").x + ImGui::CalcTextSize("Quit the game").x + 4 * st.FramePadding.x + st.ItemSpacing.x;
-        const float width = ImGui::GetContentRegionAvail().x;
-        if (ImGui::CalcTextSize(title).x + st.ItemSpacing.x + buttons <= width) ImGui::SameLine(width - buttons + st.WindowPadding.x);
-        else ImGui::SetCursorPosX(std::max(st.WindowPadding.x, width - buttons + st.WindowPadding.x));
+        const float buttons = ImGui::CalcTextSize("Close (Esc)").x + ImGui::CalcTextSize("Quit the game").x +
+                              4 * st.FramePadding.x + st.ItemSpacing.x;
+        const float available = ImGui::GetContentRegionAvail().x;
+        const float offset = available - buttons;
+        if (offset >= ImGui::GetItemRectMax().x - ImGui::GetCursorScreenPos().x + st.ItemSpacing.x)
+            ImGui::SameLine(ImGui::GetCursorPosX() + offset);
         if (ImGui::Button("Close (Esc)")) close_asked_ = true;   // closed once the frame is built
-        ImGui::SameLine();
+        if (available >= buttons) ImGui::SameLine();
         if (ImGui::Button("Quit the game")) quit_ = true;
         ImGui::Separator();
         ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.45f);   // sliders take half; their labels the rest
