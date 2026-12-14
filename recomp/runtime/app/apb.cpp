@@ -791,6 +791,7 @@ int main(int argc, char** argv) {
     }
     sound.reset();
     machine.on_vblank = nullptr;
+    menu.finish_pending_capture();
     menu_owner.reset();
     if (!input.settings.save(settings_path)) app::log("apb: couldn't write the settings to %s", settings_path.c_str());
     input_owner.reset();

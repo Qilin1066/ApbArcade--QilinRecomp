@@ -86,6 +86,8 @@ public:
     void frame_shown(std::uint64_t presented_ns);
     void pause_frame_times() { last_frame_ns_ = 0; }
 
+    void finish_pending_capture();
+
 private:
     qilin::MenuShortcut menu_shortcut_;
     qilin::MenuPreviewInput preview_input_;
@@ -101,7 +103,7 @@ private:
     void draw_frame_times();
     void apply_scale();
     bool take_capture_frame();
-    void finish_capture();
+    void finish_capture(bool exiting = false);
     host::FrameTimes frame_times_;
     std::uint64_t last_frame_ns_ = 0;
     int page_ = 0;                          // the page showing: Controls, Display, Game
