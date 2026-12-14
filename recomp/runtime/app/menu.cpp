@@ -204,8 +204,11 @@ void Menu::set_open(bool open) {
     open_ = open;
     if (open && ok_) {
         // Keys and buttons released while the menu was shut never reached ImGui.
+        ImGui::GetIO().ClearEventsQueue();
         ImGui::GetIO().ClearInputKeys();
         ImGui::GetIO().ClearInputMouse();
+    } else if (ok_) {
+        ImGui::SetWindowFocus(nullptr);
     }
     input_.set_playing(!open);
     input_.end_wheel_measurement();
@@ -281,7 +284,7 @@ void Menu::handle(const SDL_Event& e) {
         // then it gives up waiting for one).
         if (e.key.key == SDLK_ESCAPE) {
             // A drop-down or a text box open: Escape is ImGui's, to close that.
-            if (open_ && ok_ && (ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) || ImGui::GetIO().WantTextInput)) break;
+            if (open_ && ok_ && (ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) || ImGui::GetIO().WantTextInput)) break;
             if (open_ && (input_.listening() != Input::Listen::none || measuring_)) {
                 input_.stop_listening();
                 listening_button_ = -1;
