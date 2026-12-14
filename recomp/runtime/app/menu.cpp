@@ -226,12 +226,26 @@ void Menu::save() {
 }
 
 void Menu::handle(const SDL_Event& e) {
+    const bool lost_focus = e.type == SDL_EVENT_WINDOW_FOCUS_LOST || e.type == SDL_EVENT_WILL_ENTER_BACKGROUND ||
+                            e.type == SDL_EVENT_DID_ENTER_BACKGROUND;
+    if (lost_focus) menu_shortcut_.clear();
+    if (e.type == SDL_EVENT_GAMEPAD_REMOVED || e.type == SDL_EVENT_GAMEPAD_REMAPPED)
+        menu_shortcut_.remove(e.gdevice.which);
+
+    bool pad_shortcut = false;
+    if ((e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_UP) &&
+        (e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK || e.gbutton.button == SDL_GAMEPAD_BUTTON_START)) {
+        pad_shortcut = menu_shortcut_.button(e.gbutton.which, e.gbutton.button == SDL_GAMEPAD_BUTTON_START,
+                                             e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN, open_,
+                                             ok_ && !peek_ && input_.focused() &&
+                                          (!open_ || (listening_button_ < 0 && input_.listening() != Input::Listen::button)));
+    }
     // The press that ends "Look at the picture" is only that: ImGui doesn't
     // see it, or the button still focused (or under the mouse) would press again.
-    const bool ends_peek = peek_ && ((e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+    const bool peek_press = peek_ && (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
                                      e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN);
     const bool gamepads_changed = e.type == SDL_EVENT_GAMEPAD_ADDED || e.type == SDL_EVENT_GAMEPAD_REMOVED;
-    if (ok_ && !ends_peek && (open_ || gamepads_changed || SDL_GetTicks() < hint_until_ || !notices_.empty()))
+    if (ok_ && !peek_press && (open_ || gamepads_changed || SDL_GetTicks() < hint_until_ || !notices_.empty()))
         ImGui_ImplSDL3_ProcessEvent(&e);
     switch (e.type) {
     case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
@@ -299,10 +313,7 @@ void Menu::handle(const SDL_Event& e) {
         }
         if (e.gbutton.button != SDL_GAMEPAD_BUTTON_BACK && e.gbutton.button != SDL_GAMEPAD_BUTTON_START) break;
         if (open_ && (input_.listening() == Input::Listen::button || listening_button_ >= 0)) break;
-        SDL_Gamepad* pad = SDL_GetGamepadFromID(e.gbutton.which);
-        const bool back = pad && SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_BACK);
-        const bool start = pad && SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_START);
-        if ((back && start) || (open_ && e.gbutton.button == SDL_GAMEPAD_BUTTON_START)) toggle();
+        if (pad_shortcut) toggle();
         break;
     }
     default: break;
