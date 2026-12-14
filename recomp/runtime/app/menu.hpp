@@ -100,7 +100,7 @@ private:
     void save();
     void draw_frame_times();
     void apply_scale();
-    void take_capture_frame();
+    bool take_capture_frame();
     void finish_capture();
     host::FrameTimes frame_times_;
     std::uint64_t last_frame_ns_ = 0;
@@ -137,7 +137,7 @@ private:
     std::vector<std::vector<std::uint8_t>> frames_;
     std::string banner_;
     std::uint64_t banner_until_ = 0;
-    std::uint64_t capture_last_frame_ms_ = 0, frames_shown_ = 0;
+    std::uint64_t capture_last_frame_ms_ = 0, capture_last_picture_ms_ = 0, frames_shown_ = 0;
     bool capture_stuck_ = false;
 };
 

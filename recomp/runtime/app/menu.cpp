@@ -282,7 +282,7 @@ void Menu::handle(const SDL_Event& e) {
         }
         if (e.key.key == SDLK_F9 && ok_ && !frames_wanted_) {   // a capture of the next frames, for a report
             frames_wanted_ = capture_frames, frames_.clear();
-            capture_last_frame_ms_ = SDL_GetTicks();
+            capture_last_frame_ms_ = capture_last_picture_ms_ = SDL_GetTicks();
         }
         if (e.key.key == SDLK_F1) toggle();
         if (open_ && ok_ && (e.key.key == SDLK_PAGEUP || e.key.key == SDLK_PAGEDOWN) && listening_button_ < 0 && !ImGui::GetIO().WantTextInput)
@@ -337,13 +337,18 @@ void Menu::notify(std::string text) {
 void Menu::frame(bool away) {
     const std::uint64_t now = SDL_GetTicks();
     std::erase_if(notices_, [&](const Notice& n) { return n.until <= now; });
-    // A paused or stalled game may stop before all requested frames arrive.
-    if (ok_ && frames_wanted_ && (open_ || now - capture_last_frame_ms_ >= 1000)) {
-        capture_stuck_ = !open_;
-        if (capture_stuck_) app::log("apb: F9: no new frame for a second: finishing the capture");
-        if (frames_.empty()) take_capture_frame();
-        finish_capture();
-        capture_stuck_ = false;
+    // Finish partial reports if the game pauses or no readable frame arrives for a second.
+    if (ok_ && frames_wanted_) {
+        if (open_ || now - capture_last_picture_ms_ >= 1000) {
+            capture_stuck_ = !open_ && now - capture_last_frame_ms_ >= 1000;
+            if (!open_) {
+                if (capture_stuck_) app::log("apb: F9: no new frame for a second: finishing the capture");
+                else app::log("apb: F9: no readable frame for a second: finishing the capture");
+            }
+            if (frames_.empty()) take_capture_frame();
+            finish_capture();
+            capture_stuck_ = false;
+        }
     }
     away = away && !open_;
     const bool banner = now < banner_until_;
@@ -471,16 +476,19 @@ void Menu::frame_shown(std::uint64_t presented_ns) {
     last_frame_ns_ = presented_ns;
     if (!ok_ || !frames_wanted_) return;
     capture_last_frame_ms_ = SDL_GetTicks();
-    take_capture_frame();
+    if (!take_capture_frame()) return;
+    capture_last_picture_ms_ = SDL_GetTicks();
     if (--frames_wanted_ == 0) finish_capture();
 }
 
-void Menu::take_capture_frame() {
+bool Menu::take_capture_frame() {
     std::vector<std::uint8_t> rgba;
     std::uint32_t w = 0, h = 0;
-    if (!frame_source_ || !frame_source_(rgba, w, h)) return;
+    if (!frame_source_ || !frame_source_(rgba, w, h)) return false;
     auto png = host::png_rgb(rgba, w, h);
-    if (!png.empty()) frames_.push_back(std::move(png));
+    if (png.empty()) return false;
+    frames_.push_back(std::move(png));
+    return true;
 }
 
 // captures/capture-<date>-<time>.tar in the data folder: the pictures, the
@@ -513,7 +521,7 @@ void Menu::finish_capture() {
     info += strf("frame times: %.1f fps (%.2f ms), 1%% low %.1f, 0.1%% low %.1f, worst %.1f ms over %u frames\n", ft.fps, ft.average_ms,
                  ft.low1_fps, ft.low01_fps, ft.worst_ms, static_cast<unsigned>(ft.frames));
     info += "frames captured: " + std::to_string(frames_.size()) +
-            (open_            ? " (the settings menu was open: the paused picture)\n"
+            (open_            ? " (capture ended while settings paused the game)\n"
              : capture_stuck_ ? " (the game stopped drawing before capture completed)\n"
                               : "\n");
     info += "frames shown so far: " + std::to_string(frames_shown_) + "\n";
