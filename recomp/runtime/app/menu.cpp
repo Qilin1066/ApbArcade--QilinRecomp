@@ -217,6 +217,7 @@ void Menu::set_open(bool open) {
     finding_wheel_ = false;
     measuring_ = false;
     peek_ = close_asked_ = false;
+    preview_input_.clear();
     SDL_SetWindowRelativeMouseMode(window_, !open && input_.settings.steering == Steering::mouse);
     if (!open) {
         input_.settings.remember_controls();   // the wheel in use keeps its whole setup
@@ -231,7 +232,16 @@ void Menu::save() {
 void Menu::handle(const SDL_Event& e) {
     const bool lost_focus = e.type == SDL_EVENT_WINDOW_FOCUS_LOST || e.type == SDL_EVENT_WILL_ENTER_BACKGROUND ||
                             e.type == SDL_EVENT_DID_ENTER_BACKGROUND;
-    if (lost_focus) menu_shortcut_.clear();
+    if (lost_focus) {
+        menu_shortcut_.clear();
+        preview_input_.clear();
+    }
+    const bool sync_backend = e.type == SDL_EVENT_MOUSE_BUTTON_UP || e.type == SDL_EVENT_WINDOW_MOUSE_ENTER ||
+                              e.type == SDL_EVENT_WINDOW_MOUSE_LEAVE || e.type == SDL_EVENT_WINDOW_FOCUS_GAINED ||
+                              e.type == SDL_EVENT_WINDOW_FOCUS_LOST;
+    if (ok_ && sync_backend) ImGui_ImplSDL3_ProcessEvent(&e);
+    if (ok_ && (e.type == SDL_EVENT_WILL_ENTER_BACKGROUND || e.type == SDL_EVENT_DID_ENTER_BACKGROUND))
+        ImGui::GetIO().AddFocusEvent(false);
     if (e.type == SDL_EVENT_GAMEPAD_REMOVED || e.type == SDL_EVENT_GAMEPAD_REMAPPED)
         menu_shortcut_.remove(e.gdevice.which);
 
@@ -240,15 +250,22 @@ void Menu::handle(const SDL_Event& e) {
         (e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK || e.gbutton.button == SDL_GAMEPAD_BUTTON_START)) {
         pad_shortcut = menu_shortcut_.button(e.gbutton.which, e.gbutton.button == SDL_GAMEPAD_BUTTON_START,
                                              e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN, open_,
-                                             ok_ && !peek_ && input_.focused() &&
+                                             ok_ && !peek_ && !preview_input_.waiting() && input_.focused() &&
                                           (!open_ || (listening_button_ < 0 && input_.listening() != Input::Listen::button)));
     }
-    // The press that ends "Look at the picture" is only that: ImGui doesn't
-    // see it, or the button still focused (or under the mouse) would press again.
-    const bool peek_press = peek_ && (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
-                                     e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN);
+    if (ok_) {
+        const auto preview_event = preview_input_.update(e, peek_);
+        if (preview_event.reveal) {
+            peek_ = false;
+            auto& io = ImGui::GetIO();
+            io.ClearEventsQueue();
+            io.ClearInputKeys();
+            io.ClearInputMouse();
+        }
+        if (preview_event.consume) return;
+    }
     const bool gamepads_changed = e.type == SDL_EVENT_GAMEPAD_ADDED || e.type == SDL_EVENT_GAMEPAD_REMOVED;
-    if (ok_ && !peek_press && (open_ || gamepads_changed || SDL_GetTicks() < hint_until_ || !notices_.empty()))
+    if (ok_ && !sync_backend && (open_ || gamepads_changed || SDL_GetTicks() < hint_until_ || !notices_.empty()))
         ImGui_ImplSDL3_ProcessEvent(&e);
     switch (e.type) {
     case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
@@ -259,10 +276,6 @@ void Menu::handle(const SDL_Event& e) {
     case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN: input_.settings.display.fullscreen = false; break;
     case SDL_EVENT_KEY_DOWN:
         if (e.key.repeat) break;
-        if (peek_) {   // looking at the picture: any key brings the menu back
-            peek_ = false;
-            break;
-        }
         if (e.key.key == SDLK_F3) {   // the frame-time readout, kept in the settings
             input_.settings.display.performance_overlay = !input_.settings.display.performance_overlay;
             save();
@@ -296,14 +309,7 @@ void Menu::handle(const SDL_Event& e) {
             }
         }
         break;
-    case SDL_EVENT_MOUSE_BUTTON_DOWN:
-        peek_ = false;
-        break;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN: {
-        if (peek_) {
-            peek_ = false;
-            break;
-        }
         // Back and Start together, as in the other recomps (alone, Back is
         // coin 1 and Start is siren/start; Input holds each back while the
         // other is pressed with it); with the menu open, Start alone closes
@@ -368,6 +374,8 @@ void Menu::frame(bool away) {
     }
     ImGui_ImplVulkan_NewFrame();
     ImGui_ImplSDL3_NewFrame();
+    if (peek_ || preview_input_.waiting())
+        ImGui::GetIO().BackendFlags &= ~ImGuiBackendFlags_HasGamepad;
     ImGui::NewFrame();
 #if defined(QILIN_IOS)
     const Area safe = safe_area(window_);

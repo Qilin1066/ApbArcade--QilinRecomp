@@ -1,6 +1,7 @@
 #pragma once
 
 #include "menu_shortcut.hpp"
+#include "menu_preview_input.hpp"
 // The recomp's own settings menu, over the game (F1 or Escape, or a
 // controller's Back + Start, as in the other recomps): the controls and the
 // display. F11 or Alt+Enter switches full screen whether it's open or not;
@@ -87,6 +88,7 @@ public:
 
 private:
     qilin::MenuShortcut menu_shortcut_;
+    qilin::MenuPreviewInput preview_input_;
     bool original_display_ = false;
     void controls_tab();
     void display_tab();
