@@ -33,6 +33,7 @@ struct Instruction {
     bool runtime_rom_read{};
     std::optional<Address> return_pc{};
     std::optional<unsigned> return_register{};
+    bool stack_call{};
 };
 
 std::string label(Location where) {
@@ -148,8 +149,8 @@ void require_data_address(Location from, Address address, std::string_view acces
 
 std::string read_absolute(const aot::System2Image& image, Location where, Address address) {
     address = qilin::t11::word_address(address);
-    if ((address & 0xfc00u) == 0x1c00) {
-        return std::format("(board.video.observe(0x{:04X}), board.sound.read_reply(board.interrupts))", address);
+    if (address >= 0x1800 && address < 0x2000) {
+        return std::format("board.read_data_word(0x{:04X})", address);
     }
     if (const auto value = image.rom_data_word(where, address)) {
         return std::format("board.read_rom_word(0x{:04X}, 0x{:04X})", address, *value);
@@ -392,7 +393,14 @@ Instruction decode_indexed_pc_add(const aot::System2Image& image, Location where
 
 Instruction decode_byte(const aot::System2Image& image, Location where, std::uint16_t opcode) {
     const bool clear = (opcode & 0177700) == 0105000;
-    const bool bit_set = (opcode & 0170000) == 0150000;
+    const bool test = (opcode & 0177700) == 0105700;
+    const bool increment = (opcode & 0177700) == 0105200;
+    const bool decrement = (opcode & 0177700) == 0105300;
+    const auto family = opcode & 0170000;
+    const bool move = family == 0110000;
+    const bool compare = family == 0120000;
+    const bool bit_test = family == 0130000;
+    const bool reads_only = test || compare || bit_test;
     const auto source = (opcode >> 6) & 077;
     const auto destination = opcode & 077;
     unsigned words = 1;
@@ -431,7 +439,7 @@ Instruction decode_byte(const aot::System2Image& image, Location where, std::uin
     };
 
     std::string source_value = "0";
-    if (!clear) {
+    if (!clear && !test && !increment && !decrement) {
         if (source < 7) {
             source_value = std::format("registers[{}]", source);
         } else if (source == immediate_pc) {
@@ -449,9 +457,12 @@ Instruction decode_byte(const aot::System2Image& image, Location where, std::uin
     if (destination < 7) {
         dst_word = std::format("registers[{}]", destination);
         shift = "0";
+    } else if (reads_only && destination == immediate_pc) {
+        dst_word = std::format("0x{:04X}", extension());
+        shift = "0";
     } else {
         address(destination, "dst_address");
-        if (destination == absolute_pc && !bit_set && !clear) {
+        if (destination == absolute_pc && move) {
             auto write = device_write(*absolute_address, "ops::move_byte(s.flags, source_byte)");
             if (!write.empty()) {
                 setup += "        board.video.observe(dst_address);\n        board.video.observe(dst_address);\n";
@@ -461,22 +472,45 @@ Instruction decode_byte(const aot::System2Image& image, Location where, std::uin
                 return instruction;
             }
         }
-        setup += "        if (!is_system2_data_word(dst_address)) " + failure("memory_write", "dst_address");
-        setup += "        const auto aligned = word_address(dst_address);\n"
-                 "        const auto old_word = board.read_data_word(aligned);\n";
-        dst_word = "old_word";
+        if (reads_only) {
+            dst_word = checked_word(setup, where, "dst_address", "dst_word");
+            runtime_rom = true;
+        } else {
+            setup += "        if (!is_system2_data_word(dst_address)) " + failure("memory_write", "dst_address");
+            setup += "        const auto aligned = word_address(dst_address);\n"
+                     "        const auto old_word = board.read_data_word(aligned);\n";
+            dst_word = "old_word";
+        }
         shift = "((dst_address & 1u) * 8)";
     }
     std::string result;
+    const auto dest_byte = std::format("static_cast<std::uint8_t>({} >> {})", dst_word, shift);
+    if (reads_only) {
+        if (compare) {
+            setup += std::format("        ops::subtract(s.flags, static_cast<std::uint16_t>(source_byte << 8), "
+                                 "static_cast<std::uint16_t>({} << 8));\n", dest_byte);
+        } else if (bit_test) {
+            setup += std::format("        ops::move_byte(s.flags, static_cast<std::uint8_t>(source_byte & {}));\n", dest_byte);
+        } else {
+            setup += std::format("        ops::move_byte(s.flags, {});\n        s.flags.c = false;\n", dest_byte);
+        }
+        auto instruction = observed_instruction(where.advance(static_cast<int>(2 * words)), words, setup, "s.r = registers");
+        instruction.runtime_rom_read = runtime_rom;
+        return instruction;
+    }
     if (clear) {
         result = "ops::clear(s.flags)";
+    } else if (increment || decrement) {
+        result = std::format("ops::step_byte(s.flags, {}, {})", dest_byte, increment);
+    } else if (move) {
+        result = "ops::move_byte(s.flags, source_byte)";
     } else {
-        const auto byte = bit_set ? std::format("static_cast<std::uint8_t>(source_byte | ({} >> {}))", dst_word, shift)
-                                  : "source_byte";
+        const auto mask = family == 0140000 ? "~source_byte & " : "source_byte | ";
+        const auto byte = std::format("static_cast<std::uint8_t>({}{})", mask, dest_byte);
         result = "ops::move_byte(s.flags, " + byte + ")";
     }
     setup += "        const auto result = " + result + ";\n";
-    if (destination < 7 && !clear && !bit_set) {
+    if (destination < 7 && move) {
         setup += "        " + dst_word + " = result;\n";
     } else {
         const auto merged = std::format("static_cast<std::uint16_t>(({0} & ~(0xffu << {1})) | ((result & 0xffu) << {1}))",
@@ -513,6 +547,17 @@ Instruction decode(const Image& image, Location where, const aot::JumpTables& ta
             instruction.return_pc = resume.pc;
             return instruction;
         }
+        if (opcode == 0004736) { // JSR PC,@(SP)+ exchanges the top stack word with the return PC.
+            Instruction instruction{1, "    {\n        const auto address = word_address(s.r[6]);\n", {}};
+            checked_word(instruction.body, where, "address", "saved");
+            instruction.body += std::format(
+                "        if (!is_system2_data_word(address)) return {{StopReason::memory_write, 0x{:04X}, Banks{{{}, {}}}, 0, address}};\n"
+                "        const auto target = *saved;\n        switch (target) {{\n", where.pc, where.banks[0], where.banks[1]);
+            instruction.runtime_rom_read = true;
+            instruction.stack_call = true;
+            instruction.return_pc = next.pc;
+            return instruction;
+        }
         if ((opcode & 0177770) == 0000200 && (opcode & 7) != 6) {
             Instruction instruction{1, "    {\n        const auto address = word_address(s.r[6]);\n", {}};
             checked_word(instruction.body, where, "address", "saved");
@@ -523,7 +568,8 @@ Instruction decode(const Image& image, Location where, const aot::JumpTables& ta
             instruction.return_register = number;
             return instruction;
         }
-        if ((opcode & 0170000) == 0110000 || (opcode & 0170000) == 0150000 ||
+        if (((opcode & 0170000) >= 0110000 && (opcode & 0170000) <= 0150000) || (opcode & 0177700) == 0105700 ||
+            (opcode & 0177700) == 0105200 || (opcode & 0177700) == 0105300 ||
             ((opcode & 0177700) == 0105000 && (opcode & 077) != absolute_pc && (opcode & 077) > 6)) {
             return decode_byte(image, where, opcode);
         }
@@ -675,7 +721,7 @@ Program analyze(const Image& image, Location entry, const aot::JumpTables& table
                     pending.push_back({*instruction.return_pc, banks});
                 }
             }
-            if (instruction.return_register && returning_banks.insert(where.banks).second) {
+            if ((instruction.return_register || instruction.stack_call) && returning_banks.insert(where.banks).second) {
                 for (const auto pc : continuations) {
                     pending.push_back(where.at(pc));
                 }
@@ -714,13 +760,22 @@ Program analyze(const Image& image, Location entry, const aot::JumpTables& table
         throw;
     }
     for (auto& [where, instruction] : decoded) {
-        if (instruction.return_register) {
-            const auto restore = *instruction.return_register == 7 ? "" : reg(*instruction.return_register) + " = *saved; ";
-            for (const auto pc : continuations) {
-                instruction.body += std::format("        case 0x{:04X}: {}s.r[6] += 2; {}", pc, restore, jump(where.at(pc)));
+        if (instruction.return_register || instruction.stack_call) {
+            std::string commit;
+            if (instruction.stack_call) {
+                commit = std::format("board.write_data_word(address, 0x{:04X}); ", *instruction.return_pc);
+            } else {
+                if (*instruction.return_register != 7) {
+                    commit = reg(*instruction.return_register) + " = *saved; ";
+                }
+                commit += "s.r[6] += 2; ";
             }
-            instruction.body += std::format("        default: return {{StopReason::return_target, 0x{:04X}, Banks{{{}, {}}}, 0, target}};\n"
-                                            "        }}\n    }}\n", where.pc, where.banks[0], where.banks[1]);
+            for (const auto pc : continuations) {
+                instruction.body += std::format("        case 0x{:04X}: {}{}", pc, commit, jump(where.at(pc)));
+            }
+            instruction.body += std::format("        default: return {{StopReason::{}, 0x{:04X}, Banks{{{}, {}}}, 0, target}};\n"
+                                            "        }}\n    }}\n", instruction.stack_call ? "call_target" : "return_target",
+                                            where.pc, where.banks[0], where.banks[1]);
         }
     }
     return decoded;
@@ -729,11 +784,7 @@ Program analyze(const Image& image, Location entry, const aot::JumpTables& table
 void emit_bus_reader(std::ostream& out, const aot::System2Image& image) {
     out << "[[maybe_unused]] static std::optional<std::uint16_t> read_bus_word(System2State& board, std::uint16_t address, Banks banks) {\n"
            "    address = word_address(address);\n"
-           "    if (is_system2_data_word(address)) return board.read_data_word(address);\n"
-           "    if ((address & 0xfc00u) == 0x1c00) {\n"
-           "        board.video.observe(address);\n"
-           "        return board.sound.read_reply(board.interrupts);\n"
-           "    }\n"
+           "    if (is_system2_data_word(address) || (address >= 0x1800 && address < 0x2000)) return board.read_data_word(address);\n"
            "    if (address < 0x4000) return std::nullopt;\n"
            "    const auto offset = physical_rom_offset(address, banks) / 2;\n";
     const auto& words = image.physical_words();

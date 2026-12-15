@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.12.0
+
+- Compile stack-indirect JSR to discovered call continuations and diagnose unknown targets before writing the return address.
+- Compile CMPB, BITB, BICB, TSTB, INCB and DECB. Check carry and signed overflow, byte-lane writes, and read-only operands.
+- Expose cabinet switch levels and sound-latch pending bits through the mirrored main CPU input port.
+- Advance read-only rev 7 inspection to the indexed-deferred call at 0x9CF4 after 351 PC and bank combinations.
+
 ## 0.11.0
 
 - Compile MOVB, BISB, indexed byte clears, and word predecrement for the banked CPU. Read mapped ROM data using the active banks for register-based byte and word operands.

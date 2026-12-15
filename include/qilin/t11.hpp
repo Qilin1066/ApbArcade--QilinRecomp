@@ -48,9 +48,18 @@ struct System2State {
     system2::VideoMemory video{};
     system2::PaletteRam palette{};
     system2::SoundInterface sound{};
+    // Host-provided switch levels. Released active-low switches read high.
+    std::uint16_t cabinet_switches = 0xffff;
 
     [[nodiscard]] constexpr std::uint16_t read_data_word(std::uint16_t address) noexcept {
         video.observe(address);
+        if ((address & 0xfc00u) == 0x1800) {
+            return static_cast<std::uint16_t>((cabinet_switches & 0xffcfu) |
+                (sound.reply_pending ? 0x10u : 0u) | (sound.command_pending ? 0x20u : 0u));
+        }
+        if ((address & 0xfc00u) == 0x1c00) {
+            return sound.read_reply(interrupts);
+        }
         if (address < system2_ram_size) {
             return ram[address / 2];
         }
@@ -77,7 +86,7 @@ struct System2State {
     }
 };
 
-enum class StopReason { halt, budget, watchdog, interrupt, interrupt_stack, memory_read, memory_write, jump_table, return_target };
+enum class StopReason { halt, budget, watchdog, interrupt, interrupt_stack, memory_read, memory_write, jump_table, return_target, call_target };
 
 struct Stop {
     StopReason reason;
@@ -166,6 +175,13 @@ constexpr std::uint16_t clear_byte(Flags& flags, std::uint16_t word, bool high_b
     flags = {.z = true};
     const std::uint16_t mask = high_byte ? 0x00ff : 0xff00;
     return static_cast<std::uint16_t>(word & mask);
+}
+
+constexpr std::uint8_t step_byte(Flags& flags, std::uint8_t value, bool incrementing) {
+    const auto result = static_cast<std::uint8_t>(value + (incrementing ? 1 : -1));
+    move_byte(flags, result);
+    flags.v = incrementing ? value == 0x7f : value == 0x80;
+    return result;
 }
 
 constexpr std::uint16_t increment(Flags& flags, std::uint16_t value) {

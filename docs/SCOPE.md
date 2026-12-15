@@ -45,6 +45,10 @@ A register-driven bank write dispatches to a precompiled path using the board's 
 
 Runtime byte and word reads can reach fixed ROM and either bank window. Native probes cover odd byte addresses, sign extension for MOVB into a register, and the two-byte stack step for byte operands. Direct JSR saves the link on the guest stack. RTS dispatches to a compiled continuation under the active banks. Analysis conservatively pairs discovered return addresses with bank contexts at return instructions. A target outside that set produces a diagnostic.
 
-The read-only APB scan starts at reset PC 0x8000, follows the byte loop at 0xF2D4 and the sound-reset write at 0xF39A, and analyzes 209 PC and bank combinations. It stops at the indirect call at PC 0x81EA, which reads its destination through the stack.
+The stack-indirect JSR PC,@(SP)+ reads a destination from the top stack word and replaces it with the return PC. Native dispatch accepts return addresses discovered during analysis in the active bank context. An unknown target reports the calling PC, banks and target before modifying the stack word.
+
+The host supplies the digital cabinet switch levels. Reads at 0x1800–0x1BFF include the live reply-pending and command-pending bits at positions 4 and 5. Writes to the watchdog use the same address range. [Atari System 2 input ports](https://github.com/mamedev/mame/blob/master/src/mame/atari/atarisy2.cpp)
+
+The read-only rev 7 scan from reset analyzes 351 PC and bank combinations and stops at the indexed-deferred call at PC 0x9CF4 under banks 3F/3F.
 
 [GBTGhoulies-Qilincomp design targets](https://github.com/Tecboy1066/GBTGhoulies-Qilincomp/blob/main/docs/roadmap-and-design-targets.md) · [MAME Atari System 2 reference](https://github.com/mamedev/mame/blob/master/src/mame/atari/atarisy2.cpp)
