@@ -174,6 +174,9 @@ void write_bank_switch(const std::filesystem::path& dir) {
     constexpr std::uint16_t subroutine[]{
         0004467, 2, 0000207,     // JSR R4,2(PC); RTS PC
         0010246, 0012602,        // MOV R2,-(SP); MOV (SP)+,R2
+        0010446,                 // Push the caller's link from R4
+        0063716, 0x0500,         // Add a host-supplied offset to the stacked target
+        0004736,                 // Exchange the stack target with the following PC
         0000204,                 // RTS R4
     };
     write_pair(map, dir, 0x08300, "switch-subroutine", subroutine);
@@ -191,6 +194,13 @@ void write_bank_switch(const std::filesystem::path& dir) {
             0110537, 0x16fe,     // MOVB R5 to command latch mirror
             0013702, 0x1ffe,     // MOV sound reply mirror,R2
             0004737, 0x8300,     // JSR PC,@#0x8300
+            0122727, 0x7f, 0xff, // CMPB #0x7f,#0xff
+            0132705, 0x0f,       // BITB #0x0f,R5
+            0142705, 0xf0,       // BICB #0xf0,R5
+            0105237, 0x0521,     // INCB high byte
+            0105337, 0x0521,     // DECB high byte
+            0105737, 0x0521,     // TSTB high byte
+            0013737, 0x1bfe, 0x0522, // Sample the mirrored cabinet port
             0,
         };
         write_pair(map, dir, 0x10002 + 0x2000 * bank, "switch-bank" + std::to_string(bank), program);

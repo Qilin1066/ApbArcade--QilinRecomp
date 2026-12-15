@@ -49,7 +49,7 @@ expect_failure("${missing_bank}" 0x8200 "missing ROM at 0x6002 (banks 01/3F)")
 expect_failure("${map}" 0x8244 "unsupported System 2 word write at 0x1500 from 0x8244 (banks 00/00)")
 expect_failure("${map}" 0x824a "unsupported System 2 word read at 0x1700 from 0x824A (banks 00/00)")
 expect_failure("${map}" 0x8250 "unsupported System 2 byte write at 0x1801 from 0x8250 (banks 00/00)")
-expect_failure("${map}" 0x8254 "unsupported System 2 word read at 0x1800 from 0x8254 (banks 00/00)")
+expect_failure("${map}" 0x8254 "unsupported System 2 byte write at 0x1601 from 0x825A (banks 00/00)")
 expect_failure("${map}" 0x825a "unsupported System 2 byte write at 0x1601 from 0x825A (banks 00/00)")
 expect_failure("${map}" 0x8200 "computed jump at 0x60AA (banks 01/23) needs a declaration")
 
