@@ -11,7 +11,7 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 ## [Unreleased]
 
-## [0.26.5] - 2026-12-15
+## [0.26.6] - 2026-12-15
 
 - Include the runtime and player-kit fixes integrated on main since the last release candidate.
 
