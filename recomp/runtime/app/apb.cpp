@@ -505,8 +505,8 @@ int main(int argc, char** argv) {
     // (The reason can already be cleared again by a device opening on the
     // worker as the notice is made: then none.)
     auto audio_unavailable = [&] {
-        const std::string why = sound ? sound->unavailable_reason() : std::string();
-        return "Audio device unavailable" + (why.empty() ? std::string() : " (" + why + ")") + "; retrying automatically";
+        const std::string reason = sound ? sound->unavailable_reason() : std::string();
+        return "Audio device unavailable" + (reason.empty() ? std::string() : " (" + reason + ")") + "; retrying automatically";
     };
     if (sound && !sound->ok()) menu.notify(audio_unavailable());
     if (files_moved) menu.notify("Settings and high scores moved to the qilin/apb folder (Game page)");
