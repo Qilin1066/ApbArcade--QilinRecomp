@@ -4,6 +4,7 @@
 #include "crash.hpp"
 #include "path.hpp"
 #include "persistence.hpp"
+#include <utility>
 #include <filesystem>
 #include "text.hpp"
 
@@ -202,6 +203,7 @@ Menu::~Menu() {
 void Menu::set_open(bool open) {
     if (open == open_) return;
     open_ = open;
+    focus_next_ = open;  // (see draw: the window is focused at each visit's first frame)
     if (open && ok_) {
         // Keys and buttons released while the menu was shut never reached ImGui.
         ImGui::GetIO().ClearEventsQueue();
@@ -419,6 +421,10 @@ void Menu::frame(bool away) {
         ImGui::SetNextWindowPos(view->WorkPos);
         ImGui::SetNextWindowSize(view->WorkSize);
         ImGui::SetNextWindowBgAlpha(0.88f);
+        // set_open(false) clears ImGui's focus, and ImGui focuses a window by itself only when it is new or missed
+        // a frame: with no frames between visits the window would open unfocused, and a controller or the keyboard
+        // can't move in it (ToyCommander issue 11). So it is focused at the first frame of every visit.
+        if (std::exchange(focus_next_, false)) ImGui::SetNextWindowFocus();
         ImGui::Begin("Settings", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
         constexpr const char* title = "APB - settings (the game is paused)";
         ImGui::TextUnformatted(title);

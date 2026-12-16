@@ -116,6 +116,7 @@ private:
     Input& input_;
     std::string path_;
     bool ok_ = false, open_ = false, quit_ = false, drawing_ = false;
+    bool focus_next_ = false;  // focus the settings window at the next draw (each visit's first)
     std::uint64_t hint_until_ = 0;          // SDL ticks (ms): the "F1: settings" hint shows until then
     struct Notice {
         std::string text;
