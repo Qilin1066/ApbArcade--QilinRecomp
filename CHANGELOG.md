@@ -11,6 +11,18 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 ## [Unreleased]
 
+## [0.26.7] - 2026-12-16
+
+- Take controller and keyboard input in the settings menu every time it is opened, not only the first time.
+- Put the build's version and platform on the first line of every log and crash report.
+- Keep input recordings in step when the game pauses for the menu or loses focus, report a recording made by another version when it is replayed, and name the file and the problem when a recording can't be loaded.
+- Remember a ROM folder given as a relative path when the game is started from another folder, and start `-Run` with a relative `-RomDir` from the right folder.
+- Find ROM files with upper-case names on Linux, and explain what is wrong with the ROM folder at the prompt and in command-line errors.
+- Keep high-score saves when a write is interrupted, flush them to the drive on macOS, and stop the graphics-failure dialog saying high scores were saved when none were.
+- Write every on-screen notice to `apb.log`, and show why audio is unavailable.
+- Decode the graphics ROMs faster, a whole byte at a time.
+- Give the right Linux save folder in the README when `XDG_DATA_HOME` is set.
+
 ## [0.26.6] - 2026-12-15
 
 - Include the runtime and player-kit fixes integrated on main since the last release candidate.
