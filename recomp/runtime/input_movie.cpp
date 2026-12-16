@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <span>
+#include <system_error>
 
 namespace qilin::movie {
 namespace {
@@ -48,6 +49,7 @@ bool valid(std::span<const std::uint8_t> bytes) {
     return crc(bytes.first(at)) == get(bytes, at, 4);
 }
 }
+std::string_view build_version() noexcept { return QILIN_MOVIE_VERSION; }
 Writer::~Writer() { if (file_) std::fclose(file_); }
 bool Writer::failed(const std::string& message) {
     error_ = message;
@@ -68,7 +70,7 @@ bool Writer::open(const std::string& path, const std::array<std::uint8_t, 512>& 
 #else
     file_ = std::fopen(native_path(path).c_str(), "wbx");
 #endif
-    if (!file_) { error_ = "Cannot create input recording: " + std::string(std::strerror(errno)); return false; }
+    if (!file_) { error_ = path + ": can't create the input recording: " + std::string(std::strerror(errno)); return false; }
     error_.clear(); next_ = 1;
     buffer_.assign({'A','P','B','M','O','V','1',0});
     std::array<char, 32> version{};
@@ -100,11 +102,19 @@ bool Reader::load(const std::string& path) {
     inputs_.clear(); error_.clear(); duration_ = 0; interrupted_ = false;
     version_.clear();
     eeprom_.fill(0);
-    auto fail = [&](const std::string& message) { error_ = message; inputs_.clear(); return false; };
+    // Every error names the file: a replay given on a command line, or by a
+    // script, may not be the one meant.
+    auto fail = [&](const std::string& message) { error_ = path + ": " + message; inputs_.clear(); return false; };
     std::ifstream input(native_path(path), std::ios::binary);
+    if (!input) {
+        std::error_code ec;
+        const bool there = std::filesystem::exists(native_path(path), ec);
+        return fail(there ? "the input recording can't be opened" : "no such input recording");
+    }
     std::vector<std::uint8_t> header(header_size);
     if (!input.read(reinterpret_cast<char*>(header.data()), static_cast<std::streamsize>(header.size())) ||
-        std::memcmp(header.data(), "APBMOV1\0", 8) || !valid(header)) return fail("Invalid or truncated input recording header");
+        std::memcmp(header.data(), "APBMOV1\0", 8) || !valid(header))
+        return fail("not an APB input recording, or its header is damaged or cut short");
     const auto zero = std::find(header.begin() + 8, header.begin() + 40, 0);
     const auto read_header = [&] {
         version_.assign(header.begin() + 8, zero);

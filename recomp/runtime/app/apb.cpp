@@ -46,8 +46,10 @@
 // exception nobody caught leaves a line on stderr first (crash.hpp).
 // What apb says goes to stderr (the launcher's run.log) and, on the
 // desktops, to its own log in the data folder: apb.log, and apb.old.log for
-// the run before (crash.hpp). F9 captures the next pictures with that log
-// and the settings for a bug report (menu.hpp).
+// the run before (crash.hpp). Its first line says which build it is
+// (crash.hpp's build_line), and so does every stop and crash report. F9
+// captures the next pictures with that log and the settings for a bug
+// report (menu.hpp).
 
 #include "command_line.hpp"
 #include "crash.hpp"
@@ -57,6 +59,7 @@
 #include "text.hpp"
 #include "menu.hpp"
 #include "persistence.hpp"
+#include "identify.hpp"
 #include "input_movie.hpp"
 #include "romset.hpp"
 #include "audio_worker.hpp"
@@ -131,8 +134,9 @@ bool parse(int argc, char** argv, Options& o) {
 }
 
 [[noreturn]] void fail(const std::string& message) {
-    app::log("apb: %s", message.c_str());
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "APB", message.c_str(), nullptr);
+    app::log("%s\napb: %s", app::build_line(), message.c_str());
+    const std::string text = message + "\n\n" + app::build_line();   // (a report pasted on its own says which build)
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "APB", text.c_str(), nullptr);
     SDL_Quit();
     std::exit(1);
 }
@@ -163,6 +167,15 @@ std::string short_error(const std::string& error) {
     }
     if (lines > 4) out += app::strf("\n  (and %zu more)", lines - 4);
     return out;
+}
+
+// What's wrong with a ROM folder, for the player: `qilin identify`'s
+// sentence, the launcher's too (identify.hpp: a zip still to unpack, another
+// revision or game, the apb folder inside the one chosen, the files missing
+// or damaged), else the loader's own list.
+std::string rom_problem(const std::string& dir, const std::string& load_error) {
+    const rom::Identity id = rom::identify(qilin::native_path(dir.empty() ? "." : dir));
+    return id.ok || id.message.empty() ? short_error(load_error) : id.message;
 }
 
 // Asks for the ROM folder with the system's folder picker, saying why.
@@ -279,7 +292,8 @@ int main(int argc, char** argv) {
     const CommandLine command_line(argc, argv);
     argc = command_line.count(); argv = command_line.values();
     app::report_crashes();   // a fault or an uncaught exception says what it was (crash.hpp)
-#if !defined(QILIN_IOS)   // (iPadOS: stderr is the data folder's log.txt already, ios.cpp)
+#if !defined(QILIN_IOS)   // (iPadOS: stderr is the data folder's log.txt already, ios.cpp, and main below has said this)
+    std::fprintf(stderr, "%s\n", app::build_line());   // which build this is, before anything else
     app::open_log(qilin::native_path(data_folder()));   // apb.log, and apb.old.log the run before
 #endif
     run_above_background();
@@ -309,11 +323,22 @@ int main(int argc, char** argv) {
 
     // The ROMs: the folder given, else the one used last time, else ask (and
     // ask again while the folder chosen doesn't hold a verified set).
+    // One given on the command line is kept as a whole path: apb.ini's must
+    // still name it when apb is started from another folder (the launcher,
+    // a shortcut, build-apb's -Run).
     std::string rom_dir = options.rom_dir ? options.rom_dir : saved.rom_dir;
+    if (options.rom_dir && !rom_dir.empty()) {
+        std::error_code ec;
+        const auto whole = std::filesystem::absolute(qilin::native_path(rom_dir), ec);
+        if (!ec) rom_dir = qilin::utf8_path(whole.lexically_normal());
+    }
     auto set = rom::RomSet::load(qilin::native_path(rom_dir.empty() ? "." : rom_dir));
-    if (!set && options.rom_dir) fail(set.error());   // given on the command line: say what's wrong with it
+    if (!set && options.rom_dir) {   // given on the command line: say what's wrong with it (every file in the log)
+        app::log("apb: %s", set.error().c_str());
+        fail(rom_dir + ": " + rom_problem(rom_dir, set.error()));
+    }
     std::string why;
-    if (!set) why = rom_dir.empty() ? "Where are your APB ROMs?" : "The ROMs in " + rom_dir + " aren't a complete rev 7 set: " + short_error(set.error());
+    if (!set) why = rom_dir.empty() ? "Where are your APB ROMs?" : rom_dir + "\n\n" + rom_problem(rom_dir, set.error());
     while (!set) {
         const auto folder = pick_rom_folder(why, rom_dir);
         if (!folder) {
@@ -322,7 +347,7 @@ int main(int argc, char** argv) {
         }
         rom_dir = *folder;
         set = rom::RomSet::load(qilin::native_path(rom_dir));
-        if (!set) why = "The ROMs in " + rom_dir + " aren't a complete rev 7 set: " + short_error(set.error());
+        if (!set) why = rom_dir + "\n\n" + rom_problem(rom_dir, set.error());
     }
     if (rom_dir != saved.rom_dir) {
         saved.rom_dir = rom_dir;
@@ -405,7 +430,6 @@ int main(int argc, char** argv) {
     // (persistence.hpp). A replay has its own EEPROM and touches neither.
     std::string restore_error;
     const auto restored = options.replay.empty() ? persist::apply_eeprom_restore(nv, &restore_error) : persist::Restore::none;
-    if (restored == persist::Restore::failed) app::log("apb: %s", restore_error.c_str());
     persist::Eeprom eeprom(nv);
     const auto loaded_eeprom = options.replay.empty() ? eeprom.load(machine.eeprom()) : persist::Eeprom::Loaded::fresh;
     // (Just put back, it is a copy the list had: only what it replaced was new.)
@@ -417,12 +441,16 @@ int main(int argc, char** argv) {
     movie::Writer recording;
     if (!options.replay.empty()) {
         if (!replay.load(options.replay)) fail(replay.error());
+        // Timing fixes between versions can make a replay play out
+        // differently: a recording from another one says so.
+        if (replay.version() != movie::build_version())
+            app::log("apb: %s was recorded by version %s, this is %s: it may play out differently", options.replay.c_str(),
+                     replay.version().empty() ? "(unknown)" : replay.version().c_str(), std::string(movie::build_version()).c_str());
         machine.eeprom() = replay.eeprom();
         replay.apply(0, machine.inputs);
     }
     if (!options.record.empty() && !recording.open(options.record, machine.eeprom(), machine.inputs)) fail(recording.error());
     if (loaded_eeprom == persist::Eeprom::Loaded::backup) app::log("apb: recovered EEPROM from backup");
-    if (loaded_eeprom == persist::Eeprom::Loaded::invalid) app::log("apb: %s", eeprom.error().c_str());
     const sys2::Graphics graphics(*set);
     sys2::Video video(graphics);
     video.profiler = profiler.get();
@@ -474,13 +502,22 @@ int main(int argc, char** argv) {
 #else
     if (input.devices().empty()) menu.notify("No controller found yet (the keyboard works)");
 #endif
-    if (sound && !sound->ok()) menu.notify("Audio device unavailable; retrying automatically");
+    // (The reason can already be cleared again by a device opening on the
+    // worker as the notice is made: then none.)
+    auto audio_unavailable = [&] {
+        const std::string why = sound ? sound->unavailable_reason() : std::string();
+        return "Audio device unavailable" + (why.empty() ? std::string() : " (" + why + ")") + "; retrying automatically";
+    };
+    if (sound && !sound->ok()) menu.notify(audio_unavailable());
     if (files_moved) menu.notify("Settings and high scores moved to the qilin/apb folder (Game page)");
     if (loaded_eeprom == persist::Eeprom::Loaded::backup) menu.notify("Recovered high scores and audits from the EEPROM backup");
     if (loaded_eeprom == persist::Eeprom::Loaded::invalid) menu.notify(eeprom.error());
     if (restored == persist::Restore::done) menu.notify("The earlier high scores were put back (the ones they replaced are in the Game page's list)");
     if (restored == persist::Restore::failed) menu.notify(restore_error);
     if (!options.replay.empty()) menu.notify(replay.interrupted() ? "Replaying validated inputs from an interrupted recording" : "Playing recorded inputs; controller input is ignored");
+    if (!options.replay.empty() && replay.version() != movie::build_version())
+        menu.notify("This recording was made by another version (" + (replay.version().empty() ? std::string("unknown") : replay.version()) +
+                    "); it may play out differently");
     if (recording.active()) menu.notify("Recording this input session");
     auto record_frame = [&](std::uint64_t frame) {
         if (recording.active()) {
@@ -492,7 +529,6 @@ int main(int argc, char** argv) {
     auto report_save_failure = [&] {
         if (save_notice != eeprom.error()) {
             save_notice = eeprom.error();
-            app::log("apb: EEPROM: %s", save_notice.c_str());
             menu.notify("High scores could not be saved: " + save_notice);
         }
     };
@@ -500,10 +536,15 @@ int main(int argc, char** argv) {
     // The graphics device or the window's surface lost: keep the high scores
     // and the recording, and say so, before the program ends.
     gfx::set_fatal_handler([&](const std::string& message) {
-        app::log("apb: %s", message.c_str());   // (the renderer's own line is on stderr only)
-        if (options.replay.empty()) (void)eeprom.save(machine.eeprom());
+        app::log("%s\napb: %s", app::build_line(), message.c_str());   // (the renderer's own line is on stderr only)
+        // (A replay never writes the player's EEPROM, and a save can fail:
+        // say only what was done.)
+        std::string saved_note;
+        if (options.replay.empty())
+            saved_note = eeprom.save(machine.eeprom()) ? "High scores were saved. " : "High scores could not be saved: " + eeprom.error() + ". ";
         if (recording.active()) (void)recording.finish(machine.frames());
-        const std::string text = message + "\n\nHigh scores were saved. Start APB again; if it keeps happening, update the graphics driver.";
+        const std::string text = message + "\n\n" + saved_note + "Start APB again; if it keeps happening, update the graphics driver.\n\n" +
+                                 app::build_line();
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "APB stopped", text.c_str(), window);
     });
 
@@ -610,7 +651,8 @@ int main(int argc, char** argv) {
             }
             const auto state = sound->state();
             if (state != audio_state) {
-                if (state == app::AudioOutput::State::unavailable) menu.notify("Audio device unavailable; retrying automatically");
+                if (state == app::AudioOutput::State::unavailable)
+                    menu.notify(audio_unavailable());
                 else if (audio_state == app::AudioOutput::State::unavailable) menu.notify("Audio device reconnected");
                 audio_state = state;
             }
@@ -677,7 +719,14 @@ int main(int argc, char** argv) {
             if (!input.focused()) SDL_Delay(50);
             else if (!renderer->config().lock_to_display || !renderer->config().vsync) SDL_Delay(16);   // only a locked FIFO waits by itself
             events();
-            if (options.replay.empty()) input.apply(machine.inputs);   // keeps the meters live; the cabinet's controls rest
+            // Keeps the menu's meters live. Into a copy: the board's inputs
+            // change only at vblank (on_vblank), where a recording takes
+            // them, so the frame that resumes runs with the inputs recorded
+            // for it, not with the resting controls this would give.
+            if (options.replay.empty()) {
+                sys2::Inputs resting = machine.inputs;
+                input.apply(resting);
+            }
             paced_from = frame;
             start = SDL_GetTicksNS();
         }
@@ -694,6 +743,7 @@ int main(int argc, char** argv) {
         // rather than racing to catch up.
         if (repeats > 0 && renderer->config().lock_to_display && renderer->config().vsync) {
             std::uint64_t presented_at = 0;
+            const auto presenting_from = SDL_GetTicksNS();
             {
                 profile::Scope measured(profiler.get(), profile::Stage::present);
                 if (renderer->present()) presented_at = SDL_GetTicksNS();
@@ -705,7 +755,17 @@ int main(int argc, char** argv) {
             start = now;   // so the clock takes over smoothly if the lock ends
             paced_from = frame + 1;
             if (!presented_at) {
+                // Nothing reached the display (a swapchain being rebuilt, an
+                // image not released in time, a zero-sized window), so nothing
+                // waited for it either: hold this frame to the board's clock
+                // rather than letting the game race until presenting recovers.
                 lock_frames = -30;
+                const auto due = presenting_from + static_cast<std::uint64_t>(frame_ns);
+                if (now < due) {
+                    profile::Scope measured(profiler.get(), profile::Stage::pacing);
+                    SDL_DelayPrecise(due - now);
+                }
+                start = SDL_GetTicksNS();
                 return;
             }
             // The display must be what paces the game: if presenting doesn't wait
@@ -878,6 +938,7 @@ char* g_args[3];
 
 int main(int argc, char** argv) {
     app::ios::start();
+    std::fprintf(stderr, "%s\n", app::build_line());   // log.txt's first line: which build this is
     g_roms = rom_folder_in_documents();
     if (app::ios::self_test()) app::ios::self_test_display();
     g_program = argc > 0 && argv[0] ? argv[0] : "apb";

@@ -2,9 +2,13 @@
 #include "system2_machine.hpp"
 #include <cstdio>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace qilin::movie {
+// The version a recording made by this build stores (the project's): a
+// replay of one from another version can play out differently.
+[[nodiscard]] std::string_view build_version() noexcept;
 class Reader {
 public:
     bool load(const std::string& path);

@@ -39,6 +39,12 @@ void AudioOutput::open() {
     using_named_ = stream_ && device != SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
     // (A device by name that refuses: the default rather than silence.)
     if (!stream_ && device != SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK) stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
+    if (stream_) {
+        const std::lock_guard lock(reason_mutex_);
+        reason_.clear();
+    } else {
+        set_reason(SDL_GetError());
+    }
     applied_volume_ = 100;
     pacer_.reset();
     started_ = false; ratio_ = chip_ratio; frequency_ppm_ = static_cast<int>(ratio_ * 1000000);
@@ -48,6 +54,7 @@ void AudioOutput::open() {
     retry_at_ = SDL_GetTicks() + 1000;
 }
 void AudioOutput::unavailable() {
+    set_reason(SDL_GetError());   // (what failed just now, on this thread)
     if (using_named_) fallback_ = true;
     using_named_ = false;
     if (stream_) SDL_DestroyAudioStream(stream_);

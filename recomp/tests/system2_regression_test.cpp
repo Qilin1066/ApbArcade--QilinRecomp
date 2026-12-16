@@ -3,6 +3,7 @@
 #include "system2_video.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <cstdio>
 #include <vector>
@@ -43,7 +44,7 @@ bool test_bus() {
     bool passed = check(board.main_read16(0x8000) == 0xff34, "Main ROM reads a populated low byte beside an open high byte");
     passed &= check(board.main_fetch(0x4000) == 0xffff, "Unpopulated ROM bank drives neither lane");
     passed &= check(board.sound_read(0x4000) == 0x56 && board.sound_read(0x4001) == 0xff, "Sound ROM drives only loaded addresses");
-    passed &= check((board.sound_read(0x1840) & 0x08) == 0x08, "Unused active-low IN1 line reads high");
+    passed &= check((board.sound_read(0x1840) & 0x08) == 0, "Unused active-high IN1 bit 3 reads low, as MAME's port 1840");
 
     board.sound_time = 100;
     board.sound_write(0x1850, 0x28);
@@ -158,6 +159,53 @@ bool test_pokey_muted_phase() {
     for (int cycle = 0; cycle < 128; ++cycle)
         if (muted.run(1) != running.run(1))
             return check(false, "A POKEY oscillator keeps its phase with its volume at zero");
+    return passed;
+}
+
+// A silent POKEY run over a long stretch (skipping whole periods of its
+// timers) must end exactly where clock-by-clock steps do: made audible, both
+// play the same samples. Patterns that can't be skipped (a pure tone gated by
+// the 5-bit polynomial) must still come out right.
+bool test_pokey_silent_skip() {
+    struct Pattern {
+        const char* name;
+        std::uint8_t skctl, audctl;
+        std::array<std::uint8_t, 4> audf, audc;
+    };
+    constexpr Pattern patterns[] = {
+        {"APB's idle POKEY", 0x03, 0x78, {0, 0, 0, 0}, {0, 0, 0, 0}},
+        {"64 kHz polynomial channels with filters", 0x03, 0x06, {3, 7, 1, 0}, {0x00, 0x40, 0x80, 0xc0}},
+        {"a fast pure tone beside a 4-bit polynomial", 0x03, 0x40, {19, 2, 5, 9}, {0xa0, 0x00, 0x40, 0xe0}},
+        {"15 kHz 9-bit polynomial channels, joined", 0x03, 0x99, {2, 0, 4, 1}, {0x00, 0x00, 0x60, 0x00}},
+        {"a pure tone gated by the 5-bit polynomial", 0x03, 0x00, {1, 3, 0, 0}, {0x20, 0x20, 0x00, 0x00}},
+        {"two-tone with asynchronous receive", 0x1b, 0x50, {4, 1, 6, 2}, {0x00, 0xa0, 0x00, 0x00}},
+    };
+    bool passed = true;
+    for (const Pattern& pattern : patterns) {
+        PokeySound skipped;
+        PokeySound stepped;
+        for (auto* chip : {&skipped, &stepped}) {
+            chip->write(15, pattern.skctl);
+            chip->write(8, pattern.audctl);
+            for (unsigned c = 0; c < 4; ++c) {
+                chip->write(c * 2, pattern.audf[c]);
+                chip->write(c * 2 + 1, pattern.audc[c]);
+            }
+            chip->write(9, 0);
+        }
+        // Settle, then a stretch long enough to skip over, at an odd length.
+        bool silent = skipped.run(333) == 0 && skipped.run(54321) == 0 && skipped.silent();
+        for (int i = 0; i < 333 + 54321; ++i) stepped.step();
+        // Volumes 1, 2, 4 and 8: the output's level tells every channel's state apart.
+        for (auto* chip : {&skipped, &stepped})
+            for (unsigned c = 0; c < 4; ++c) chip->write(c * 2 + 1, static_cast<std::uint8_t>(pattern.audc[c] | (1u << c)));
+        bool same = true;
+        for (int i = 0; i < 20000 && same; ++i) same = skipped.run(1) == stepped.run(1);
+        if (!silent || !same) {
+            std::fprintf(stderr, "%s: ", pattern.name);
+            passed &= check(false, "A silent POKEY's skipped stretch keeps every channel in phase");
+        }
+    }
     return passed;
 }
 
@@ -304,6 +352,7 @@ int main() {
     passed &= test_pokey_mix();
     passed &= test_pokey_empty_interval();
     passed &= test_pokey_muted_phase();
+    passed &= test_pokey_silent_skip();
     passed &= test_worker_speech();
     passed &= test_sound_timing();
     passed &= test_ym_mixer_timing();

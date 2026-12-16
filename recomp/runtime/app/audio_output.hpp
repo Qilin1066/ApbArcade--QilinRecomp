@@ -86,6 +86,13 @@ public:
     static std::vector<std::string> playback_devices();
     // Snapshot counters without touching the worker-owned SDL stream.
     [[nodiscard]] std::string diagnostics() const;
+    // Why the device was last found unavailable, in SDL's words (SDL keeps
+    // its errors per thread, and the worker meets them): from any thread;
+    // empty once a device opens.
+    [[nodiscard]] std::string unavailable_reason() const {
+        const std::lock_guard lock(reason_mutex_);
+        return reason_;
+    }
 private:
     void open();
     void unavailable();
@@ -97,6 +104,12 @@ private:
     std::atomic<int> volume_{100};
     std::mutex device_mutex_;
     std::string device_;   // (device_mutex_)
+    mutable std::mutex reason_mutex_;
+    std::string reason_;   // (reason_mutex_)
+    void set_reason(const char* why) {
+        const std::lock_guard lock(reason_mutex_);
+        reason_ = why && *why ? why : "no reason given";
+    }
     int applied_volume_ = 100;   // a new stream starts at full
     Uint64 retry_at_ = 0;
     SDL_AudioStream* stream_ = nullptr;

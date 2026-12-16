@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 
 namespace qilin::sys2 {
 
@@ -76,6 +77,7 @@ double gain(std::uint8_t latch, int first, std::initializer_list<double> resisto
 PokeySound::PokeySound() { (void)polys(); }
 
 void PokeySound::write(unsigned reg, std::uint8_t value) {
+    skip_cooldown_ = 0;   // a new pattern: skip_silent may find a period again
     reg &= 15;
     switch (reg) {
     case 0: case 2: case 4: case 6: ch_[reg >> 1].audf = value; break;
@@ -111,14 +113,19 @@ void PokeySound::write(unsigned reg, std::uint8_t value) {
     }
 }
 
+template <bool Tracked>
 void PokeySound::process(int c) {
     const Polys& p = polys();
     Channel& ch = ch_[c];
+    if constexpr (Tracked) ++events_[static_cast<std::size_t>(c)];
     if ((ch.audc & NOTPOLY5) || p.p5[p5_]) {
         if (ch.audc & PURE) ch.output ^= 1;
         else if (ch.audc & POLY4) ch.output = p.p4[p4_];
         else if (audctl_ & POLY9) ch.output = p.p9[p9_];
         else ch.output = p.p17[p17_];
+        // A polynomial sample sets the output whatever it was before.
+        if constexpr (Tracked)
+            if (!(ch.audc & PURE)) known_output_[static_cast<std::size_t>(c)] = true;
         dirty_ = true;
     }
 }
@@ -126,7 +133,10 @@ void PokeySound::process(int c) {
 // pokey_device::step_one_clock, less the serial port, pots and keyboard,
 // which System 2 doesn't use for sound. Its serial input is idle, so
 // asynchronous receive mode holds channels 3 and 4 in reset.
-void PokeySound::step() {
+void PokeySound::step() { step_impl<false>(); }
+
+template <bool Tracked>
+void PokeySound::step_impl() {
     const bool async_reset = (skctl_ & SK_ASYNC) != 0;
     if (skctl_ & SK_RESET) {
         if (++p4_ == 0x0000f) p4_ = 0;
@@ -157,17 +167,19 @@ void PokeySound::step() {
     if (ch_[2].check_borrow()) {
         if (audctl_ & CH34_JOINED) ch_[3].inc(1);
         else ch_[2].reset();
-        process(2);
+        process<Tracked>(2);
         if (audctl_ & CH1_FILTER) ch_[0].filter_sample = ch_[0].output;
         else ch_[0].filter_sample = 1;
+        if constexpr (Tracked) known_filter_[0] = !(audctl_ & CH1_FILTER) || known_output_[0];
         dirty_ = true;
     }
     if (ch_[3].check_borrow()) {
         if (audctl_ & CH34_JOINED) ch_[2].reset();
         ch_[3].reset();
-        process(3);
+        process<Tracked>(3);
         if (audctl_ & CH2_FILTER) ch_[1].filter_sample = ch_[1].output;
         else ch_[1].filter_sample = 1;
+        if constexpr (Tracked) known_filter_[1] = !(audctl_ & CH2_FILTER) || known_output_[1];
         dirty_ = true;
     }
     if ((skctl_ & SK_TWOTONE) && ch_[1].borrow == 1) {
@@ -185,12 +197,12 @@ void PokeySound::step() {
                 dirty_ = true;
             }
         }
-        process(0);
+        process<Tracked>(0);
     }
     if (ch_[1].check_borrow()) {
         if (audctl_ & CH12_JOINED) ch_[0].reset();
         ch_[1].reset();
-        process(1);
+        process<Tracked>(1);
     }
     if (dirty_) {
         unsigned sum = 0;
@@ -201,8 +213,26 @@ void PokeySound::step() {
     }
 }
 
+bool PokeySound::silent() const noexcept {
+    return std::ranges::all_of(ch_, [](const Channel& c) { return (c.audc & VOLUME_MASK) == 0; });
+}
+
 std::uint64_t PokeySound::run(int n) {
     if (n <= 0) return 0;
+    // skip_silent pays for finding the period and a short tail of steps, so
+    // it is tried only on a long enough stretch.
+    constexpr std::int32_t skip_min = 512, cooldown = 1 << 16;
+    if ((skctl_ & SK_RESET) && silent()) {
+        if (skip_cooldown_ > 0) skip_cooldown_ = std::max(0, skip_cooldown_ - n);
+        else if (n >= skip_min) {
+            if (skip_silent(n)) return 0;
+            skip_cooldown_ = cooldown;
+        }
+    }
+    return run_steps(n);
+}
+
+std::uint64_t PokeySound::run_steps(int n) {
     constexpr std::uint32_t gain = 32767 / 11 / 4;   // POKEY_DEFAULT_GAIN
     auto level = [&] { return std::min(out_ * gain, 32767u); };
     std::uint64_t sum = 0;
@@ -246,6 +276,83 @@ std::uint64_t PokeySound::run(int n) {
         --n;
     }
     return sum;
+}
+
+// The channels' counters and borrows, and the base clock's divider if a
+// channel counts at 64 or 15 kHz: everything that decides when the channels
+// borrow. The polynomial counters, the other divider, the outputs and the
+// filter samples follow from them and never feed back.
+bool PokeySound::same_timers(const PokeySound& other) const noexcept {
+    for (std::size_t c = 0; c < ch_.size(); ++c)
+        if (ch_[c].counter != other.ch_[c].counter || ch_[c].borrow != other.ch_[c].borrow) return false;
+    const bool async = (skctl_ & SK_ASYNC) != 0;
+    const bool divided = !(audctl_ & CH1_HICLK) || !(audctl_ & CH12_JOINED) ||
+                         (!async && (!(audctl_ & CH3_HICLK) || !(audctl_ & CH34_JOINED)));
+    const int base = (audctl_ & CLK_15KHZ) ? CLK_114 : CLK_28;
+    return !divided || clock_cnt_[base] == other.clock_cnt_[base];
+}
+
+// A silent POKEY's n clocks, exactly as n steps would leave it, without
+// stepping most of them. APB keeps its POKEYs silent most of the time with
+// every register 0 and AUDCTL 0x78 (two 16-bit channels at 1.79 MHz,
+// borrowing every few clocks), which costs a step per clock to follow; MAME
+// runs them all the same, so a channel made audible later must start in the
+// phase it would have reached.
+//
+// With the registers fixed the timers repeat with some period P, found by
+// stepping a copy until its timers come back to where they started. Whole
+// periods are then skipped: the timers end as they began, the polynomial
+// counters and dividers move on by the clocks skipped. A channel's output is
+// set by its events (process): a polynomial sample replaces it, a pure tone
+// toggles it. Toggles over the skipped periods are counted (always taken
+// without the 5-bit polynomial's gate; with it the count isn't kept, and the
+// POKEY is stepped instead). The rest are left for a tail of real steps
+// to set again; the skip stands only if every output and filter sample was
+// set during the tail, or had no event to change it. Otherwise the POKEY
+// goes back to where it was and is stepped clock by clock.
+bool PokeySound::skip_silent(int n) {
+    constexpr int max_period = 4096, min_tail = 128;
+    PokeySound probe = *this;
+    probe.events_ = {};
+    int period = 0;
+    const int limit = std::min(max_period, n / 4);
+    for (int i = 1; i <= limit; ++i) {
+        probe.step_impl<true>();
+        if (probe.same_timers(*this)) {
+            period = i;
+            break;
+        }
+    }
+    const int tail = std::max(4 * period, min_tail);
+    if (period == 0 || n - tail < period) return false;
+    for (std::size_t c = 0; c < ch_.size(); ++c)
+        if (probe.events_[c] && (ch_[c].audc & PURE) && !(ch_[c].audc & NOTPOLY5)) return false;
+
+    const PokeySound saved = *this;
+    const int periods = (n - tail) / period;
+    const int skipped = periods * period;
+    const auto q = static_cast<std::uint32_t>(skipped);
+    p4_ = (p4_ + q) % 0x0f;
+    p5_ = (p5_ + q) % 0x1f;
+    p9_ = (p9_ + q) % 0x1ff;
+    p17_ = (p17_ + q) % 0x1ffff;
+    // Where the base clock's divider matters it is part of the period (P is
+    // a multiple of it), so this leaves it as it was.
+    clock_cnt_[CLK_28] = (clock_cnt_[CLK_28] + skipped) % DIV_64;
+    clock_cnt_[CLK_114] = (clock_cnt_[CLK_114] + skipped) % DIV_15;
+    for (std::size_t c = 0; c < ch_.size(); ++c) {
+        const std::int32_t events = probe.events_[c];
+        if ((ch_[c].audc & PURE) && (periods & events & 1)) ch_[c].output ^= 1;
+        known_output_[c] = events == 0 || (ch_[c].audc & PURE);
+    }
+    known_filter_[0] = probe.events_[2] == 0;
+    known_filter_[1] = probe.events_[3] == 0;
+    events_ = {};   // (the tail's own count, unused: cleared so it never grows past int32 over a long run)
+    for (int left = n - skipped; left > 0; --left) step_impl<true>();
+    if (std::ranges::all_of(known_output_, std::identity{}) && std::ranges::all_of(known_filter_, std::identity{}))
+        return true;
+    *this = saved;
+    return false;
 }
 
 // ---- The board's sound ------------------------------------------------------
@@ -329,13 +436,26 @@ void Audio::mix_ready(std::int64_t sound_time) {
 }
 
 void Audio::render_until(std::int64_t sound_time) {
+    // Registers change only between calls: a POKEY silent now adds nothing
+    // to any sample before sound_time, so it runs the stretch in one go
+    // (which lets it skip, see PokeySound::skip_silent).
+    std::array<bool, 2> audible{};
+    for (std::size_t i = 0; i < pokey_.size(); ++i) {
+        audible[i] = !pokey_[i].silent();
+        if (audible[i]) continue;
+        for (auto left = sound_time - time_; left > 0;) {
+            const auto n = static_cast<int>(std::min<std::int64_t>(left, std::int64_t{1} << 24));
+            (void)pokey_[i].run(n);
+            left -= n;
+        }
+    }
     while (time_ < sound_time) {
         const auto into = static_cast<int>(time_ % cycles_per_sample);
         const auto n = static_cast<int>(std::min<std::int64_t>(cycles_per_sample - into, sound_time - time_));
         // A volume-latch write can split a sample. Each interval keeps the
         // gain that was live while the POKEYs generated it.
-        pokey_sum_[0] += static_cast<double>(pokey_[0].run(n)) * pokey_gain_;
-        pokey_sum_[1] += static_cast<double>(pokey_[1].run(n)) * pokey_gain_;
+        for (std::size_t i = 0; i < pokey_.size(); ++i)
+            if (audible[i]) pokey_sum_[i] += static_cast<double>(pokey_[i].run(n)) * pokey_gain_;
         ym_gain_sum_ += n * ym_gain_;
         speech_gain_sum_ += n * speech_gain_;
         time_ += n;

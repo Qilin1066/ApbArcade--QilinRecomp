@@ -106,6 +106,8 @@ if (-not $RomDir -and $onWindows) {
 }
 if (-not $RomDir) { $RomDir = Read-Host "The folder with your APB ROMs" }
 if (-not (Test-Path -LiteralPath $RomDir -PathType Container)) { throw "no such folder: $RomDir (choose another with -RomDir <folder>)" }
+# A whole path: -Run starts the game in its own folder, where a relative one would name another.
+$RomDir = (Resolve-Path -LiteralPath $RomDir).ProviderPath
 
 $build = Join-Path $root "build-apb"
 $gen = (Join-Path $root "gen") -replace '\\', '/'

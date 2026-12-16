@@ -69,7 +69,7 @@ public:
     // The EEPROM's file, for the Game page's list of earlier high scores
     // (persistence.hpp); empty (a replay): no list.
     std::string eeprom_path;
-    // A line shown in the window's corner for a few seconds (a controller coming or going).
+    // A line shown in the window's corner for a few seconds (a controller coming or going), and in the log.
     void notify(std::string text);
 
     // The window to full screen (borderless, on its display) or back.

@@ -1,5 +1,7 @@
 #include "system2_speech.hpp"
 
+#include <stdexcept>
+
 namespace qilin::sys2 {
 
 Speech::Speech() : tms5220_core(VARIANT_5220C) {
@@ -78,11 +80,14 @@ bool Speech::not_ready(std::int64_t at) {
 }
 
 void Speech::set_divider(int divider, std::int64_t at) {
-    if (divider != 3 && divider != 4) return;  // the board's two clock settings
+    // switch_w makes only the board's two settings: 20 MHz / 4 / (16 - 12 or 13) / 2.
+    if (divider != 3 && divider != 4) throw std::invalid_argument("the speech chip's clock divider must be 3 or 4");
     advance(at);
     const int cycles = 4 * divider;   // 20 MHz / 4 / divider / 2 against 10 MHz
     if (!mame_samples_due && next_sample_ > now_ && cycles != cycles_per_clock_) {
-        // The rate changes partway through the current sample period.
+        // The rate changes partway through the current sample period: the
+        // chip's clocks still due in it come at the new rate (MAME instead
+        // moves its stream to the new rate's grid at its next update).
         const auto remaining = next_sample_ - now_;
         next_sample_ = now_ + (remaining * cycles + cycles_per_clock_ - 1) / cycles_per_clock_;
     }

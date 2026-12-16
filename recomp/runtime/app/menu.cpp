@@ -330,6 +330,9 @@ void Menu::handle(const SDL_Event& e) {
 }
 
 void Menu::notify(std::string text) {
+    // Gone from the window in five seconds; kept in the log (apb.log) for
+    // a bug report: a recovered EEPROM, an audio outage, a controller lost.
+    app::log("apb: %s", text.c_str());
     notices_.push_back({std::move(text), SDL_GetTicks() + 5000});
     if (notices_.size() > 4) notices_.erase(notices_.begin());
 }
@@ -518,7 +521,7 @@ void Menu::finish_capture(bool exiting) {
 #else
     tar.add_file(name + "/apb.log", folder / "apb.log");   // (crash.hpp's open_log)
 #endif
-    std::string info = std::string("APB QilinRecomp ") + QILIN_APP_VERSION + "\n";
+    std::string info = std::string(build_line()) + "\n";
     info += "graphics device: " + renderer_.device_name() + "\n";
     const gfx::Config& c = renderer_.config();
     info += strf("internal resolution: 1x (%u x %u, the board's own)\n", static_cast<unsigned>(c.width), static_cast<unsigned>(c.height));
@@ -894,59 +897,62 @@ void Menu::display_tab() {
     ImGui::SeparatorText("Picture");
     bool changed = false;
     if (ImGui::Checkbox("Original", &original_display_)) apply();
+    // Original only stands in for the picture's size and look: the rest of
+    // the page (vsync, the refresh rate, "Look at the picture", the device)
+    // stays available while comparing.
     if (original_display_) {
         ImGui::TextWrapped("Untick Original to use your display settings.");
-        return;
-    }
-    int scaling = static_cast<int>(d.scaling);
-    bool scaling_changed = ImGui::RadioButton("Whole multiples (sharpest)", &scaling, static_cast<int>(gfx::Scaling::integer));
-    beside(radio_width("Fit"));
-    scaling_changed |= ImGui::RadioButton("Fit", &scaling, static_cast<int>(gfx::Scaling::fit));
-    beside(radio_width("Fill the window"));
-    scaling_changed |= ImGui::RadioButton("Fill the window", &scaling, static_cast<int>(gfx::Scaling::stretch));
-    if (scaling_changed) d.scaling = static_cast<gfx::Scaling>(scaling);
-    changed |= scaling_changed;
-    {
-        // The cabinet's raster, upright: 384 x 512, a 3:4 picture. Wider
-        // screens show it pillarboxed: the game keeps its map current only 8 to
-        // 16 pixels past the screen's edges, so there is no more to show.
-        ImGui::BeginDisabled();
-        if (ImGui::BeginCombo(labelled("Aspect ratio"), "3:4 upright (the cabinet's)")) ImGui::EndCombo();
-        ImGui::EndDisabled();
-        beside(ImGui::CalcTextSize("(an arcade raster: black at the sides on a wide screen)").x);
-        ImGui::TextDisabled("(an arcade raster: black at the sides on a wide screen)");
-    }
-    int effect = static_cast<int>(d.effect);
-    bool effect_changed = ImGui::RadioButton("Plain", &effect, static_cast<int>(gfx::Effect::none));
-    beside(radio_width("Smoothed pixel art"));
-    effect_changed |= ImGui::RadioButton("Smoothed pixel art", &effect, static_cast<int>(gfx::Effect::pixel_art));
-    beside(radio_width("CRT television"));
-    effect_changed |= ImGui::RadioButton("CRT television", &effect, static_cast<int>(gfx::Effect::crt));
-    if (effect_changed) d.effect = static_cast<gfx::Effect>(effect);
-    changed |= effect_changed;
-    if (d.effect == gfx::Effect::none) {
-        // Sharp bilinear takes the place the sister recomps give FSR and SMAA:
-        // made for pixel art, it keeps every pixel square and crisp at any scale.
-        changed |= ImGui::Checkbox("Sharp bilinear", &d.smooth);
-        const char* note = d.scaling == gfx::Scaling::integer ? "(whole multiples are already exact)"
-                           : d.smooth                          ? "(even, crisp pixels at any size: only their edges are blended)"
-                                                               : "(off: nearest pixel; some columns come out wider than others)";
-        beside(ImGui::CalcTextSize(note).x);
-        ImGui::TextDisabled("%s", note);
-    } else if (d.effect == gfx::Effect::pixel_art) {
-        ImGui::TextDisabled("Edges between colours are drawn as lines instead of steps. Sharpest at Whole multiples.");
     } else {
-        int scan = static_cast<int>(std::lround(d.scanlines * 100)), mask = static_cast<int>(std::lround(d.mask * 100));
-        if (ImGui::SliderInt(labelled("Scanlines"), &scan, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp)) {
-            d.scanlines = static_cast<float>(scan) / 100.0f;
-            changed = true;
+        int scaling = static_cast<int>(d.scaling);
+        bool scaling_changed = ImGui::RadioButton("Whole multiples (sharpest)", &scaling, static_cast<int>(gfx::Scaling::integer));
+        beside(radio_width("Fit"));
+        scaling_changed |= ImGui::RadioButton("Fit", &scaling, static_cast<int>(gfx::Scaling::fit));
+        beside(radio_width("Fill the window"));
+        scaling_changed |= ImGui::RadioButton("Fill the window", &scaling, static_cast<int>(gfx::Scaling::stretch));
+        if (scaling_changed) d.scaling = static_cast<gfx::Scaling>(scaling);
+        changed |= scaling_changed;
+        {
+            // The cabinet's raster, upright: 384 x 512, a 3:4 picture. Wider
+            // screens show it pillarboxed: the game keeps its map current only 8 to
+            // 16 pixels past the screen's edges, so there is no more to show.
+            ImGui::BeginDisabled();
+            if (ImGui::BeginCombo(labelled("Aspect ratio"), "3:4 upright (the cabinet's)")) ImGui::EndCombo();
+            ImGui::EndDisabled();
+            beside(ImGui::CalcTextSize("(an arcade raster: black at the sides on a wide screen)").x);
+            ImGui::TextDisabled("(an arcade raster: black at the sides on a wide screen)");
         }
-        if (ImGui::SliderInt(labelled("Phosphor stripes"), &mask, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp)) {
-            d.mask = static_cast<float>(mask) / 100.0f;
-            changed = true;
+        int effect = static_cast<int>(d.effect);
+        bool effect_changed = ImGui::RadioButton("Plain", &effect, static_cast<int>(gfx::Effect::none));
+        beside(radio_width("Smoothed pixel art"));
+        effect_changed |= ImGui::RadioButton("Smoothed pixel art", &effect, static_cast<int>(gfx::Effect::pixel_art));
+        beside(radio_width("CRT television"));
+        effect_changed |= ImGui::RadioButton("CRT television", &effect, static_cast<int>(gfx::Effect::crt));
+        if (effect_changed) d.effect = static_cast<gfx::Effect>(effect);
+        changed |= effect_changed;
+        if (d.effect == gfx::Effect::none) {
+            // Sharp bilinear takes the place the sister recomps give FSR and SMAA:
+            // made for pixel art, it keeps every pixel square and crisp at any scale.
+            changed |= ImGui::Checkbox("Sharp bilinear", &d.smooth);
+            const char* note = d.scaling == gfx::Scaling::integer ? "(whole multiples are already exact)"
+                               : d.smooth                          ? "(even, crisp pixels at any size: only their edges are blended)"
+                                                                   : "(off: nearest pixel; some columns come out wider than others)";
+            beside(ImGui::CalcTextSize(note).x);
+            ImGui::TextDisabled("%s", note);
+        } else if (d.effect == gfx::Effect::pixel_art) {
+            ImGui::TextDisabled("Edges between colours are drawn as lines instead of steps. Sharpest at Whole multiples.");
+        } else {
+            int scan = static_cast<int>(std::lround(d.scanlines * 100)), mask = static_cast<int>(std::lround(d.mask * 100));
+            if (ImGui::SliderInt(labelled("Scanlines"), &scan, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp)) {
+                d.scanlines = static_cast<float>(scan) / 100.0f;
+                changed = true;
+            }
+            if (ImGui::SliderInt(labelled("Phosphor stripes"), &mask, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp)) {
+                d.mask = static_cast<float>(mask) / 100.0f;
+                changed = true;
+            }
+            ImGui::TextDisabled("APB's monitor stood upright, so its scanlines run down the screen. They show best at Whole "
+                                "multiples, or a large window: they fade out below about two screen pixels per line.");
         }
-        ImGui::TextDisabled("APB's monitor stood upright, so its scanlines run down the screen. They show best at Whole "
-                            "multiples, or a large window: they fade out below about two screen pixels per line.");
     }
     changed |= ImGui::Checkbox("Vsync (off: the lowest latency, may tear)", &d.vsync);
     if (no_vsync) ImGui::TextDisabled("Off for this run: apb was started with --no-vsync.");

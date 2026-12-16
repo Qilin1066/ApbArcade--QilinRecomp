@@ -9,6 +9,10 @@
 // leaves one too. log() writes a line to it as well as to stderr, and so do
 // the crash lines (from Toy Commander's, after Punch-Out's and Ridge Racer
 // 7's). The iPad keeps its log.txt (ios.cpp), where stderr goes there.
+//
+// Which build wrote it: the log's first line, and the line before every
+// crash or stop report, is build_line(), in the form every Qilin recomp's
+// log starts with: "APB QilinRecomp 0.26.6 (Windows x86-64)".
 #pragma once
 
 #include <cstdio>
@@ -19,9 +23,14 @@ namespace qilin::app {
 // one-shot handlers for SIGSEGV, SIGBUS, SIGILL and SIGFPE; and std::terminate's.
 void report_crashes();
 
+// "APB QilinRecomp <version> (<OS> <arch>)": the CMake project's VERSION,
+// compiled into this library (the player kit's too), and the platform.
+const char* build_line();
+
 // Opens <folder>/apb.log, unbuffered and until the process ends (a crash
-// loses none of it); the one there before becomes apb.old.log. False, with
-// a line on stderr, if it can't be written: the log is then stderr alone.
+// loses none of it), build_line() its first line; the one there before
+// becomes apb.old.log. False, with a line on stderr, if it can't be
+// written: the log is then stderr alone.
 bool open_log(const std::filesystem::path& folder);
 // The log file, or null (not opened; the iPad).
 std::FILE* log_file();

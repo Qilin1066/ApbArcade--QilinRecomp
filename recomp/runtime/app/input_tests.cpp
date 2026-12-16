@@ -832,11 +832,13 @@ int main(int argc, char** argv) {
     {
         app::AudioOutput output;   // no audio subsystem yet: an initial outage
         CHECK(!output.ok());
+        CHECK(!output.unavailable_reason().empty());   // (SDL's words, for the notice and the log)
         CHECK(SDL_InitSubSystem(SDL_INIT_AUDIO));
         output.request_reopen();
         const std::array<std::int16_t, 1864> pcm{};
         for (int i = 0; i < 20; ++i) CHECK(output.push(pcm));
         CHECK(output.state() == app::AudioOutput::State::playing);
+        CHECK(output.unavailable_reason().empty());
         CHECK(output.pause());
         CHECK(output.state() == app::AudioOutput::State::buffering);
         output.request_reopen();   // the same path as a device reconnect event

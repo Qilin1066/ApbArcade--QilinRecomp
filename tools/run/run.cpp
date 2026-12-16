@@ -189,6 +189,9 @@ int main(int argc, char** argv) {
         frames = frames_specified ? std::min(frames, replay.duration()) : replay.duration();
         machine.on_vblank = [&](std::uint64_t frame) { replay.apply(frame, machine.inputs); };
         if (replay.interrupted()) std::fprintf(stderr, "Recording interrupted; replaying validated input prefix\n");
+        if (replay.version() != movie::build_version())   // (frame hashes from another version's run can differ)
+            std::fprintf(stderr, "Recorded by version %s, this is %s: the replay may play out differently\n",
+                         replay.version().empty() ? "(unknown)" : replay.version().c_str(), std::string(movie::build_version()).c_str());
     }
     if (!record_path.empty()) {
         if (!recording.open(record_path, machine.eeprom(), machine.inputs)) { std::fprintf(stderr, "%s\n", recording.error().c_str()); return 1; }

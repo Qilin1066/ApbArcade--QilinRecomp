@@ -322,8 +322,8 @@ std::uint8_t Machine::sound_read_chips(std::uint16_t address) {
     case 0: return mame ? mame->pokey_read(0, r & 15) : pokey_[0].read(r, inputs.dsw0, sound_time);
     case 1: return inputs.leta[r & 3];
     case 3: return mame ? mame->pokey_read(1, r & 15) : pokey_[1].read(r, inputs.dsw1, sound_time);
-    case 4:   // IN1
-        return static_cast<std::uint8_t>((inputs.in1 & 0xf0) | 0x08 | (soundlatch_.pending ? 0x01 : 0) | (mainlatch_.pending ? 0x02 : 0) |
+    case 4:   // IN1. Bit 3 is unused and active high in atarisy2.cpp's port 1840: it reads 0.
+        return static_cast<std::uint8_t>((inputs.in1 & 0xf0) | (soundlatch_.pending ? 0x01 : 0) | (mainlatch_.pending ? 0x02 : 0) |
                                          (speech_.not_ready(mame ? mame->speech_time() : main_cycles_at(sound_time)) ? 0x04 : 0));
     case 5:   // YM2151: the odd port reports status, the even port reads high
         if (!(r & 1)) return 0xff;

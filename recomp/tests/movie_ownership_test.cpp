@@ -44,6 +44,10 @@ void test_movies() {
     CHECK(reader.version().empty() && reader.duration() == 0 && !reader.interrupted());
     CHECK((reader.eeprom() == std::array<std::uint8_t, 512>{}));
     CHECK(!reader.load((dir / "missing.qir").string()) && reader.version().empty());
+    CHECK(reader.error().find("missing.qir: no such input recording") != std::string::npos);
+    { std::ofstream(dir / "not-a-movie.qir", std::ios::binary) << "not a recording"; }
+    CHECK(!reader.load((dir / "not-a-movie.qir").string()) && reader.error().find("not-a-movie.qir: not an APB input recording") != std::string::npos);
+    CHECK(reader.load(path) && reader.version() == qilin::movie::build_version());
     const auto order = (dir / "order.qir").string();
     { qilin::movie::Writer writer; CHECK(writer.open(order, eeprom, initial)); CHECK(!writer.frame(2, chosen)); }
     CHECK(reader.load(order) && reader.interrupted());

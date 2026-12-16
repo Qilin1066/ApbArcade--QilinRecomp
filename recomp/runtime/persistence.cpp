@@ -43,6 +43,28 @@ Publication publish_file(const std::filesystem::path& requested, const std::func
                          bool overwrite, std::string* error);
 
 #ifndef _WIN32
+// fsync, again if a signal interrupted it (EINTR is no failure of the
+// file). macOS's fsync leaves the data in the drive's cache, where a power
+// cut loses it after the rename: F_FULLFSYNC flushes it (fsync where the
+// file system can't), as the captures are synced (capture.cpp).
+bool sync_descriptor(int fd, bool full) {
+    int result;
+#if defined(__APPLE__) && defined(F_FULLFSYNC)
+    if (full) {
+        do {
+            result = fcntl(fd, F_FULLFSYNC);
+        } while (result == -1 && errno == EINTR);
+        if (result == 0) return true;
+    }
+#else
+    (void)full;
+#endif
+    do {
+        result = fsync(fd);
+    } while (result == -1 && errno == EINTR);
+    return result == 0;
+}
+
 bool publish_new(const std::filesystem::path& source, const std::filesystem::path& destination) {
 #if defined(__linux__) && defined(SYS_renameat2)
     constexpr unsigned rename_noreplace = 1;
@@ -217,7 +239,7 @@ Publication publish_file(const std::filesystem::path& requested, const std::func
 #ifdef _WIN32
     if (ok) ok = _commit(_fileno(file)) == 0;
 #else
-    if (ok) ok = fsync(fileno(file)) == 0;
+    if (ok) ok = sync_descriptor(fileno(file), true);
 #endif
     if (std::fclose(file) != 0) ok = false;
     bool exists = false;
@@ -236,7 +258,7 @@ Publication publish_file(const std::filesystem::path& requested, const std::func
         if (ok) {
             const auto parent = destination.has_parent_path() ? destination.parent_path() : std::filesystem::path(".");
             const int directory = open(parent.c_str(), O_RDONLY | O_DIRECTORY);
-            if (directory >= 0) { (void)fsync(directory); close(directory); }
+            if (directory >= 0) { (void)sync_descriptor(directory, false); close(directory); }
         }
 #endif
     }

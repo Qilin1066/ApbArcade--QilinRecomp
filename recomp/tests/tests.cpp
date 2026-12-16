@@ -98,6 +98,17 @@ void test_rom_set() {
     }
     const auto set = rom::RomSet::load(empty);
     CHECK(!set && set.error().find("0 of 36") != std::string::npos);
+
+    // A file named in upper case counts as the one of that name (on Linux
+    // too, where the file system tells them apart): here, too short.
+    const auto upper = std::filesystem::temp_directory_path() / "qilin-tests-upper-case-roms";
+    std::filesystem::remove_all(upper);
+    std::filesystem::create_directories(upper);
+    { std::ofstream(upper / "136051-2126.7L", std::ios::binary) << "abc"; }
+    const auto checks = rom::verify(upper);
+    CHECK(checks[0].file->name == "136051-2126.7l" && checks[0].status == rom::FileCheck::Status::wrong_size && checks[0].actual_size == 3);
+    CHECK(checks[1].status == rom::FileCheck::Status::missing);
+    std::filesystem::remove_all(upper);
 }
 
 void test_memory_map() {

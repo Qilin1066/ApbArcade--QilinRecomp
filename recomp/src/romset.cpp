@@ -4,6 +4,8 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <map>
+#include <system_error>
 
 namespace qilin::rom {
 namespace {
@@ -76,6 +78,38 @@ std::optional<std::vector<std::uint8_t>> read_file(const std::filesystem::path& 
     return bytes;
 }
 
+// A folder's ROM files by MAME's names. MAME's are lower case; a set
+// unpacked by some tools or copied from elsewhere can have them in upper
+// case (136051-2126.7L), which Linux's file systems tell apart: there such a
+// file counts as the one of that name (Windows and macOS find it anyway).
+// The folder is listed once, and only if a name isn't found as it is.
+class Folder {
+public:
+    explicit Folder(const std::filesystem::path& dir) : dir_(dir) {}
+    std::filesystem::path find(std::string_view name) {
+        std::filesystem::path exact = dir_ / name;
+        std::error_code ec;
+        if (std::filesystem::exists(exact, ec)) return exact;
+        if (!listed_) {
+            listed_ = true;
+            for (std::filesystem::directory_iterator it(dir_, ec), end; !ec && it != end; it.increment(ec))
+                names_.emplace(lower(utf8_path(it->path().filename())), it->path());
+        }
+        const auto it = names_.find(lower(std::string(name)));
+        return it != names_.end() ? it->second : exact;
+    }
+
+private:
+    static std::string lower(std::string s) {
+        for (char& c : s)
+            if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        return s;
+    }
+    std::filesystem::path dir_;
+    bool listed_ = false;
+    std::map<std::string, std::filesystem::path> names_;
+};
+
 FileCheck check(const File& file, const std::optional<std::vector<std::uint8_t>>& bytes) {
     if (!bytes) {
         return {&file, FileCheck::Status::missing};
@@ -116,8 +150,9 @@ std::vector<FileCheck> verify(const std::filesystem::path& dir) {
 
 std::vector<FileCheck> verify(const std::filesystem::path& dir, std::span<const File> list) {
     std::vector<FileCheck> result;
+    Folder folder(dir);
     for (const auto& file : list) {
-        result.push_back(check(file, read_file(dir / file.name)));
+        result.push_back(check(file, read_file(folder.find(file.name))));
     }
     return result;
 }
@@ -130,8 +165,9 @@ std::expected<RomSet, std::string> RomSet::load(const std::filesystem::path& dir
     }
     std::string problems;
     unsigned matched = 0;
+    Folder folder(dir);
     for (const auto& file : files) {
-        const auto bytes = read_file(dir / file.name);
+        const auto bytes = read_file(folder.find(file.name));
         const auto result = check(file, bytes);
         if (result.status != FileCheck::Status::ok) {
             problems += "\n  " + describe(result);

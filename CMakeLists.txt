@@ -179,6 +179,10 @@ add_test(NAME qilin_identify_unicode COMMAND "${CMAKE_COMMAND}"
     "-DQILIN=$<TARGET_FILE:qilin>"
     "-DOUT=${CMAKE_CURRENT_BINARY_DIR}/identify-unicode/$<CONFIG>"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/check/identify_unicode.cmake")
+# `qilin lift --service-interval` takes a whole number or nothing: "64x" is
+# the usage, before any ROM is looked for (it was read as 64).
+add_test(NAME qilin_lift_service_interval_whole COMMAND qilin lift no-such-roms --service-interval 64x --out no-such-out)
+set_tests_properties(qilin_lift_service_interval_whole PROPERTIES PASS_REGULAR_EXPRESSION "usage: qilin --version")
 
 # The build script parses, on every machine with PowerShell: a syntax error
 # in it would otherwise be found by whoever double-clicks Play APB.bat. As
@@ -460,13 +464,14 @@ if(SDL3_FOUND)
     target_link_libraries(qilin_player_link_check PRIVATE qilin_app qilin_core qilin_video
         qilin_audio qilin_gfx qilin_board SDL3::SDL3 qilin_warnings)
     # The crash reports (crash.hpp): an uncaught exception and a fault each leave their line,
-    # on stderr and in the log file (apb.log, the one before kept as apb.old.log).
+    # on stderr and in the log file (apb.log, the one before kept as apb.old.log), with
+    # the build's line (build_line) before it, as the log's first line too.
     add_executable(qilin_crash_test recomp/runtime/app/crash_test.cpp)
     target_link_libraries(qilin_crash_test PRIVATE qilin_app qilin_warnings)
-    add_test(NAME qilin_crash_report_exception COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=$<TARGET_FILE:qilin_crash_test>" -DMODE=exception
+    add_test(NAME qilin_crash_report_exception COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=$<TARGET_FILE:qilin_crash_test>" -DMODE=exception "-DBUILD=APB QilinRecomp ${PROJECT_VERSION} ("
         "-DEXPECT=nobody caught: the test's own exception" "-DLOG_DIR=${CMAKE_CURRENT_BINARY_DIR}/crash_log_exception"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/check/crash_report.cmake")
-    add_test(NAME qilin_crash_report_fault COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=$<TARGET_FILE:qilin_crash_test>" -DMODE=fault
+    add_test(NAME qilin_crash_report_fault COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=$<TARGET_FILE:qilin_crash_test>" -DMODE=fault "-DBUILD=APB QilinRecomp ${PROJECT_VERSION} ("
         "-DEXPECT=apb: crashed: (exception C0000005|signal 0B)" "-DLOG_DIR=${CMAKE_CURRENT_BINARY_DIR}/crash_log_fault"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/check/crash_report.cmake")
     # The controls on SDL's virtual joysticks: a wheel and pedals (no window or device needed).

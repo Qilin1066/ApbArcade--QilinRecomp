@@ -41,8 +41,12 @@ public:
     // output's level (pokey.cpp's linear output: volumes x 744, clipped).
     // Between ticks of the 64 or 15 kHz clock and wraps of fast-clocked
     // counters nothing but counting happens, so those stretches are skipped
-    // in one go, including while the output is silent.
+    // in one go. A silent POKEY (see skip_silent) skips whole periods of its
+    // timers, keeping every channel's phase as MAME's clock-by-clock run does.
     std::uint64_t run(int n);
+    // Every channel at volume 0: the output is 0 whatever the channels do,
+    // until a register is written.
+    [[nodiscard]] bool silent() const noexcept;
 
 private:
     struct Channel {
@@ -56,7 +60,14 @@ private:
         }
         bool check_borrow() noexcept { return borrow > 0 && --borrow == 0; }
     };
-    void process(int ch);
+    // Tracked steps also count each channel's events and follow which
+    // outputs and filter samples have been set from the polynomial counters
+    // (skip_silent's bookkeeping); the plain step does neither.
+    template <bool Tracked> void step_impl();
+    template <bool Tracked> void process(int ch);
+    std::uint64_t run_steps(int n);
+    bool skip_silent(int n);
+    [[nodiscard]] bool same_timers(const PokeySound& other) const noexcept;
 
     std::array<Channel, 4> ch_{};
     std::uint8_t audctl_ = 0, skctl_ = 0;
@@ -64,6 +75,13 @@ private:
     std::int32_t clock_cnt_[3] = {0, 0, 0};
     bool dirty_ = true;
     unsigned out_ = 0;
+    // skip_silent's bookkeeping, meaningful only during tracked steps.
+    std::array<std::int32_t, 4> events_{};
+    std::array<bool, 4> known_output_{};
+    std::array<bool, 2> known_filter_{};
+    // Clocks to run before trying skip_silent again after it couldn't skip
+    // (a timer pattern without a short period); any write clears it.
+    std::int32_t skip_cooldown_ = 0;
 };
 
 class Audio final : public Machine::SoundSink {

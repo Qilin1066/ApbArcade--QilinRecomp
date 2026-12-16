@@ -140,6 +140,15 @@ int identify(const std::vector<std::string_view>& args) {
     return id.code;
 }
 
+// -o FILE: written in full, or an error (a full disk shows at the flush).
+int finish_listing(std::ofstream& file, const std::string& output) {
+    if (output.empty()) return 0;
+    file.close();
+    if (file) return 0;
+    std::print(stderr, "qilin: can't write {}\n", output);
+    return 1;
+}
+
 int insns(const std::vector<std::string_view>& args) {
     if (args.empty()) {
         return usage();
@@ -218,7 +227,7 @@ int insns(const std::vector<std::string_view>& args) {
                                insn.documented ? "" : "    ; undocumented");
             pc += insn.length;
         }
-        return 0;
+        return finish_listing(file, output);
     }
     const auto word = [&](unsigned address) -> std::optional<std::uint16_t> {
         if (address >= 0x10000) {
@@ -246,7 +255,7 @@ int insns(const std::vector<std::string_view>& args) {
                            insn.legal ? "" : "    ; traps on the T-11");
         pc += 2 * length;
     }
-    return 0;
+    return finish_listing(file, output);
 }
 
 int sound_cfg_report(const rom::RomSet& set, bool all, std::optional<unsigned> at) {
@@ -461,8 +470,9 @@ int lift(const std::vector<std::string_view>& args) {
         if (args[i] == "--out" && i + 1 < args.size()) {
             out_dir = args[++i];
         } else if (args[i] == "--service-interval" && i + 1 < args.size()) {
-            const auto v = args[++i];
-            if (std::from_chars(v.data(), v.data() + v.size(), options.service_interval).ec != std::errc{}) return usage();
+            const auto v = parse_number(args[++i], 10);   // the whole of it: "64x" or "1e3" isn't a count
+            if (!v) return usage();
+            options.service_interval = *v;
             service_interval_given = true;
         } else if (args[i] == "--seeds" && i + 1 < args.size()) {
             auto loaded = qilin::cfg::read_seeds(qilin::native_path(args[++i]));
@@ -531,6 +541,7 @@ int lift(const std::vector<std::string_view>& args) {
         }
         std::ofstream stream(out / name, std::ios::binary | std::ios::trunc);
         stream << text;
+        stream.close();   // (a full disk shows at the flush: a cut-off file must not count as written)
         if (!stream) {
             std::print(stderr, "qilin: can't write {}\n", qilin::utf8_path(out / name));
             return 1;

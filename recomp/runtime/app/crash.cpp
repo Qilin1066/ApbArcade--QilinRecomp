@@ -9,6 +9,9 @@
 #include <initializer_list>
 #include <system_error>
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
 #if defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -23,8 +26,39 @@
 #include <cstddef>
 #endif
 
+#ifndef QILIN_APP_VERSION
+#define QILIN_APP_VERSION "?"
+#endif
+
+// The platform, for build_line().
+#if defined(_WIN32)
+#define QILIN_BUILD_OS "Windows"
+#elif defined(__ANDROID__)
+#define QILIN_BUILD_OS "Android"
+#elif defined(__APPLE__)
+#if TARGET_OS_IPHONE
+#define QILIN_BUILD_OS "iOS"
+#else
+#define QILIN_BUILD_OS "macOS"
+#endif
+#elif defined(__linux__)
+#define QILIN_BUILD_OS "Linux"
+#else
+#define QILIN_BUILD_OS "unknown OS"
+#endif
+#if defined(__x86_64__) || defined(_M_X64)
+#define QILIN_BUILD_ARCH "x86-64"
+#elif defined(__aarch64__) || defined(_M_ARM64)
+#define QILIN_BUILD_ARCH "ARM64"
+#else
+#define QILIN_BUILD_ARCH "unknown CPU"
+#endif
+
 namespace qilin::app {
 namespace {
+
+// A constant, so the signal handler below can write it too.
+constexpr char build[] = "APB QilinRecomp " QILIN_APP_VERSION " (" QILIN_BUILD_OS " " QILIN_BUILD_ARCH ")";
 
 // The log file (open_log), and on Linux and macOS its descriptor, for the
 // signal handler.
@@ -49,7 +83,7 @@ LONG WINAPI crashed(EXCEPTION_POINTERS* e) {
     if (!cpp_exception) {
         for (std::FILE* out : {stderr, log_file()}) {   // (and into the log file)
             if (!out) continue;
-            std::fprintf(out, "apb: crashed: exception %08lX at host %p\n", static_cast<unsigned long>(code), e->ExceptionRecord->ExceptionAddress);
+            std::fprintf(out, "%s\napb: crashed: exception %08lX at host %p\n", build, static_cast<unsigned long>(code), e->ExceptionRecord->ExceptionAddress);
             std::fflush(out);
         }
     }
@@ -61,7 +95,7 @@ LONG WINAPI crashed(EXCEPTION_POINTERS* e) {
 // (SA_RESETHAND), so returning runs the instruction again and the system
 // ends the program as it would have (with its core dump or crash report).
 void crashed(int sig, siginfo_t* info, void*) {
-    char line[160];
+    char line[256];
     std::size_t n = 0;
     const auto text = [&](const char* t) {
         while (*t && n < sizeof line - 1) line[n++] = *t++;
@@ -69,7 +103,8 @@ void crashed(int sig, siginfo_t* info, void*) {
     const auto hex = [&](unsigned long long v, int digits) {
         for (int k = digits - 1; k >= 0 && n < sizeof line - 1; --k) line[n++] = "0123456789ABCDEF"[(v >> (4 * k)) & 15u];
     };
-    text("apb: crashed: signal ");
+    text(build);
+    text("\napb: crashed: signal ");
     hex(static_cast<unsigned>(sig), 2);
     text(" (hex) at host address ");
     hex(reinterpret_cast<unsigned long long>(info ? info->si_addr : nullptr), 16);
@@ -83,6 +118,7 @@ void crashed(int sig, siginfo_t* info, void*) {
 // says, before the program ends as it would have. The high scores are safe:
 // the EEPROM is written within five seconds of every change.
 [[noreturn]] void terminated() {
+    log("%s", build);
     if (const std::exception_ptr e = std::current_exception()) {
         try {
             std::rethrow_exception(e);
@@ -100,6 +136,8 @@ void crashed(int sig, siginfo_t* info, void*) {
 
 } // namespace
 
+const char* build_line() { return build; }
+
 bool open_log(const std::filesystem::path& folder) {
     const std::filesystem::path file = folder / "apb.log";
     std::error_code ec;
@@ -114,6 +152,7 @@ bool open_log(const std::filesystem::path& folder) {
         return false;
     }
     std::setvbuf(f, nullptr, _IONBF, 0);
+    std::fprintf(f, "%s\n", build);   // which build wrote it, first
 #if !defined(_WIN32)
     g_log_fd = fileno(f);
 #endif
