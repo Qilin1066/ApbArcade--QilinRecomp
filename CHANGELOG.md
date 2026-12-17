@@ -11,6 +11,8 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-17
+
 - README: a "Your ROM set" section says which set works (rev 7, MAME's `apb`, 36 files), what to choose (the unzipped folder; not a .zip or another revision), how it's checked (size and SHA-1) and what `qilin identify` says when it's right.
 - The Windows download no longer holds `Check controls and performance.bat`, the maintainer's wheel and performance checklist (MOZA R5, Pit House, firmware): it stays in the repository (`tools/player-kit/`) for hardware checks.
 - Say on screen when the settings menu can't write apb.ini (a full disk, the file held by a sync client or a virus scanner), not only in apb.log, so the player knows the changes last only until APB closes.
