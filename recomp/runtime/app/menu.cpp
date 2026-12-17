@@ -228,7 +228,11 @@ void Menu::set_open(bool open) {
 }
 
 void Menu::save() {
-    if (!input_.settings.save(path_)) app::log("apb: couldn't write the settings to %s", path_.c_str());
+    if (!input_.settings.save(path_)) {
+        // On screen as well as in apb.log (notify): a full disk, or apb.ini held by a sync client or a virus
+        // scanner, and the player thought the changes kept.
+        notify("The settings couldn't be saved to " + path_ + ": they last until APB closes");
+    }
 }
 
 void Menu::handle(const SDL_Event& e) {
@@ -274,6 +278,18 @@ void Menu::handle(const SDL_Event& e) {
     case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
         if (ok_) apply_scale();
         break;
+    case SDL_EVENT_AUDIO_DEVICE_ADDED:
+    case SDL_EVENT_AUDIO_DEVICE_REMOVED:
+        if (!e.adevice.recording) sound_devices_loaded_ = false;   // the Game page's list, made again: a headset plugged in shows
+        break;
+#if !defined(QILIN_IOS)
+    case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
+        // Moved to another display (dragged there, say), not only by the
+        // Display page's list: the next start opens there too.
+        if (const char* name = SDL_GetDisplayName(static_cast<SDL_DisplayID>(e.window.data1)); name && *name)
+            input_.settings.display.monitor = name;
+        break;
+#endif
     case SDL_EVENT_WINDOW_ENTER_FULLSCREEN: input_.settings.display.fullscreen = true; break;
     case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN: input_.settings.display.fullscreen = false; break;
     case SDL_EVENT_KEY_DOWN:
@@ -397,11 +413,18 @@ void Menu::frame(bool away) {
         if (away) {
             ImGui::SetNextWindowPos(ImVec2(view->WorkPos.x + view->WorkSize.x / 2, view->WorkPos.y + view->WorkSize.y / 2), ImGuiCond_Always,
                                     ImVec2(0.5f, 0.5f));
-            ImGui::SetNextWindowBgAlpha(0.94f);
+            // Opaque, with the word itself larger and lit: at 94% the game's
+            // own text showed through it, and a player test took the still
+            // picture, paused from the first second (started behind another
+            // window), for a hang.
+            ImGui::SetNextWindowBgAlpha(1.0f);
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(ImGui::GetFontSize() * 1.5f, ImGui::GetFontSize()));
             ImGui::Begin("##away", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs |
                                                 ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoSavedSettings);
-            ImGui::TextUnformatted("Paused");
+            ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.6f);
+            ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.2f, 1.0f), "Paused");
+            ImGui::PopFont();
+            ImGui::TextUnformatted("Another window is in front");
             ImGui::TextUnformatted("Click the window to carry on");
             ImGui::End();
             ImGui::PopStyleVar();
@@ -440,7 +463,23 @@ void Menu::frame(bool away) {
             ImGui::SameLine(ImGui::GetCursorPosX() + offset);
         if (ImGui::Button("Close (Esc)")) close_asked_ = true;   // closed once the frame is built
         if (available >= buttons) ImGui::SameLine();
-        if (ImGui::Button("Quit the game")) quit_ = true;
+        // Asked first: the button sits beside Close, where a controller's press or a slip of the mouse lands, and
+        // quitting at once lost what the game hadn't saved (as Captain Toad's).
+        if (ImGui::Button("Quit the game")) ImGui::OpenPopup("Quit the game?");
+        if (ImGui::BeginPopupModal("Quit the game?", nullptr,
+                                   ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove)) {
+            ImGui::TextUnformatted("Quit APB? The game in progress ends (high scores are kept).");
+            if (ImGui::Button("Keep playing") || ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
+                ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false))
+                ImGui::CloseCurrentPopup();
+            ImGui::SetItemDefaultFocus();  // (the controller's first press keeps playing)
+            ImGui::SameLine();
+            if (ImGui::Button("Quit")) {
+                quit_ = true;
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
+        }
         ImGui::Separator();
         ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.45f);   // sliders take half; their labels the rest
         ImGui::PushTextWrapPos(0.0f);   // APB's window is upright and narrow: text wraps
@@ -575,7 +614,8 @@ void Menu::draw_frame_times() {
         else if (hz > 0) ImGui::Text("display %.0f Hz%s", hz, repeats == 1 ? ": locked" : "");
         std::array<float, 240> samples;
         const auto recent = frame_times_.recent(samples);
-        ImGui::PlotLines("##ft", recent.data(), static_cast<int>(recent.size()), 0, nullptr, 0.0f, 50.0f, ImVec2(240.0f, 48.0f));
+        const float em = ImGui::GetFontSize();   // (sized with the text: the menu's scale, the display's too)
+        ImGui::PlotLines("##ft", recent.data(), static_cast<int>(recent.size()), 0, nullptr, 0.0f, 50.0f, ImVec2(em * 15.0f, em * 3.0f));
     }
     ImGui::End();
 }
@@ -721,12 +761,15 @@ void Menu::steering_section() {
                     } else {
                         const double moved = input_.measured_wheel_travel();
                         ImGui::TextWrapped("Turn the wheel exactly one full turn (360 degrees), then press Done. Moved so far: %.3f", moved);
+                        // (Done only once the wheel has moved: a click before did nothing.)
+                        ImGui::BeginDisabled(std::abs(moved) <= 0.05);
                         if (ImGui::Button("Done##measure") && std::abs(moved) > 0.05) {
                             rotation = static_cast<float>(std::clamp(720.0 / std::abs(moved), 90.0, 10000.0));
                             changed = true;
                             measuring_ = false;
                             input_.end_wheel_measurement();
                         }
+                        ImGui::EndDisabled();
                         ImGui::SameLine();
                         if (ImGui::Button("Cancel##measure")) { measuring_ = false; input_.end_wheel_measurement(); }
                     }
@@ -783,12 +826,14 @@ void Menu::pedal_section() {
         const auto [rest, far] = input_.pedal_range();
         ImGui::TextColored(ImVec4(1, 0.8f, 0.2f, 1), "Press the pedal all the way down and let it go, then press Done.");
         if (!found.empty()) ImGui::Text("Found %s: released %.3f, floored %.3f", found.describe().c_str(), rest, far);
+        ImGui::BeginDisabled(found.empty());   // (until a pedal has moved: a click before did nothing)
         if (ImGui::Button("Done##pedal") && !found.empty()) {
             s.pedal_axis = found;
             s.pedal.released = rest;
             s.pedal.floored = far;
             input_.stop_listening();
         }
+        ImGui::EndDisabled();
         ImGui::SameLine();
         if (ImGui::Button("Cancel##pedal")) input_.stop_listening();
     } else {
@@ -1027,7 +1072,9 @@ void Menu::game_tab() {
     ImGui::TextDisabled("(always: APB pauses while another window is in front)");
     // The playback device: the system's default (followed when it changes), or one by name.
     if (!sound_devices_loaded_) sound_devices_ = AudioOutput::playback_devices(), sound_devices_loaded_ = true;
-    if (ImGui::BeginCombo(labelled("Sound device"), sound.device.empty() ? "The system's default" : sound.device.c_str())) {
+    const bool unplugged = !sound.device.empty() && std::ranges::find(sound_devices_, sound.device) == sound_devices_.end();
+    const std::string shown = sound.device.empty() ? "The system's default" : unplugged ? sound.device + " (not there: the default plays)" : sound.device;
+    if (ImGui::BeginCombo(labelled("Sound device"), shown.c_str())) {
         if (ImGui::Selectable("The system's default", sound.device.empty())) sound.device.clear();
         for (const std::string& name : sound_devices_)
             if (ImGui::Selectable(name.c_str(), sound.device == name)) sound.device = name;

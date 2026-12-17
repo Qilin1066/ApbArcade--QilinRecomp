@@ -342,6 +342,45 @@ int main(int argc, char** argv) {
         CHECK(bom.load(bom_path) && bom.sound.volume == 27);
         std::filesystem::remove(bom_path);
     }
+    // A hand edit's case and words: names and choices in any case, on and off as words.
+    {
+        const auto edit_path = path + ".edit";
+        { std::ofstream out(edit_path, std::ios::binary); out << "VSync = Off\nFullScreen = TRUE\nSmooth = no\nScaling = Fit\n"
+                                                                 "Effect = CRT\nSteering = Mouse\nmatch_display = yes\nwheel_invert = on\n"
+                                                                 "Monitor = My Display\nvolume = 40\n"; }
+        app::Settings edited;
+        CHECK(edited.load(edit_path));
+        CHECK(!edited.display.vsync && edited.display.fullscreen && !edited.display.smooth && edited.display.match_display);
+        CHECK(edited.display.scaling == gfx::Scaling::fit && edited.display.effect == gfx::Effect::crt);
+        CHECK(edited.steering == app::Steering::mouse && edited.wheel.invert && edited.sound.volume == 40);
+        CHECK(edited.display.monitor == "My Display");   // (a name stays as written)
+        CHECK(edited.display.window_width == 0 && edited.display.window_height == 0);
+        std::filesystem::remove(edit_path);
+    }
+    // The window's size, kept only as a pair.
+    {
+        app::Settings sized;
+        sized.display.window_width = 500;
+        sized.display.window_height = 700;
+        CHECK(sized.text().find("window_width = 500\nwindow_height = 700\n") != std::string::npos);
+        CHECK(app::Settings{}.text().find("window_width") == std::string::npos);
+        const auto size_path = path + ".size";
+        CHECK(sized.save(size_path));
+        app::Settings reloaded;
+        CHECK(reloaded.load(size_path) && reloaded.display.window_width == 500 && reloaded.display.window_height == 700);
+        { std::ofstream out(size_path, std::ios::binary); out << "window_width = 500\n"; }
+        CHECK(reloaded.load(size_path) && reloaded.display.window_width == 0 && reloaded.display.window_height == 0);
+        std::filesystem::remove(size_path);
+    }
+    // A built-in key bound in the menu to another control is that control's alone.
+    {
+        app::ControlSettings c;
+        CHECK(app::built_in_key(c, SDL_SCANCODE_LCTRL, 0) && app::built_in_key(c, SDL_SCANCODE_UP));
+        c.buttons[1] = app::Binding::parse("key:" + std::to_string(SDL_SCANCODE_LCTRL));   // Left Ctrl: fire
+        c.buttons[3] = app::Binding::parse("key:" + std::to_string(SDL_SCANCODE_UP));      // Up: a coin
+        CHECK(!app::built_in_key(c, SDL_SCANCODE_LCTRL, 0) && app::built_in_key(c, SDL_SCANCODE_LCTRL, 1));
+        CHECK(!app::built_in_key(c, SDL_SCANCODE_UP) && app::built_in_key(c, SDL_SCANCODE_Z, 0));
+    }
     app::Settings from_old;
     CHECK(from_old.load(path) && from_old.stick_speed == 3 && from_old.stick_curve == 2);
     // A damaged or hand-edited settings file must never supply invalid

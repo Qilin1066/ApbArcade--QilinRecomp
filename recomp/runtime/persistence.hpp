@@ -28,6 +28,17 @@ inline bool replace(const std::string& path, std::string_view text, std::string*
 // (a file system that ignores case) is left as it is.
 bool adopt_folder(const std::string& from, const std::string& to, int* moved = nullptr, std::string* error = nullptr);
 
+// The data folder held by this process to its end, through the lock file
+// `name` in it: false while another process holds it, once wait_ms have
+// passed (time for a copy that is closing to finish). Two copies of the game
+// on one folder would write each other's high scores and settings over. A
+// lock that can't be made at all (a read-only folder) doesn't stop the game:
+// true, with *error saying why.
+bool lock_folder(const std::string& folder, const char* name, unsigned wait_ms, std::string* error = nullptr);
+// Lets go of the folders lock_folder took (for tests: the game holds its lock to its end).
+// On Windows the lock file is deleted when let go, or when the process ends however it ends.
+void unlock_folder();
+
 class Eeprom {
 public:
     using Bytes = std::array<std::uint8_t, 512>;

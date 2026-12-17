@@ -46,7 +46,9 @@ struct Config {
     // itself and no queue builds up; or, locked to the display, every frame
     // is shown in turn with the shortest queue (FIFO, 2 images), so presenting
     // waits for the display and paces the caller. Without vsync: mailbox or
-    // immediate where offered.
+    // immediate where offered. (On Windows, mailbox's place is taken by a
+    // FIFO swapchain of 2 images that never waits: the same picture, and
+    // window capture sees it; see create_swapchain.)
     bool vsync = true;
     bool lock_to_display = false;
     Scaling scaling = Scaling::integer;
@@ -137,6 +139,10 @@ public:
     // The names of the Vulkan devices that can run the renderer, best first.
     virtual const std::vector<std::string>& devices() const = 0;
     virtual uint64_t frames_presented() const = 0;
+    // Frames the window didn't take because no image was free (Windows'
+    // stand-in for mailbox, which drops rather than waits; see
+    // create_swapchain): about one in 550 at 60.1 Hz on a 60 Hz display.
+    virtual uint64_t frames_dropped() const { return 0; }
     // The frame buffers are numbered 0 … back_buffers; these say which is which now.
     virtual uint32_t back_index() const = 0;
     virtual uint32_t front_index() const = 0;

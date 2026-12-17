@@ -3,8 +3,7 @@
 #   tools/player-kit/package.sh <version> <out.zip>
 #
 # Cross-compiles on Linux with llvm-mingw, then lays out:
-#   ApbArcade--QilinRecomp/Play APB.exe, README.txt, LICENSES/,
-#                          Check controls and performance.bat
+#   ApbArcade--QilinRecomp/Play APB.exe, README.txt, LICENSES/
 #   ApbArcade--QilinRecomp/kit/  qilin.exe, lib/libapb_kit.a, lib/icon.o, include/,
 #                                build-flags.txt, game.txt, files.txt, VERSION,
 #                                toolchain/ (llvm-mingw, trimmed)
@@ -38,7 +37,8 @@ cmake --install "$build" --component apb --prefix "$pkg"
 "$here/trim-toolchain.sh" "$LLVM_MINGW_WINDOWS" "$pkg/kit/toolchain"
 cp "$build/qilin_launcher.exe" "$pkg/Play $TITLE.exe"
 cp "$root/recomplauncher.json" "$pkg/recomplauncher.json"
-cp "$here/Check controls and performance.bat" "$pkg/"
+# (Not tools/player-kit/Check controls and performance.bat: the maintainer's
+# hardware checklist, run from a download folder by hand, isn't the players'.)
 # What the launcher needs to know about the game (games.sh), and the
 # compiler: the bundled llvm-mingw.
 GAME_TXT_CRLF=1 write_game_txt "$pkg/kit/game.txt" "$EXE" "toolchain/bin/x86_64-w64-mingw32-clang++.exe"

@@ -6,6 +6,16 @@ A static recompilation of **APB — All Points Bulletin** (Atari Games, Atari Sy
 
 > **No game data is included, and none ever will be.** You need your own copy of the rev 7 ROM set (MAME's `apb`). The tools read it from a directory you give them.
 
+## Your ROM set
+
+**Supported release:** APB — All Points Bulletin **rev 7** (Atari Games, 1987), MAME's `apb` set: 36 files, `136051-1101.5t` and the rest.
+
+**What to choose:** the folder holding those 36 files, unzipped. MAME's `apb.zip` must be unzipped into a folder of its own first; a `.zip` or any single file is refused, and so are the other sets of APB (MAME's `apb1` to `apb6`, the German `apbg` and the French `apbf`). Nothing is uploaded.
+
+**Make one from your own board:** read the cabinet's ROM chips into files named as MAME's `apb` set names them; this repository has no dumping guide of its own.
+
+**Check your ROM set:** every file's size and SHA-1 against MAME's `apb` set (`recomp/src/romset.cpp`; `qilin verify <folder>` lists each). `qilin identify <folder> --json` checks it (`Play APB` runs it when you choose the folder) and prints `This is APB - All Points Bulletin (rev 7), MAME's apb set: the right ROM set.` Another revision is named ("This is APB - All Points Bulletin (rev 6), MAME's apb6 set. This download is for …"), and a missing or damaged file by its name.
+
 ## Features
 
 ### Picture
@@ -115,15 +125,15 @@ The keyboard and gamepads need no setting up; the settings menu sets up everythi
 
 ### Display
 
-The Display page has full screen, the picture's size (whole multiples, fit or fill; between whole multiples, sharp bilinear or nearest pixel), its look (plain, smoothed pixel art, or a CRT with scanlines running down the screen as on the cabinet's upright monitor), vsync, the graphics device, and the speed: exact (the cabinet's 60.1 Hz) or matched to a display near 60 Hz (every frame shown, a fraction of a percent slow). `--no-vsync` and `--gpu N` override the saved choices for one run.
+The Display page has full screen, the picture's size (whole multiples, fit or fill; between whole multiples, sharp bilinear or nearest pixel), its look (plain, smoothed pixel art, or a CRT with scanlines running down the screen as on the cabinet's upright monitor), vsync, the graphics device, and the speed: exact (the cabinet's 60.1 Hz) or matched to a display near 60 Hz (every frame shown, a fraction of a percent slow). `--no-vsync` and `--gpu N` override the saved choices for one run. The window opens on the display and at the size it was last left at (`--scale N`, a whole multiple of the picture, overrides the size).
 
 ### Settings and saves
 
-Settings go in `apb.ini` and the EEPROM (high scores, audits, the game's own settings) in `eeprom.bin`, in `%LOCALAPPDATA%\qilin\apb` on Windows, `~/Library/Application Support/qilin/apb` on macOS, and `$XDG_DATA_HOME/qilin/apb` (with no `XDG_DATA_HOME`, `~/.local/share/qilin/apb`) on Linux (on an iPad, the app's own folder in the Files app: `qilin/apb`). Files in the older `%APPDATA%\Qilin\apb` are moved across on the first run. Saves are atomic; the EEPROM is saved every five seconds, on opening the menu and on exit, with the previous save kept as `eeprom.bin.bak` and used if the primary is incomplete. The EEPROM as each of the last five starts found it is kept in `eeprom.bin.history`; the menu's Game page lists them and puts one back at the next start. The game's log is there too (not on an iPad, which keeps `log.txt`): `apb.log` for the last run and `apb.old.log` for the one before.
+Settings go in `apb.ini` and the EEPROM (high scores, audits, the game's own settings) in `eeprom.bin`, in `%LOCALAPPDATA%\qilin\apb` on Windows, `~/Library/Application Support/qilin/apb` on macOS, and `$XDG_DATA_HOME/qilin/apb` (with no `XDG_DATA_HOME`, `~/.local/share/qilin/apb`) on Linux (on an iPad, the app's own folder in the Files app: `qilin/apb`). Files in the older `%APPDATA%\Qilin\apb` are moved across on the first run. Only one copy of APB runs on the data folder at a time: a second one started on it says so and stops. Saves are atomic; the EEPROM is saved every five seconds, on opening the menu and on exit, with the previous save kept as `eeprom.bin.bak` and used if the primary is incomplete. The EEPROM as each of the last five starts found it is kept in `eeprom.bin.history`; the menu's Game page lists them and puts one back at the next start. The game's log is there too (not on an iPad, which keeps `log.txt`): `apb.log` for the last run and `apb.old.log` for the one before.
 
 ### Checking real hardware
 
-The Windows download includes **`Check controls and performance.bat`**: once `Play APB.exe` has built the game, it records a session and collects controller and performance reports and a checklist in a `Hardware checks` folder ([actual-machine capture](docs/profiling.md#actual-machine-capture)). The Linux and macOS READMEs give the same as a command line. From the source, `apb --controller-report FILE` writes the report at exit.
+The maintainer's **`tools/player-kit/Check controls and performance.bat`** (kept out of the downloads), copied into a Windows download folder once `Play APB.exe` has built the game, records a session and collects controller and performance reports and a checklist in a `Hardware checks` folder ([actual-machine capture](docs/profiling.md#actual-machine-capture)). The Linux and macOS READMEs give the same as a command line. From the source, `apb --controller-report FILE` writes the report at exit.
 
 ## Building
 

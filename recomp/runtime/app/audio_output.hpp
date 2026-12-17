@@ -70,6 +70,10 @@ public:
     [[nodiscard]] State state() const { return state_.load(); }
     // May be called by the event thread; the worker performs the reopen.
     void request_reopen() { reopen_.store(true); }
+    // A device chosen by name isn't there (or refused), and the system's
+    // default plays instead: its return (a headset plugged in again) is
+    // worth a reopen. From any thread.
+    [[nodiscard]] bool standing_in() const { return standing_in_.load(); }
     bool push(std::span<const std::int16_t> samples);
     bool pause();
     // The player's volume, 0 to 100 percent of the board's own level. From
@@ -98,7 +102,7 @@ private:
     void unavailable();
     bool queue(std::span<const std::int16_t> samples);
     std::atomic<State> state_{State::unavailable};
-    std::atomic<bool> reopen_{false};
+    std::atomic<bool> reopen_{false}, standing_in_{false};
     std::atomic<std::uint64_t> open_attempts_{0}, starvations_{0}, submitted_frames_{0}, queue_peak_{0};
     std::atomic<int> last_queued_{0}, frequency_ppm_{1000000}, period_frames_{0}, target_frames_{0}, extra_frames_{0};
     std::atomic<int> volume_{100};

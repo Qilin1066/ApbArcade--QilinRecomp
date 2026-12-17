@@ -1572,6 +1572,25 @@ void test_persistence() {
         CHECK(!qilin::persist::adopt_folder(u8(old), u8(blocked_target), &moved, &error) && !error.empty());
         CHECK(text_of(old / "a.txt") == "a" && text_of(old / "z.txt") == "z");
     }
+    {
+        // One copy of the game at a time on a data folder (apb.cpp): a second lock on it is refused while it's
+        // held; let go, the lock file is gone on Windows (none left behind after a run) and it can be taken again.
+        const fs::path held = fs::temp_directory_path() / "qilin-persistence-lock-test";
+        std::error_code ec;
+        fs::remove_all(held, ec);
+        fs::create_directories(held, ec);
+        std::string error;
+        CHECK(qilin::persist::lock_folder(held.string(), "test.lock", 0, &error) && error.empty());
+        CHECK(!qilin::persist::lock_folder(held.string(), "test.lock", 0, &error));
+        CHECK(fs::exists(held / "test.lock"));
+        qilin::persist::unlock_folder();
+#ifdef _WIN32
+        CHECK(!fs::exists(held / "test.lock"));  // deleted on close
+#endif
+        CHECK(qilin::persist::lock_folder(held.string(), "test.lock", 0, &error) && error.empty());
+        qilin::persist::unlock_folder();
+        fs::remove_all(held, ec);
+    }
     fs::remove_all(dir);
 }
 

@@ -11,6 +11,29 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 ## [Unreleased]
 
+- README: a "Your ROM set" section says which set works (rev 7, MAME's `apb`, 36 files), what to choose (the unzipped folder; not a .zip or another revision), how it's checked (size and SHA-1) and what `qilin identify` says when it's right.
+- The Windows download no longer holds `Check controls and performance.bat`, the maintainer's wheel and performance checklist (MOZA R5, Pit House, firmware): it stays in the repository (`tools/player-kit/`) for hardware checks.
+- Say on screen when the settings menu can't write apb.ini (a full disk, the file held by a sync client or a virus scanner), not only in apb.log, so the player knows the changes last only until APB closes.
+- Ask before "Quit the game" in the settings menu ends the game in progress ("Keep playing" is focused; Esc or the controller's cancel button keeps playing): the button sits beside Close, where a slip of the mouse or a controller press lands.
+- Say that APB is already running when a second copy is started on the same data folder, instead of letting both write over each other's high scores, settings and log.
+- Open the window at the size it was last closed at (not full screen or maximised), and no smaller than half the picture, so the settings menu stays usable.
+- Open on the display the window was last moved to, not only one chosen on the Display page.
+- Keep `--scale N` to what fits the display: a larger one opened a window past the screen's edges, or none.
+- Stop a key bound on the Controls page to another control from also doing its built-in job (Left Ctrl bound to Fire no longer sounds the siren too; Up bound to a coin no longer presses the gas).
+- Go back to the chosen sound device when it is plugged in again; it stayed on the system's default until APB was restarted.
+- Show sound devices plugged in or out while APB runs in the Game page's list, and say when the chosen one isn't there.
+- Read `apb.ini` whatever the case of its names and choices (`VSync`, `Scaling = Fit`), and take `on`/`off`, `true`/`false` and `yes`/`no` as well as `1` and `0`; a hand edit's `fullscreen = true` was read as off.
+- Refuse a command-line number with something after it (`--frames 10k`), and say which option couldn't be used.
+- List every Vulkan device on stderr (the launcher's `run.log`; its `--gpu` number, kind and Vulkan version) and which one draws; a wrong `--gpu` number lists the ones there are, and a driver older than Vulkan 1.3 gets a hint to update it.
+- Size the frame-time graph (F3) with the menu's text, so it isn't tiny on a high-DPI display.
+- Enable the wheel measurement's and pedal setup's Done buttons only once the wheel or pedal has moved; a click before did nothing.
+- Find a ROM folder with accented letters in `apb.ini` in `tools/build-apb.ps1` (it was read in the system's code page), and read `rom_dir` with any spacing or case in both build scripts.
+- Show the picture to window capture on Windows (OBS's window capture, PrintWindow, screenshot tools), which got a black window on NVIDIA. With vsync's exact speed (and with vsync off), the newest frame is still shown at each refresh, now on a FIFO swapchain of two images that drops a frame rather than waiting, in place of Vulkan's mailbox mode, which the NVIDIA driver shows past the desktop's copy of the window. The performance report (`--profile`) counts the frames dropped that way.
+- Make the "Paused" note shown while another window is in front easier to see: an opaque box, "Paused" larger and in yellow, and why ("Another window is in front"). The game's own text showed through the old one, and a game paused from its first second looked hung.
+- Drop the Display page's presets, which no longer exist, from the downloads' READMEs.
+- The launcher: a build that fails because the drive filled up says so, naming the drive and its free space (it said only "failed (exit code 1)", with "No space left on device" in build.log), and its text wraps only between words (a file type such as `.wbfs` was split as "(." and "wbfs").
+- Windows: the data folder's `.lock` file is no longer left behind after the game closes. It is deleted when it is let go, by the game or by Windows however the game ends, as in Billy Hatcher; a player took the one left there for a sign the game hadn't closed properly.
+
 ## [0.26.7] - 2026-12-16
 
 - Take controller and keyboard input in the settings menu every time it is opened, not only the first time.
@@ -473,7 +496,6 @@ The lifter. All 659 functions the analysis finds lift to C++, and every one is c
 - **Jump tables:** a proof now counts only if every slot in the proven range holds plausible code. A byte index read from RAM is provably 0-255 but its table is shorter; such tables are sized by reading entries, and one whose entry turns out to land inside an instruction is cut there and the analysis re-run.
 - **Bank-window inference** counted `MOV #a,@#x` pointer stores under a mask that could never match (found by Clang 19).
 
-
 ## [0.13.0] - 2026-11-18
 Control-flow analysis keyed by physical ROM address. From reset it reaches 24,063 T-11 instructions in 659 functions, in the fixed ROM and all 12 code banks, with every jump table sized by analysis; nothing is declared by hand.
 
@@ -487,7 +509,6 @@ Control-flow analysis keyed by physical ROM address. From reset it reaches 24,06
 
 ### Fixed
 - A table proven before a loop's back edge was explored kept its first, too-small size. Tables are now re-proved every round.
-
 
 ## [0.12.0] - 2026-11-18
 The project is rebuilt to GBTGhoulies-Qilincomp's requirements and layout. The T-11 decoder is complete and verified against MAME on every opcode word. The earlier translator is retired; `docs/recompiler-core.md` says why.

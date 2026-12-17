@@ -29,7 +29,8 @@ if [ -z "$roms" ]; then
     ini="$data/qilin/apb/apb.ini"
     [ -f "$ini" ] || ini="$data/Qilin/apb/apb.ini"
     if [ -f "$ini" ]; then
-        roms=$(sed -n 's/^rom_dir = //p' "$ini" | head -n 1)
+        # (As apb reads it: any spacing or case, a CR left by a Windows editor.)
+        roms=$(sed -n 's/^[[:space:]]*[Rr][Oo][Mm]_[Dd][Ii][Rr][[:space:]]*=[[:space:]]*//p' "$ini" | head -n 1 | tr -d '\r')
     fi
 fi
 if [ -z "$roms" ]; then

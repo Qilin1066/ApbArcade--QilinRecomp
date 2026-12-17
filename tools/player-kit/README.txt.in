@@ -47,7 +47,7 @@ starts/sirens, B fires, X is alternate siren, Back (View) inserts a coin.
 
 F1 or Esc (gamepad: Back + Start together): the settings menu (Page Up /
 Page Down or LB / RB change its pages): wheels, pedals, buttons, the
-picture (presets, size, a CRT look, smoothed pixel art), full screen, the
+picture (its size, a CRT look, smoothed pixel art), full screen, the
 volume. F3: frame times. F11 or Alt+Enter: full screen. Wheels: a
 direct-drive (free-turning) wheel, a mouse or a spinner; see the Controls
 page.
@@ -58,18 +58,6 @@ Settings and high scores are kept in %LOCALAPPDATA%\qilin\@GAME@ (the Game
 page of the menu shows the folder), with the ROM folder you chose and the
 build's cache of compiled files (build-cache). The game's log is there too:
 @GAME@.log, and @GAME@.old.log the run before.
-
-
-Checking a wheel and performance
---------------------------------
-Once the game is built, double-click "Check controls and performance.bat".
-It starts a normal session with an input recording, performance timings and
-a controller report, in a new folder under "Hardware checks" with a
-checklist printed in the window: one wheel setup, pedals and buttons, full
-turns, pausing, Alt-Tab and reconnecting, then two minutes of play, then
-quit normally. Fill in the checklist; nothing is uploaded. The controller
-report includes serials and device paths; the recording includes the
-starting high scores and settings, but no ROMs.
 
 
 What's in here

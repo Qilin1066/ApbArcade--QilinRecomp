@@ -93,6 +93,16 @@ double number(std::string_view text, double fallback) {
 #endif
 }
 
+// The settings file's names and words in any case, as a hand edit may
+// write them (`VSync = On`): ASCII only, so a path or a device's name, which
+// are kept as written, never goes through here.
+std::string lower(std::string_view text) {
+    std::string out(text);
+    for (char& c : out)
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    return out;
+}
+
 bool is_guid(std::string_view device) {
     return device.size() == 32 && device.find_first_not_of("0123456789abcdefABCDEF") == std::string_view::npos;
 }
@@ -204,7 +214,7 @@ bool Settings::load(const std::string& path) {
             s.erase(s.find_last_not_of(" \t\r") + 1);
             return s;
         };
-        auto key = trim(line.substr(0, eq));
+        auto key = lower(trim(line.substr(0, eq)));
         if (key.starts_with("profile.") && key.size() > 41 && key[40] == '.')
             key.replace(8, 32, normalized_device(std::string_view(key).substr(8, 32)));
         kv[std::move(key)] = trim(line.substr(eq + 1));
@@ -216,6 +226,14 @@ bool Settings::load(const std::string& path) {
         return it == kv.end() ? std::string_view() : std::string_view(it->second);
     };
     auto num = [&](std::string_view key, double fallback) { return get(key).empty() ? fallback : number(get(key), fallback); };
+    // On or off: 1 or 0 as written, or a word a hand edit may use instead.
+    auto flag = [&](std::string_view key, bool fallback) {
+        const std::string word = lower(get(key));
+        if (word == "true" || word == "yes" || word == "on") return true;
+        if (word == "false" || word == "no" || word == "off") return false;
+        return num(key, fallback ? 1 : 0) != 0;
+    };
+    auto word = [&](std::string_view key) { return lower(get(key)); };
     auto binding = [&](std::string_view key) {
         Binding b = Binding::parse(get(key));
         b.name = std::string(get(std::string(key) + "_name"));
@@ -223,19 +241,19 @@ bool Settings::load(const std::string& path) {
     };
     auto controls = [&](ControlSettings& c) {
         for (std::size_t i = 0; i < c.buttons.size(); ++i) c.buttons[i] = binding(button_keys[i]);
-        const auto steer = get("steering");
+        const auto steer = word("steering");
         c.steering = steer == "wheel" ? Steering::wheel : steer == "mouse" ? Steering::mouse : Steering::keys_and_pad;
         c.wheel_axis = binding("wheel_axis");
         if (c.wheel_axis.kind != Binding::Kind::axis || c.wheel_axis.value != 0) c.wheel_axis = {};
         c.wheel.rotation = std::clamp(num("wheel_rotation", c.wheel.rotation), 90.0, 10000.0);
         c.wheel.counts_per_turn = std::clamp(num("wheel_counts_per_turn", c.wheel.counts_per_turn), 8.0, 2048.0);
-        c.wheel.invert = num("wheel_invert", 0) != 0;
-        c.moza_angle = num("moza_angle", 0) != 0;
+        c.wheel.invert = flag("wheel_invert", false);
+        c.moza_angle = flag("moza_angle", false);
         // A wheel set up for limited rotation by an older version (it wrote wheel_edge, and
         // wheel_wrap = 1 only for a wrapping axis): a G920 or the like, no longer supported. Its
         // axis read as a wrapping one would steer wrongly, so steering goes back to the keys and
         // gamepad, and its lock-to-lock angle isn't kept as a wrapping axis's.
-        if (!get("wheel_edge").empty() && get("wheel_wrap") != "1" && !c.moza_angle) {
+        if (!get("wheel_edge").empty() && !flag("wheel_wrap", false) && !c.moza_angle) {
             if (c.steering == Steering::wheel) c.steering = Steering::keys_and_pad;
             c.wheel.rotation = controls::WheelSettings{}.rotation;
         }
@@ -251,21 +269,24 @@ bool Settings::load(const std::string& path) {
         c.friction = static_cast<int>(std::clamp(num("friction", c.friction), 0.0, 100.0));
     };
     controls(*this);
-    const auto scaling = get("scaling");
+    const auto scaling = word("scaling");
     display.scaling = scaling == "fit" ? gfx::Scaling::fit : scaling == "stretch" ? gfx::Scaling::stretch : gfx::Scaling::integer;
-    display.smooth = num("smooth", 1) != 0;
-    const auto effect = get("effect");
+    display.smooth = flag("smooth", true);
+    const auto effect = word("effect");
     display.effect = effect == "pixel_art" ? gfx::Effect::pixel_art : effect == "crt" ? gfx::Effect::crt : gfx::Effect::none;
     display.scanlines = static_cast<float>(std::clamp(num("crt_scanlines", display.scanlines), 0.0, 1.0));
     display.mask = static_cast<float>(std::clamp(num("crt_mask", display.mask), 0.0, 1.0));
-    display.vsync = num("vsync", 1) != 0;
-    display.low_latency = num("low_latency", 1) != 0;
-    display.match_display = num("match_display", 0) != 0;
-    display.variable_refresh = num("variable_refresh", 0) != 0;
-    display.fullscreen = num("fullscreen", 0) != 0;
+    display.vsync = flag("vsync", true);
+    display.low_latency = flag("low_latency", true);
+    display.match_display = flag("match_display", false);
+    display.variable_refresh = flag("variable_refresh", false);
+    display.fullscreen = flag("fullscreen", false);
     display.monitor = std::string(get("monitor"));
     display.gpu = std::string(get("gpu"));
-    display.performance_overlay = num("performance_overlay", 0) != 0;
+    display.performance_overlay = flag("performance_overlay", false);
+    display.window_width = static_cast<int>(std::clamp(num("window_width", 0), 0.0, 16384.0));
+    display.window_height = static_cast<int>(std::clamp(num("window_height", 0), 0.0, 16384.0));
+    if (display.window_width == 0 || display.window_height == 0) display.window_width = display.window_height = 0;
     sound.volume = static_cast<int>(std::clamp(num("volume", 100), 0.0, 100.0));
     sound.device = std::string(get("sound_device"));
     rom_dir = std::string(get("rom_dir"));
@@ -320,6 +341,12 @@ bool Settings::select_profile(const std::string& guid) {
     static_cast<ControlSettings&>(*this) = it->second;
     return true;
 }
+bool built_in_key(const ControlSettings& c, int scancode, int button) {
+    for (std::size_t i = 0; i < c.buttons.size(); ++i)
+        if (static_cast<int>(i) != button && c.buttons[i].kind == Binding::Kind::key && c.buttons[i].index == scancode) return false;
+    return true;
+}
+
 bool Settings::save(const std::string& path) const { return persist::replace(path, text()); }
 
 std::string Settings::text() const {
@@ -336,6 +363,8 @@ std::string Settings::text() const {
     out << "monitor = " << display.monitor << "\ngpu = " << display.gpu << '\n';
     out << strf("low_latency = %d\nvariable_refresh = %d\n", display.low_latency ? 1 : 0, display.variable_refresh ? 1 : 0);
     out << "performance_overlay = " << (display.performance_overlay ? 1 : 0) << '\n';
+    if (display.window_width > 0 && display.window_height > 0)
+        out << "window_width = " << display.window_width << "\nwindow_height = " << display.window_height << '\n';
     out << "volume = " << sound.volume << "\nsound_device = " << sound.device << '\n';
     out << "rom_dir = " << rom_dir << '\n';
     auto saved_profiles = profiles;
@@ -720,6 +749,8 @@ void Input::apply(sys2::Inputs& in) {
     }
 
     const bool* key = SDL_GetKeyboardState(nullptr);
+    // A built-in key, unless the menu has bound it to another control (built_in_key).
+    auto key_down = [&](SDL_Scancode k, int button = -1) { return key[k] && built_in_key(settings, k, button); };
     // The gamepad defaults. Buttons (A/B/X, Start, Back, the d-pad) come
     // from every device SDL knows as a gamepad, a wheel's own buttons too.
     // The stick and the trigger don't come from a device bound as the wheel
@@ -760,12 +791,12 @@ void Input::apply(sys2::Inputs& in) {
 
     // IN0, active low: siren/start, fire and the self-test switch.
     unsigned in0 = 0xffff;
-    const bool b1_raw = key[SDL_SCANCODE_LCTRL] || key[SDL_SCANCODE_Z] || pad(SDL_GAMEPAD_BUTTON_SOUTH) || bound(Button::one);
-    const bool b2 = key[SDL_SCANCODE_LALT] || key[SDL_SCANCODE_X] || pad(SDL_GAMEPAD_BUTTON_EAST) || bound(Button::two);
-    const bool b3 = key[SDL_SCANCODE_SPACE] || key[SDL_SCANCODE_C] || pad(SDL_GAMEPAD_BUTTON_WEST) || bound(Button::three);
-    const bool c1 = key[SDL_SCANCODE_5] || bound(Button::coin_left);
-    const bool c2 = key[SDL_SCANCODE_6] || bound(Button::coin_right);
-    const bool c3 = key[SDL_SCANCODE_9] || bound(Button::service);
+    const bool b1_raw = key_down(SDL_SCANCODE_LCTRL, 0) || key_down(SDL_SCANCODE_Z, 0) || pad(SDL_GAMEPAD_BUTTON_SOUTH) || bound(Button::one);
+    const bool b2 = key_down(SDL_SCANCODE_LALT, 1) || key_down(SDL_SCANCODE_X, 1) || pad(SDL_GAMEPAD_BUTTON_EAST) || bound(Button::two);
+    const bool b3 = key_down(SDL_SCANCODE_SPACE, 2) || key_down(SDL_SCANCODE_C, 2) || pad(SDL_GAMEPAD_BUTTON_WEST) || bound(Button::three);
+    const bool c1 = key_down(SDL_SCANCODE_5, 3) || bound(Button::coin_left);
+    const bool c2 = key_down(SDL_SCANCODE_6, 4) || bound(Button::coin_right);
+    const bool c3 = key_down(SDL_SCANCODE_9, 5) || bound(Button::service);
     // Held when play resumed: ignored until released (bit per control).
     const unsigned held = (b1_raw ? 1u : 0u) | (b2 ? 2u : 0u) | (b3 ? 4u : 0u) | (c1 ? 8u : 0u) | (c2 ? 16u : 0u) | (c3 ? 32u : 0u);
     if (held_from_menu_) {
@@ -792,7 +823,7 @@ void Input::apply(sys2::Inputs& in) {
     // as a foot would.
     double travel = 0;
     if (pedal_device) travel = controls::pedal_travel(axis_of(pedal_device->joystick, settings.pedal_axis.index), settings.pedal);
-    int target = key[SDL_SCANCODE_UP] || pad(SDL_GAMEPAD_BUTTON_DPAD_UP) ? 0x3f : 0;
+    int target = key_down(SDL_SCANCODE_UP) || pad(SDL_GAMEPAD_BUTTON_DPAD_UP) ? 0x3f : 0;
     for (const auto& d : devices_)
         if (trigger_from(d)) target = std::max(target, SDL_GetGamepadAxis(d.gamepad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) * 0x3f / 32767);
     pedal_ = target > pedal_ ? std::min(target, pedal_ + 8) : std::max(target, pedal_ - 8);
@@ -803,8 +834,8 @@ void Input::apply(sys2::Inputs& in) {
 
     // The steering wheel: a free-spinning dial on LETA0, counts a frame.
     // The arrow keys and a d-pad ask for 60% of the full speed; else the stick pushed furthest.
-    const double keys = (key[SDL_SCANCODE_RIGHT] || pad(SDL_GAMEPAD_BUTTON_DPAD_RIGHT) ? 0.6 : 0) -
-                        (key[SDL_SCANCODE_LEFT] || pad(SDL_GAMEPAD_BUTTON_DPAD_LEFT) ? 0.6 : 0);
+    const double keys = (key_down(SDL_SCANCODE_RIGHT) || pad(SDL_GAMEPAD_BUTTON_DPAD_RIGHT) ? 0.6 : 0) -
+                        (key_down(SDL_SCANCODE_LEFT) || pad(SDL_GAMEPAD_BUTTON_DPAD_LEFT) ? 0.6 : 0);
     double stick = 0;
     for (const auto& d : devices_)
         if (stick_from(d)) {

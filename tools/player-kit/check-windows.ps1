@@ -22,7 +22,7 @@ $top = Join-Path $place "ApbArcade--QilinRecomp"
 $kit = Join-Path $top "kit"
 
 # The layout.
-foreach ($f in @("Play APB.exe", "README.txt", "Check controls and performance.bat", "kit\qilin.exe", "kit\game.txt",
+foreach ($f in @("Play APB.exe", "README.txt", "kit\qilin.exe", "kit\game.txt",
                  "kit\build-flags.txt", "kit\files.txt", "kit\VERSION", "kit\lib\libapb_kit.a", "kit\lib\icon.o",
                  "kit\include\qilin_board.hpp", "kit\toolchain\bin\x86_64-w64-mingw32-clang++.exe",
                  "LICENSES\ApbArcade--QilinRecomp\LICENSE.txt", "LICENSES\SDL3\LICENSE.txt", "LICENSES\imgui\LICENSE.txt",
@@ -30,6 +30,8 @@ foreach ($f in @("Play APB.exe", "README.txt", "Check controls and performance.b
                  "LICENSES\llvm-mingw\LLVM-LICENSE.TXT")) {
     if (-not [System.IO.File]::Exists((Join-Path $top $f))) { Fail "missing: $f" }
 }
+# The maintainer's hardware checklist stays out of the players' download.
+if ([System.IO.File]::Exists((Join-Path $top "Check controls and performance.bat"))) { Fail "Check controls and performance.bat is in the download" }
 $game = [System.IO.File]::ReadAllLines((Join-Path $kit "game.txt"))
 foreach ($line in @("game=apb", "exe=APB.exe", "input=folder", "compiler=toolchain/bin/x86_64-w64-mingw32-clang++.exe")) {
     if ($game -notcontains $line) { Fail "game.txt has no line $line" }

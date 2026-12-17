@@ -21,6 +21,7 @@
 // kept beside them).
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -176,6 +177,7 @@ public:
     void clear(const Rect* rects, uint32_t count, const float rgba[4]) override;
     bool present() override;
     uint64_t frames_presented() const override { return frames_; }
+    uint64_t frames_dropped() const override { return dropped_; }
     uint32_t back_index() const override { return back_; }
     uint32_t front_index() const override { return front_; }
     void flush() override {
@@ -305,6 +307,10 @@ private:
     std::vector<VkSemaphore> rendered_;   // one per swapchain image: the blit is done, present it
     VkSemaphore acquired_ = VK_NULL_HANDLE;
     bool swapchain_stale_ = false;
+    // Mailbox's stand-in on Windows (create_swapchain): FIFO, acquired
+    // without waiting, a frame dropped when no image is free.
+    bool never_wait_ = false;
+    uint64_t dropped_ = 0;   // frames the window didn't take for that
     // Rebuilds for a suboptimal swapchain since the window last changed: a
     // few, then it is used as it is (a surface that stays suboptimal would
     // otherwise cost a rebuild, with a wait for the GPU, every frame).
@@ -427,13 +433,28 @@ bool VulkanRenderer::pick_device(std::string* error) {
     std::string rejected;
     int best_score = -1;
     std::vector<std::pair<int, std::string>> usable;
+    // Every device by its index (what --gpu takes), its kind and Vulkan
+    // version, and why it can't be used: said once on stderr, so a log
+    // shows what there was to choose from (from GBTGhoulies--QilinRecomp).
+    std::string listing;
+    bool old_driver = false;
+    uint32_t chosen = 0;
     for (uint32_t i = 0; i < devices.size(); ++i) {
-        if (config_.gpu >= 0 && uint32_t(config_.gpu) != i) continue;
         VkPhysicalDeviceProperties props{};
         vkGetPhysicalDeviceProperties(devices[i], &props);
+        const char* kind = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU     ? "discrete"
+                           : props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? "integrated"
+                           : props.deviceType == VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU    ? "virtual"
+                           : props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU            ? "software"
+                                                                                        : "other";
+        listing += (listing.empty() ? "" : "; ") + std::to_string(i) + " " + props.deviceName + " (" + kind + ", Vulkan " +
+                   std::to_string(VK_API_VERSION_MAJOR(props.apiVersion)) + "." + std::to_string(VK_API_VERSION_MINOR(props.apiVersion)) +
+                   "." + std::to_string(VK_API_VERSION_PATCH(props.apiVersion)) + ")";
+        if (config_.gpu >= 0 && uint32_t(config_.gpu) != i) continue;
         std::string why;
         uint32_t family = UINT32_MAX;
         if (props.apiVersion < VK_API_VERSION_1_3) {
+            old_driver = true;
             why = "its driver has Vulkan " + std::to_string(VK_API_VERSION_MAJOR(props.apiVersion)) + "." +
                   std::to_string(VK_API_VERSION_MINOR(props.apiVersion)) + ", not 1.3";
         } else {
@@ -464,6 +485,7 @@ bool VulkanRenderer::pick_device(std::string* error) {
         }
         if (!why.empty()) {
             rejected += std::string(rejected.empty() ? "" : "; ") + props.deviceName + ": " + why;
+            listing += " can't be used: " + why;
             continue;
         }
         int score = 1;
@@ -477,14 +499,20 @@ bool VulkanRenderer::pick_device(std::string* error) {
             gpu_ = devices[i];
             queue_family_ = family;
             device_name_ = props.deviceName;
+            chosen = i;
         }
     }
     if (gpu_ == VK_NULL_HANDLE) {
         *error = config_.gpu >= 0 && uint32_t(config_.gpu) >= devices.size()
-                     ? "there is no Vulkan device number " + std::to_string(config_.gpu)
-                     : "no graphics device can run the renderer (" + rejected + ")";
+                     ? "there is no Vulkan device number " + std::to_string(config_.gpu) + " (there are: " + listing + ")"
+                     : "no graphics device can run the renderer (" + rejected + ")" +
+                           (old_driver ? ": update the graphics driver to one with Vulkan 1.3" : "");
         return false;
     }
+    static std::atomic<bool> listed{false};
+    if (!listed.exchange(true))
+        std::fprintf(stderr, "qilin: Vulkan devices: %s; drawing with %u%s\n", listing.c_str(), chosen,
+                     devices.size() > 1 && config_.gpu < 0 ? " (--gpu N picks another)" : "");
     std::ranges::stable_sort(usable, [](const auto& a, const auto& b) { return a.first > b.first; });
     for (auto& [score, name] : usable) devices_.push_back(std::move(name));
     if (!config_.gpu_name.empty() && config_.gpu_name != device_name_) {
@@ -671,6 +699,24 @@ void VulkanRenderer::create_swapchain() {
         extent.height = std::clamp(config_.window_height ? config_.window_height : config_.height, caps.minImageExtent.height,
                                    caps.maxImageExtent.height);
     }
+    // Windows: mailbox's newest-frame-at-each-refresh, made with FIFO. The
+    // NVIDIA driver shows a windowed mailbox swapchain past the desktop
+    // compositor's copy of the window, so window capture (PrintWindow,
+    // OBS's window capture, screenshot tools) got a black window, while FIFO
+    // goes through it. Two images, acquired without waiting: one on the
+    // display, at most one waiting for the next refresh, and a frame that
+    // finds neither free (the game's 60.1 Hz a frame ahead of a 60 Hz
+    // display, every nine seconds or so) is dropped, where mailbox would
+    // have dropped the one before it. The lag stays mailbox's: under a
+    // refresh. Only where two images are enough (minImageCount 2): with
+    // more, a queue would build up, and mailbox is kept.
+    never_wait_ = false;
+#if defined(_WIN32)
+    if (mode == VK_PRESENT_MODE_MAILBOX_KHR && caps.minImageCount <= 2) {
+        mode = VK_PRESENT_MODE_FIFO_KHR;
+        never_wait_ = true;
+    }
+#endif
     // Minimised (or not yet shown): nothing to show until it's back; the next present asks again.
     swapchain_stale_ = extent.width == 0 || extent.height == 0;
     if (swapchain_stale_) return;
@@ -681,7 +727,9 @@ void VulkanRenderer::create_swapchain() {
     // Low latency off (Config::low_latency): one image more, a frame of lag
     // for steadier pacing on a busy PC.
     const bool short_queue = locked || mode == VK_PRESENT_MODE_FIFO_KHR;
-    uint32_t images = short_queue ? std::max(caps.minImageCount, 2u) + (config_.low_latency ? 0u : 1u) : caps.minImageCount + 1;
+    uint32_t images = never_wait_   ? 2u
+                      : short_queue ? std::max(caps.minImageCount, 2u) + (config_.low_latency ? 0u : 1u)
+                                    : caps.minImageCount + 1;
     if (caps.maxImageCount && images > caps.maxImageCount) images = caps.maxImageCount;
     VkSwapchainCreateInfoKHR info{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
     info.surface = surface_;
@@ -888,7 +936,8 @@ bool VulkanRenderer::show(Target& frame) {
     // Bounded: a compositor that stops releasing images (a covered window on
     // some Wayland ones, a display asleep) drops this picture instead of
     // stopping the game and the window's events with it.
-    constexpr uint64_t acquire_wait_ns = 250'000'000;
+    // (Mailbox's stand-in doesn't wait at all: no free image drops the frame.)
+    const uint64_t acquire_wait_ns = never_wait_ ? 0 : 250'000'000;
     VkResult r = vkAcquireNextImageKHR(device_, swapchain_, acquire_wait_ns, acquired_, VK_NULL_HANDLE, &index);
     if (r == VK_ERROR_OUT_OF_DATE_KHR) {
         create_swapchain();
@@ -900,7 +949,10 @@ bool VulkanRenderer::show(Target& frame) {
         recreate_surface();
         return false;
     }
-    if (r == VK_TIMEOUT || r == VK_NOT_READY) return false;   // (the semaphore wasn't signalled: nothing to undo)
+    if (r == VK_TIMEOUT || r == VK_NOT_READY) {   // (the semaphore wasn't signalled: nothing to undo)
+        ++dropped_;
+        return false;
+    }
     if (r != VK_SUBOPTIMAL_KHR) check(r, "vkAcquireNextImageKHR");
 
     record();

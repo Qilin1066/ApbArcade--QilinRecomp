@@ -65,6 +65,8 @@ struct DisplaySettings {
     bool performance_overlay = false;  // the frame-time readout (F3), as the other recomps have it
     bool low_latency = true;    // with vsync, locked to the display: at most one frame waiting (off: one more, steadier on a busy PC)
     bool variable_refresh = false;  // a G-Sync/FreeSync display: each frame presented as the game makes it, at its exact 60.1 Hz
+    int window_width = 0;       // the window's size when last closed (not full screen), in the display's units;
+    int window_height = 0;      // 0: the largest whole multiple of the picture that fits
 };
 
 // The sound (the menu's Game page).
@@ -91,6 +93,12 @@ struct ControlSettings {
     double stick_curve = 2;
     int friction = 20;                 // force feedback on the bound wheel, percent; 0 off
 };
+
+// A built-in key (Left Ctrl for siren/start, Up for the gas, ...) bound in
+// the menu to another control is that control's alone: it no longer also
+// does what it does built in. `button` is the control it is built in for
+// (-1: the steering or the gas, which no binding has).
+[[nodiscard]] bool built_in_key(const ControlSettings& c, int scancode, int button = -1);
 
 struct Settings : ControlSettings {
     std::map<std::string, ControlSettings, std::less<>> profiles;

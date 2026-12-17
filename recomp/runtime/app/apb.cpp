@@ -106,6 +106,7 @@ struct Options {
     bool mute = false;
     std::string record, replay, profile, controller_report;
     std::uint64_t frames = 0;   // 0: until closed
+    std::string bad;            // what parse didn't take, for the usage line
 };
 
 bool parse(int argc, char** argv, Options& o) {
@@ -116,8 +117,11 @@ bool parse(int argc, char** argv, Options& o) {
         auto number = [&](auto& out) {
             if (i + 1 >= argc) return false;
             const std::string_view v = argv[++i];
-            return std::from_chars(v.data(), v.data() + v.size(), out).ec == std::errc{};
+            // The whole of it: "--frames 10k" isn't 10 frames.
+            const auto [end, ec] = std::from_chars(v.data(), v.data() + v.size(), out);
+            return ec == std::errc{} && end == v.data() + v.size();
         };
+        o.bad = std::string(flag) + ": an unknown option, or its value missing or not a whole number";
         if (flag == "--no-vsync") o.vsync = false;
         else if (flag == "--mute") o.mute = true;
         else if (flag == "--record" || flag == "--replay" || flag == "--profile" || flag == "--controller-report") {
@@ -129,8 +133,12 @@ bool parse(int argc, char** argv, Options& o) {
         else if (flag == "--frames") { if (!number(o.frames)) return false; }
         else return false;
     }
-    return (o.record.empty() || o.replay.empty()) && (o.profile.empty() || (o.profile != o.record && o.profile != o.replay)) &&
-           (o.controller_report.empty() || (o.controller_report != o.profile && o.controller_report != o.record && o.controller_report != o.replay));
+    o.bad = "--record with --replay, or one file for two of --record, --replay, --profile and --controller-report";
+    if (!((o.record.empty() || o.replay.empty()) && (o.profile.empty() || (o.profile != o.record && o.profile != o.replay)) &&
+          (o.controller_report.empty() || (o.controller_report != o.profile && o.controller_report != o.record && o.controller_report != o.replay))))
+        return false;
+    o.bad.clear();
+    return true;
 }
 
 [[noreturn]] void fail(const std::string& message) {
@@ -294,11 +302,24 @@ int main(int argc, char** argv) {
     app::report_crashes();   // a fault or an uncaught exception says what it was (crash.hpp)
 #if !defined(QILIN_IOS)   // (iPadOS: stderr is the data folder's log.txt already, ios.cpp, and main below has said this)
     std::fprintf(stderr, "%s\n", app::build_line());   // which build this is, before anything else
+    // One copy of APB at a time on the data folder (a second double-click, a
+    // shortcut while the launcher's copy runs): checked before the log, which
+    // the second would otherwise move aside under the first.
+    std::string lock_note;
+    if (!persist::lock_folder(data_folder(), "apb.lock", 3000, &lock_note)) {
+        const std::string text = "APB is already running, with the data folder " + data_folder() +
+                                 ". Close it first: two copies would write over each other's high scores and settings.";
+        std::fprintf(stderr, "apb: %s\n", text.c_str());
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "APB", text.c_str(), nullptr);
+        return 4;
+    }
     app::open_log(qilin::native_path(data_folder()));   // apb.log, and apb.old.log the run before
+    if (!lock_note.empty()) app::log("apb: %s", lock_note.c_str());
 #endif
     run_above_background();
     Options options;
     if (!parse(argc, argv, options)) {
+        if (!options.bad.empty()) app::log("apb: %s", options.bad.c_str());
         std::fprintf(stderr, "usage: apb [rom-dir] [--scale N] [--no-vsync] [--gpu N] [--frames N] [--mute]\n"
                              "           [--record FILE.qir | --replay FILE.qir] [--profile FILE]\n"
                              "           [--controller-report FILE]\n"
@@ -364,15 +385,30 @@ int main(int argc, char** argv) {
 #else
     SDL_DisplayID display = app::display_named(saved.display.monitor);
     if (!display) display = SDL_GetPrimaryDisplay();
+    SDL_Rect usable{};
+    const bool have_usable = SDL_GetDisplayUsableBounds(display, &usable) && usable.w > 0 && usable.h > 0;
+    // The largest whole multiple that fits the display (a title bar's room left); a
+    // --scale larger than that would open a window past the screen's edges, or none.
+    const int fits = have_usable ? std::max(1, std::min(usable.w / width, (usable.h - 64) / height)) : 1;
     int scale = options.scale;
     if (scale <= 0) {
-        SDL_Rect usable{};
-        scale = 1;
-        if (SDL_GetDisplayUsableBounds(display, &usable)) scale = std::max(1, std::min(usable.w / width, (usable.h - 64) / height));
+        scale = fits;
+    } else if (scale > (have_usable ? fits : 16)) {
+        app::log("apb: --scale %d is too large for the display: %d", scale, have_usable ? fits : 16);
+        scale = have_usable ? fits : 16;
     }
-    SDL_Window* window = SDL_CreateWindow("APB", width * scale, height * scale,
+    int window_width = width * scale, window_height = height * scale;
+    // Without --scale, the size the window was last closed at, if the display still has the room.
+    if (options.scale <= 0 && saved.display.window_width > 0 && saved.display.window_height > 0 &&
+        (!have_usable || (saved.display.window_width <= usable.w && saved.display.window_height <= usable.h))) {
+        window_width = std::max(saved.display.window_width, width / 2);
+        window_height = std::max(saved.display.window_height, height / 2);
+    }
+    SDL_Window* window = SDL_CreateWindow("APB", window_width, window_height,
                                           SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN);
     if (!window) fail(std::string("can't open a window: ") + SDL_GetError());
+    // No smaller than half the picture: the settings menu stays usable.
+    SDL_SetWindowMinimumSize(window, width / 2, height / 2);
     SDL_SetWindowPosition(window, static_cast<int>(SDL_WINDOWPOS_CENTERED_DISPLAY(display)), static_cast<int>(SDL_WINDOWPOS_CENTERED_DISPLAY(display)));
     if (saved.display.fullscreen && !SDL_SetWindowFullscreen(window, true)) app::log("apb: full screen: %s", SDL_GetError());
     SDL_ShowWindow(window);
@@ -595,9 +631,14 @@ int main(int argc, char** argv) {
             switch (e.type) {
             case SDL_EVENT_QUIT: quit = true; break;
             case SDL_EVENT_AUDIO_DEVICE_ADDED:
-            case SDL_EVENT_AUDIO_DEVICE_REMOVED:
-                if (sound && !e.adevice.recording && (e.type == SDL_EVENT_AUDIO_DEVICE_REMOVED || !sound->ok())) sound->request_reopen();
+            case SDL_EVENT_AUDIO_DEVICE_REMOVED: {
+                // (Added: also the chosen device back, while the default stands in for it.)
+                const char* added = e.type == SDL_EVENT_AUDIO_DEVICE_ADDED ? SDL_GetAudioDeviceName(e.adevice.which) : nullptr;
+                const bool chosen_back = added && sound && sound->standing_in() && input.settings.sound.device == added;
+                if (sound && !e.adevice.recording && (e.type == SDL_EVENT_AUDIO_DEVICE_REMOVED || !sound->ok() || chosen_back))
+                    sound->request_reopen();
                 break;
+            }
             case SDL_EVENT_KEY_DOWN:
                 if (e.key.key == SDLK_F2 && !e.key.repeat) input.test_switch = !input.test_switch;
                 break;
@@ -835,6 +876,7 @@ int main(int argc, char** argv) {
             << "\nVsync / display lock / repeats: " << actual.vsync << " / " << actual.lock_to_display << " / " << lock_repeats
             << "\nEffect / scaling: " << static_cast<int>(actual.effect) << " / " << static_cast<int>(actual.scaling)
             << "\nGame frames / presents: " << machine.frames() << " / " << renderer->frames_presented()
+            << "\nFrames the window didn't take (no image free): " << renderer->frames_dropped()
             << "\nVulkan validation errors: " << renderer->validation_errors()
             << "\nRecording enabled: " << !options.record.empty() << "\n";
     if (sound) context << sound->diagnostics();
@@ -853,6 +895,16 @@ int main(int argc, char** argv) {
     machine.on_vblank = nullptr;
     menu.finish_pending_capture();
     menu_owner.reset();
+#if !defined(QILIN_IOS)
+    // The window's size, for the next start (not a full-screen, maximised or minimised one's).
+    if (!(SDL_GetWindowFlags(window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED | SDL_WINDOW_MINIMIZED))) {
+        int window_w = 0, window_h = 0;
+        if (SDL_GetWindowSize(window, &window_w, &window_h) && window_w > 0 && window_h > 0) {
+            input.settings.display.window_width = window_w;
+            input.settings.display.window_height = window_h;
+        }
+    }
+#endif
     if (!input.settings.save(settings_path)) app::log("apb: couldn't write the settings to %s", settings_path.c_str());
     input_owner.reset();
     renderer.reset();

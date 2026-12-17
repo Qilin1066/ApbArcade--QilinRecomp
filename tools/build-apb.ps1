@@ -89,7 +89,9 @@ if (-not $RomDir) {
         if (-not (Test-Path -LiteralPath $ini)) { $ini = Join-Path $data "Qilin/apb/apb.ini" }
     }
     if (Test-Path -LiteralPath $ini) {
-        $line = Select-String -LiteralPath $ini -Pattern '^rom_dir = (.+)$' | Select-Object -First 1
+        # As UTF-8, as apb writes it (Windows PowerShell would read the system's code page: a folder
+        # with an accented letter wouldn't be found), and as apb reads it (any spacing, any case).
+        $line = Select-String -LiteralPath $ini -Encoding UTF8 -Pattern '^\s*rom_dir\s*=\s*(.+)$' | Select-Object -First 1
         if ($line) { $RomDir = $line.Matches[0].Groups[1].Value.Trim() }
     }
 }
