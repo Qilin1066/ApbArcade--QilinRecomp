@@ -11,6 +11,10 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 ## [Unreleased]
 
+## [0.27.3] - 2026-12-18
+
+- Treat a directory at apb.ini as unreadable on macOS and preserve it, including when reached through a symlink.
+
 ## [0.27.2] - 2026-12-18
 
 - Start with defaults when apb.ini cannot be read on Linux, and leave the path intact.
