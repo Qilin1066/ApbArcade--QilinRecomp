@@ -9,15 +9,29 @@
 # code goes to gen/ and gen-sound/, which git ignores: it's made from your
 # ROMs and never leaves your computer.
 set -eu
-root=$(cd "$(dirname "$0")/.." && pwd)
+# (CDPATH cleared: with it set, cd prints the folder and root would hold it twice.)
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 roms=""
 run=0
+usage="usage: tools/build-apb.sh [rom-dir] [--run]   (the folder with your APB ROMs)"
 for arg in "$@"; do
     case "$arg" in
         --run) run=1 ;;
-        *) roms=$arg ;;
+        -h|--help) echo "$usage"; exit 0 ;;
+        -*) echo "unknown option: $arg" >&2; echo "$usage" >&2; exit 2 ;;
+        *)
+            # (Two folders: say so, rather than quietly building from the last one.)
+            if [ -n "$roms" ]; then echo "more than one ROM folder given: $roms and $arg" >&2; exit 2; fi
+            roms=$arg ;;
     esac
 done
+if ! command -v cmake >/dev/null 2>&1; then
+    echo "cmake isn't installed (or isn't on the PATH): the build needs CMake 3.25 or newer" >&2
+    exit 1
+fi
+if ! command -v git >/dev/null 2>&1; then   # (CMake fetches SDL3 with it when the system has none)
+    echo "note: git isn't installed: the build can't fetch SDL3 if this system has no SDL3 of its own" >&2
+fi
 
 if [ -z "$roms" ]; then
     # The game's data folder (qilin/apb; Qilin/apb up to v0.21.0, which the
@@ -29,12 +43,15 @@ if [ -z "$roms" ]; then
     ini="$data/qilin/apb/apb.ini"
     [ -f "$ini" ] || ini="$data/Qilin/apb/apb.ini"
     if [ -f "$ini" ]; then
-        # (As apb reads it: any spacing or case, a CR left by a Windows editor.)
-        roms=$(sed -n 's/^[[:space:]]*[Rr][Oo][Mm]_[Dd][Ii][Rr][[:space:]]*=[[:space:]]*//p' "$ini" | head -n 1 | tr -d '\r')
+        # (As apb reads it: any spacing or case, a CR left by a Windows editor,
+        # a byte-order mark, spaces after the path, and the last of two.)
+        bom=$(printf '\357\273\277')
+        roms=$(sed -e "1s/^$bom//" -n -e 's/^[[:space:]]*[Rr][Oo][Mm]_[Dd][Ii][Rr][[:space:]]*=[[:space:]]*//p' "$ini" |
+               tr -d '\r' | sed 's/[[:space:]]*$//' | tail -n 1)
     fi
 fi
 if [ -z "$roms" ]; then
-    echo "usage: tools/build-apb.sh <rom-dir> [--run]   (the folder with your APB ROMs)" >&2
+    echo "$usage" >&2
     exit 2
 fi
 if [ ! -d "$roms" ]; then
@@ -49,7 +66,11 @@ cmake -S "$root" -B "$build" -DCMAKE_BUILD_TYPE=Release
 step "Building the recompiler"
 cmake --build "$build" --target qilin --parallel
 step "Checking the ROMs"
-"$build/qilin" verify "$roms"
+if ! "$build/qilin" verify "$roms"; then
+    echo "$roms isn't a complete APB rev 7 ROM set: MAME's apb set, all 36 files, unzipped into a folder of their own." >&2
+    echo "The files above are the ones missing or different. Give the folder that holds the right set." >&2
+    exit 1
+fi
 step "Lifting the main CPU (T-11)"
 "$build/qilin" lift "$roms" --out "$root/gen"
 step "Lifting the sound CPU (6502)"

@@ -14,7 +14,7 @@ set -eu
 kit=$(cd "$1" && pwd)
 sim=
 [ $# -ge 2 ] && sim=$(cd "$2" && pwd)
-here=$(cd "$(dirname "$0")" && pwd)
+here=$(CDPATH= cd "$(dirname "$0")" && pwd)
 . "$here/games.sh"
 . "$here/smoke-flags.sh"
 EXE=${EXE%.exe}

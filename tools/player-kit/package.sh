@@ -20,7 +20,7 @@
 set -eu
 version=$1
 out=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
-here=$(cd "$(dirname "$0")" && pwd)
+here=$(CDPATH= cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 . "$here/games.sh"
 build=${BUILD_DIR:-$root/build-player-kit}

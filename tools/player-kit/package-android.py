@@ -21,7 +21,10 @@ ABIS = {
 def package_device_builder(kit, build, compiler, ndk, abi="arm64-v8a"):
     spec = ABIS[abi]
     with compiler.open("rb") as source:
-        if hashlib.file_digest(source, "sha256").hexdigest() != spec["zig"]:
+        digest = hashlib.sha256()   # (in blocks: hashlib.file_digest needs Python 3.11)
+        for block in iter(lambda: source.read(1 << 20), b""):
+            digest.update(block)
+        if digest.hexdigest() != spec["zig"]:
             raise ValueError(f"Use the unmodified Zig 0.17.1 Linux executable for {abi}.")
     if "Pkg.Revision = 29.0.14206865" not in (ndk / "source.properties").read_text():
         raise ValueError("The device builder requires the Android NDK r29 used for the game runtime.")

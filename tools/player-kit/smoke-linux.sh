@@ -15,7 +15,7 @@
 set -eu
 tarball=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 floor=${2:-2.35}
-here=$(cd "$(dirname "$0")" && pwd)
+here=$(CDPATH= cd "$(dirname "$0")" && pwd)
 . "$here/smoke-flags.sh"
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT

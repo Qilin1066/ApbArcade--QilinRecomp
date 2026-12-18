@@ -10,7 +10,7 @@
 # stand-in, linked with the kit's library), then runs it.
 set -eu
 dmg=$1
-here=$(cd "$(dirname "$0")" && pwd)
+here=$(CDPATH= cd "$(dirname "$0")" && pwd)
 . "$here/games.sh"
 . "$here/smoke-flags.sh"
 EXE=${EXE%.exe}

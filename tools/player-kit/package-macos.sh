@@ -35,7 +35,7 @@
 set -eu
 version=$1
 out=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
-here=$(cd "$(dirname "$0")" && pwd)
+here=$(CDPATH= cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 . "$here/games.sh"
 EXE=${EXE%.exe}  # no .exe on macOS
@@ -60,7 +60,7 @@ cmake --install "$build" --component apb --prefix "$contents/Resources"
 ios_kit=${IOS_KIT:-}
 if [ -z "$ios_kit" ]; then
     ios_kit="$stage/ios-kit"
-    "$here/package-ios-kit.sh" "$version" "$ios_kit" device
+    BUILD_DIR= "$here/package-ios-kit.sh" "$version" "$ios_kit" device   # (its own build folder, not the macOS one BUILD_DIR names)
 fi
 [ -f "$ios_kit/lib/lib${game}_ios_kit.a" ] || { echo "no iOS kit in $ios_kit" >&2; exit 1; }
 cp -R "$ios_kit" "$contents/Resources/ios-kit"
@@ -99,7 +99,7 @@ cat > "$contents/Info.plist" <<EOF
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.games</string>
 	<key>LSMinimumSystemVersion</key>
-	<string>13.3</string>
+	<string>14.5</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>

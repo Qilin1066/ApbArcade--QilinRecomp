@@ -22,7 +22,7 @@
 set -euo pipefail
 [ $# = 2 ] || { echo "usage: $0 <version> <output folder>" >&2; exit 2; }
 version=$1; out=$(mkdir -p "$2" && cd "$2" && pwd)
-root=$(cd "$(dirname "$0")/../.." && pwd)
+root=$(CDPATH= cd "$(dirname "$0")/../.." && pwd)
 here=$root/tools/player-kit
 builds=${QILIN_ANDROID_BUILD:-$root/build-android}
 
@@ -32,7 +32,8 @@ kit_targets="apb_kit qilin"
 case $version in
     *[!0-9.]*|"") code=2 ;;  # a development build (the previews were 2)
     *) IFS=. read -r major minor patch <<< "$version"
-       code=$(( major * 1000000 + minor * 1000 + ${patch:-0} )) ;;
+       # (Base 10: "0.08.0" would be read as octal and stop the build.)
+       code=$(( 10#${major:-0} * 1000000 + 10#${minor:-0} * 1000 + 10#${patch:-0} )) ;;
 esac
 
 stage=$(mktemp -d)

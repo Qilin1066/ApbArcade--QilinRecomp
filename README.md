@@ -2,7 +2,7 @@
 
 **Plays on Windows, macOS, Linux and iPad / iPhone (iOS).** The Mac download installs it on your iPad or iPhone.
 
-A static recompilation of **APB — All Points Bulletin** (Atari Games, Atari System 2 arcade hardware, 1987) into portable C++23 with a Vulkan 1.3 renderer, for 64-bit Windows, Linux and macOS on x86-64 or ARM64. Any GPU with a Vulkan 1.3 driver is in scope, down to the Raspberry Pi 4 (Mesa 24.3+). Macs run it through MoltenVK (macOS 10.15 or later).
+A static recompilation of **APB — All Points Bulletin** (Atari Games, Atari System 2 arcade hardware, 1987) into portable C++23 with a Vulkan 1.3 renderer, for 64-bit Windows, Linux and macOS on x86-64 or ARM64. Any GPU with a Vulkan 1.3 driver is in scope, down to the Raspberry Pi 4 (Mesa 24.3+). Macs run it through MoltenVK (the game itself runs on macOS 10.15 or later; the download, which builds it with Xcode 16's tools, needs macOS 14.5).
 
 > **No game data is included, and none ever will be.** You need your own copy of the rev 7 ROM set (MAME's `apb`). The tools read it from a directory you give them.
 
@@ -103,6 +103,16 @@ Both find Visual Studio's CMake and Git themselves. If something stops, the wind
 ```sh
 tools/build-apb.sh "/path/to/APB ROMs" --run
 ```
+
+It needs CMake 3.25 or newer, git (CMake fetches SDL3 with it when the system has none) and a compiler from the table under **Building**. On Debian, Ubuntu or Raspberry Pi OS, SDL3's build needs these too:
+
+```sh
+sudo apt install g++-14 cmake git libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev \
+  libxtst-dev libxfixes-dev libxkbcommon-dev libwayland-dev libdecor-0-dev libegl-dev libdrm-dev libgbm-dev \
+  libasound2-dev libpulse-dev libudev-dev libdbus-1-dev libvulkan1
+```
+
+On a Mac the game draws through MoltenVK, which the build doesn't bring: install it first (`brew install molten-vk`), or the game builds and then can't start.
 
 `apb` remembers the ROM folder, so after the first run it starts with no arguments (on Windows, `build-apb\Release\apb.exe`). Without a verified folder it asks with a folder picker.
 

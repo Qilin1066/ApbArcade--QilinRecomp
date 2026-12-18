@@ -18,7 +18,7 @@ $place = Join-Path $Place ("Kit [check] " + [char]0x00e9 + [char]0x0142)
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 if (-not [System.IO.File]::Exists($Zip)) { Fail "no $Zip" }
 [System.IO.Compression.ZipFile]::ExtractToDirectory($Zip, $place)   # not Expand-Archive: its destination is a wildcard pattern
-$top = Join-Path $place "ApbArcade--QilinRecomp"
+$top = (Get-Item -LiteralPath (Join-Path $place "ApbArcade--QilinRecomp")).FullName   # (as FullName spells it: files.txt's paths are cut from those)
 $kit = Join-Path $top "kit"
 
 # The layout.

@@ -5,7 +5,8 @@
 #   android-selftest.sh <the -android-selftest.apk>
 set -euo pipefail
 adb install -r "$1"
-pkg=$(adb shell pm list packages | tr -d '\r' | sed -n 's/^package://p' | grep '\.device$' | head -1)
+pkg=$(adb shell pm list packages | tr -d '\r' | sed -n 's/^package://p' | grep '\.device$' | head -1 || true)
+[ -n "$pkg" ] || { echo "android-selftest: no *.device package installed after adb install $1" >&2; exit 1; }
 activity=$(adb shell cmd package resolve-activity --brief -c android.intent.category.LAUNCHER "$pkg" | tr -d '\r' | tail -1)
 echo "Self-test of $pkg ($activity)"
 adb logcat -c || true
@@ -21,7 +22,7 @@ grep -q 'SELFTEST OK' <<< "$log" && exit 0
 
 echo "::group::Diagnostics"
 apk_dir=$(dirname "$(adb shell pm path "$pkg" | tr -d '\r' | sed -n 's/^package://p' | head -1)")
-lib=$(adb shell ls -d "$apk_dir"/lib/* | tr -d '\r' | head -1)
+lib=$(adb shell ls -d "$apk_dir"/lib/* | tr -d '\r' | head -1 || true)   # (the diagnostics go on without it)
 adb shell getprop ro.product.cpu.abilist
 adb shell getprop ro.dalvik.vm.native.bridge
 adb shell run-as "$pkg" ls -l "$lib" || true

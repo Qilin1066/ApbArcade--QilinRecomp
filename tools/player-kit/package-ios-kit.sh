@@ -42,7 +42,7 @@ if [ -d "$destination" ] && { [ ! -f "$destination/README-ios.txt" ] || [ ! -f "
     done
 fi
 sdk=${3:-device}
-here=$(cd "$(dirname "$0")" && pwd)
+here=$(CDPATH= cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 . "$here/games.sh"
 EXE=${EXE%.exe}

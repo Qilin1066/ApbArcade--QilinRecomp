@@ -71,8 +71,23 @@ if ($onWindows) {
 
 if ($Pull) {
     Write-Host "== Getting the latest code" -ForegroundColor Cyan
+    # Each reason a pull can't be done, said as it is (not "you changed files" for all of them).
+    & git -C $root rev-parse --is-inside-work-tree 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "this folder isn't a git clone (a downloaded .zip, say), so it can't update itself: get the project with 'git clone https://github.com/Qilin1066/ApbArcade--QilinRecomp', or download the latest again." }
+    & git -C $root rev-parse --abbrev-ref --symbolic-full-name "@{u}" 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "this clone's branch follows no branch on GitHub, so there's nothing to pull: 'git checkout main' first." }
+    $before = & git -C $root rev-parse HEAD
     & git -C $root pull --ff-only
-    if ($LASTEXITCODE -ne 0) { throw "git pull failed (exit code $LASTEXITCODE). If you changed files in the project folder, that's why." }
+    if ($LASTEXITCODE -ne 0) { throw "git pull failed (exit code $LASTEXITCODE). If you changed files in the project folder, that's why ('git status' lists them)." }
+    $after = & git -C $root rev-parse HEAD
+    if ($before -ne $after) {
+        # This copy of the script was read before the pull: the new one builds the new code.
+        $again = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $PSCommandPath)
+        if ($RomDir) { $again += @("-RomDir", $RomDir) }
+        if ($Run) { $again += "-Run" }
+        & (Get-Process -Id $PID).Path @again
+        exit $LASTEXITCODE
+    }
 }
 
 if (-not $RomDir) {
@@ -91,7 +106,8 @@ if (-not $RomDir) {
     if (Test-Path -LiteralPath $ini) {
         # As UTF-8, as apb writes it (Windows PowerShell would read the system's code page: a folder
         # with an accented letter wouldn't be found), and as apb reads it (any spacing, any case).
-        $line = Select-String -LiteralPath $ini -Encoding UTF8 -Pattern '^\s*rom_dir\s*=\s*(.+)$' | Select-Object -First 1
+        # (The last of two, as apb takes it.)
+        $line = Select-String -LiteralPath $ini -Encoding UTF8 -Pattern '^\s*rom_dir\s*=\s*(.+)$' | Select-Object -Last 1
         if ($line) { $RomDir = $line.Matches[0].Groups[1].Value.Trim() }
     }
 }
@@ -110,6 +126,9 @@ if (-not $RomDir) { $RomDir = Read-Host "The folder with your APB ROMs" }
 if (-not (Test-Path -LiteralPath $RomDir -PathType Container)) { throw "no such folder: $RomDir (choose another with -RomDir <folder>)" }
 # A whole path: -Run starts the game in its own folder, where a relative one would name another.
 $RomDir = (Resolve-Path -LiteralPath $RomDir).ProviderPath
+# No backslash at the end (tab completion adds one): Windows PowerShell would pass "D:\APB ROMs\" to
+# qilin with the closing quote escaped, gluing the next arguments onto the folder. A drive's root keeps it.
+if ($RomDir.Length -gt 3) { $RomDir = $RomDir.TrimEnd('\', '/') }
 
 $build = Join-Path $root "build-apb"
 $gen = (Join-Path $root "gen") -replace '\\', '/'
