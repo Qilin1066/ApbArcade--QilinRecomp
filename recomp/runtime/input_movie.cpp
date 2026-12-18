@@ -79,10 +79,22 @@ bool Writer::open(const std::string& path, const std::array<std::uint8_t, 512>& 
     for (const auto v : version) buffer_.push_back(static_cast<std::uint8_t>(v));
     buffer_.insert(buffer_.end(), eeprom.begin(), eeprom.end());
     encode(buffer_, initial);
-    return flush();
+    if (flush()) return true;
+    // Nothing usable was written (a full drive): the file goes, or it would stop the same
+    // --record from being tried again ("exists").
+    std::error_code ec;
+    std::filesystem::remove(native_path(path), ec);
+    error_ = path + ": " + error_;
+    return false;
 }
 bool Writer::frame(std::uint64_t number, const sys2::Inputs& input) {
     if (!file_) return false;
+    if (number >= max_frames && number == next_) {
+        // Ten hours, as long as a replay takes: the recording ends there, whole, rather than cut off.
+        const bool ended = finish(number);
+        error_ = ended ? "The input recording reached its ten-hour limit and was ended there" : error_;
+        return false;
+    }
     if (number != next_ || number >= max_frames) return failed("Input recording frame order or duration is invalid");
     buffer_.assign(1, 'F'); put(buffer_, number, 8); encode(buffer_, input);
     if (!flush()) return false;
@@ -126,6 +138,14 @@ bool Reader::load(const std::string& path) {
     for (;;) {
         const int type = input.get();
         if (type == EOF) break;
+        if (type == 0) {
+            // Zeros to the end: the file system's own fill after a power cut or a crash part way
+            // through a recording (its records were flushed, not synced). The frames before
+            // them are whole, as with a file cut short.
+            int next = 0;
+            while ((next = input.get()) == 0) {}
+            if (next == EOF && !input.bad()) break;
+        }
         if (type != 'F' && type != 'E') return fail("Invalid input recording record");
         record.assign(type == 'F' ? 26 : 13, 0);
         record[0] = static_cast<std::uint8_t>(type);

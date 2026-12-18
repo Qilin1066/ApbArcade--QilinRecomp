@@ -1103,12 +1103,20 @@ void Menu::game_tab() {
                 restore_note_ = persist::request_eeprom_restore(eeprom_path, copies_[i].file, &error)
                                     ? "The high scores of " + copies_[i].label + " will be put back the next time APB starts; the present ones join this list."
                                     : error;
+                pending_restore_checked_ = false;
             }
             ImGui::SameLine();
             ImGui::TextUnformatted(copies_[i].label.c_str());
             ImGui::PopID();
         }
         if (!restore_note_.empty()) ImGui::TextWrapped("%s", restore_note_.c_str());
+        // A copy chosen by mistake can be taken back before the next start puts it back.
+        if (!pending_restore_checked_) pending_restore_ = persist::pending_eeprom_restore(eeprom_path), pending_restore_checked_ = true;
+        if (!pending_restore_.empty() && ImGui::Button("Don't put them back")) {
+            std::string error;
+            restore_note_ = persist::cancel_eeprom_restore(eeprom_path, &error) ? "Nothing will be put back: the present high scores stay." : error;
+            pending_restore_checked_ = false;
+        }
     }
 
     ImGui::SeparatorText("About");

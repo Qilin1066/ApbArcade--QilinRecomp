@@ -64,7 +64,7 @@ constexpr char build[] = "APB QilinRecomp " QILIN_APP_VERSION " (" QILIN_BUILD_O
 // signal handler.
 std::atomic<std::FILE*> g_log_file{nullptr};
 #if !defined(_WIN32)
-int g_log_fd = -1;
+std::atomic<int> g_log_fd{-1};   // (lock-free: the signal handler reads it)
 #endif
 
 #if defined(_WIN32)
@@ -110,7 +110,7 @@ void crashed(int sig, siginfo_t* info, void*) {
     hex(reinterpret_cast<unsigned long long>(info ? info->si_addr : nullptr), 16);
     text("\n");
     (void)!write(2, line, n);
-    if (g_log_fd >= 0) (void)!write(g_log_fd, line, n);   // (the log file is unbuffered: nothing of it is waiting)
+    if (const int fd = g_log_fd.load(std::memory_order_relaxed); fd >= 0) (void)!write(fd, line, n);   // (the log file is unbuffered: nothing of it is waiting)
 }
 #endif
 
@@ -154,7 +154,7 @@ bool open_log(const std::filesystem::path& folder) {
     std::setvbuf(f, nullptr, _IONBF, 0);
     std::fprintf(f, "%s\n", build);   // which build wrote it, first
 #if !defined(_WIN32)
-    g_log_fd = fileno(f);
+    g_log_fd.store(fileno(f), std::memory_order_relaxed);
 #endif
     g_log_file.store(f, std::memory_order_release);   // open until the process ends
     return true;
@@ -182,10 +182,20 @@ void report_crashes() {
 #if defined(_WIN32)
     const LPTOP_LEVEL_EXCEPTION_FILTER before = SetUnhandledExceptionFilter(crashed);
     if (before != crashed) runtime_filter = before;
+    // A stack overflow's filter runs on what's left of the stack: kept large enough for its line.
+    ULONG guarantee = 64 * 1024;
+    (void)SetThreadStackGuarantee(&guarantee);
 #else
+    // The handler runs on a stack of its own: a stack overflow (deep native recursion)
+    // leaves none on the thread's, and it would die without its line.
+    static std::byte alternate[64 * 1024];
+    stack_t stack{};
+    stack.ss_sp = alternate;
+    stack.ss_size = sizeof alternate;
+    const bool own_stack = sigaltstack(&stack, nullptr) == 0;
     struct sigaction action {};
     action.sa_sigaction = crashed;
-    action.sa_flags = SA_SIGINFO | SA_RESETHAND;
+    action.sa_flags = SA_SIGINFO | SA_RESETHAND | (own_stack ? SA_ONSTACK : 0);
     sigemptyset(&action.sa_mask);
     for (const int sig : {SIGSEGV, SIGBUS, SIGILL, SIGFPE}) sigaction(sig, &action, nullptr);
 #endif

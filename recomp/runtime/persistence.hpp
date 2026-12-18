@@ -73,6 +73,10 @@ struct EepromCopy {
 bool keep_eeprom_copy(const std::string& eeprom_path, const Eeprom::Bytes& bytes, std::string* error = nullptr);
 [[nodiscard]] std::vector<EepromCopy> eeprom_copies(const std::string& eeprom_path);   // newest first
 bool request_eeprom_restore(const std::string& eeprom_path, const std::string& file, std::string* error = nullptr);
+// A request made and not yet carried out: the copy's file name, or empty.
+[[nodiscard]] std::string pending_eeprom_restore(const std::string& eeprom_path);
+// Takes back a request made in the menu (a copy chosen by mistake): true if there's none now.
+bool cancel_eeprom_restore(const std::string& eeprom_path, std::string* error = nullptr);
 // none: no request. done: the copy is the EEPROM now, and what was there is
 // in the history. failed: *error says why; the request is set aside as
 // restore-save.failed.txt so the next start doesn't stop at it again, and the

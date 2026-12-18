@@ -116,6 +116,10 @@ private:
     }
     int applied_volume_ = 100;   // a new stream starts at full
     Uint64 retry_at_ = 0;
+    // Between tries while there's no device (or one that stops taking sound): one second, doubled
+    // at each failure to sixteen, so an outage doesn't stall the game for a reopen every second;
+    // back to one when a device is added or removed, or once one has played for ten seconds.
+    Uint64 retry_delay_ = 1000, playing_since_ = 0;
     SDL_AudioStream* stream_ = nullptr;
     bool using_named_ = false, fallback_ = false;
     bool started_ = false;

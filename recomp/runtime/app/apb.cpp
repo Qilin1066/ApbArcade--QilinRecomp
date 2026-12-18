@@ -106,14 +106,20 @@ struct Options {
     bool mute = false;
     std::string record, replay, profile, controller_report;
     std::uint64_t frames = 0;   // 0: until closed
+    bool help = false, version = false;   // --help / --version: say so and stop
     std::string bad;            // what parse didn't take, for the usage line
 };
 
+bool help_flag(std::string_view flag) { return flag == "--help" || flag == "-h" || flag == "-?" || flag == "/?"; }
+
 bool parse(int argc, char** argv, Options& o) {
     int i = 1;
-    if (argc > 1 && std::string_view(argv[1]).substr(0, 2) != "--") o.rom_dir = argv[i++];   // else the saved folder, or ask
+    // (A ROM folder never starts with "-": "-h" asks for help, not for a folder of that name.)
+    if (argc > 1 && argv[1][0] != '-' && !help_flag(argv[1])) o.rom_dir = argv[i++];   // else the saved folder, or ask
     for (; i < argc; ++i) {
         const std::string_view flag = argv[i];
+        if (help_flag(flag)) { o.help = true; continue; }
+        if (flag == "--version") { o.version = true; continue; }
         auto number = [&](auto& out) {
             if (i + 1 >= argc) return false;
             const std::string_view v = argv[++i];
@@ -239,7 +245,15 @@ const std::string& data_folder() {
             const char* value = SDL_getenv(name);   // UTF-8 on every platform
             return std::string(value ? value : "");
         };
-        if (const std::string managed = env("QILIN_SAVE_DIR"); !managed.empty()) return managed + "/";
+        if (std::string managed = env("QILIN_SAVE_DIR"); !managed.empty()) {
+            // Made if it isn't there yet (set by hand, or a new download's data folder): else
+            // nothing, the settings and high scores included, could be saved in it.
+            while (managed.size() > 1 && (managed.back() == '/' || managed.back() == '\\')) managed.pop_back();
+            std::error_code ec;
+            std::filesystem::create_directories(qilin::native_path(managed), ec);
+            if (ec) app::log("apb: can't create QILIN_SAVE_DIR %s (%s)", managed.c_str(), ec.message().c_str());
+            return managed + "/";
+        }
         const auto sdl_folder = [] {   // SDL's own choice, when there's nothing better
             char* pref = SDL_GetPrefPath("Qilin", "apb");
             std::string path = pref ? pref : "";
@@ -300,6 +314,18 @@ int main(int argc, char** argv) {
     const CommandLine command_line(argc, argv);
     argc = command_line.count(); argv = command_line.values();
     app::report_crashes();   // a fault or an uncaught exception says what it was (crash.hpp)
+    Options options;
+    const bool parsed = parse(argc, argv, options);
+    constexpr const char* usage = "usage: apb [rom-dir] [--scale N] [--no-vsync] [--gpu N] [--frames N] [--mute]\n"
+                                  "           [--record FILE.qir | --replay FILE.qir] [--profile FILE]\n"
+                                  "           [--controller-report FILE] [--help] [--version]\n"
+                                  "  (no rom-dir: the folder used last time, else apb asks for it)\n";
+    // Asked for help or the version: answered before anything else, even with the game running.
+    if (parsed && (options.help || options.version)) {
+        if (options.version) std::printf("%s\n", app::build_line());
+        if (options.help) std::printf("%s", usage);
+        return 0;
+    }
 #if !defined(QILIN_IOS)   // (iPadOS: stderr is the data folder's log.txt already, ios.cpp, and main below has said this)
     std::fprintf(stderr, "%s\n", app::build_line());   // which build this is, before anything else
     // One copy of APB at a time on the data folder (a second double-click, a
@@ -317,13 +343,9 @@ int main(int argc, char** argv) {
     if (!lock_note.empty()) app::log("apb: %s", lock_note.c_str());
 #endif
     run_above_background();
-    Options options;
-    if (!parse(argc, argv, options)) {
+    if (!parsed) {
         if (!options.bad.empty()) app::log("apb: %s", options.bad.c_str());
-        std::fprintf(stderr, "usage: apb [rom-dir] [--scale N] [--no-vsync] [--gpu N] [--frames N] [--mute]\n"
-                             "           [--record FILE.qir | --replay FILE.qir] [--profile FILE]\n"
-                             "           [--controller-report FILE]\n"
-                             "  (no rom-dir: the folder used last time, else apb asks for it)\n");
+        std::fprintf(stderr, "%s", usage);
         return 2;
     }
     // Controllers count when the window isn't the active one too: started
@@ -331,10 +353,8 @@ int main(int argc, char** argv) {
     // ignore every controller until the window is clicked.
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     SDL_SetHint(SDL_HINT_APP_NAME, "APB");   // what the system's sound mixer and the like call it
-    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
-        app::log("apb: SDL: %s", SDL_GetError());
-        return 1;
-    }
+    // (Said in a message box too: started by a double-click, there's no terminal to read.)
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) fail(std::string("the window system couldn't start (SDL: ") + SDL_GetError() + ")");
     if (!options.mute && !SDL_InitSubSystem(SDL_INIT_AUDIO))
         app::log("apb: audio unavailable, will retry: %s", SDL_GetError());
     // The player's settings: the controls (for the input below), the display and the ROM folder.
@@ -549,7 +569,7 @@ int main(int argc, char** argv) {
     if (loaded_eeprom == persist::Eeprom::Loaded::backup) menu.notify("Recovered high scores and audits from the EEPROM backup");
     if (loaded_eeprom == persist::Eeprom::Loaded::invalid) menu.notify(eeprom.error());
     if (restored == persist::Restore::done) menu.notify("The earlier high scores were put back (the ones they replaced are in the Game page's list)");
-    if (restored == persist::Restore::failed) menu.notify(restore_error);
+    if (restored == persist::Restore::failed || (restored == persist::Restore::done && !restore_error.empty())) menu.notify(restore_error);
     if (!options.replay.empty()) menu.notify(replay.interrupted() ? "Replaying validated inputs from an interrupted recording" : "Playing recorded inputs; controller input is ignored");
     if (!options.replay.empty() && replay.version() != movie::build_version())
         menu.notify("This recording was made by another version (" + (replay.version().empty() ? std::string("unknown") : replay.version()) +
@@ -854,7 +874,11 @@ int main(int argc, char** argv) {
         lock_frames = -30;
         stop = scheduler.run(frames_to_run);
     }
-    if (recording.active() && !recording.finish(machine.frames())) app::log("apb: %s", recording.error().c_str());
+    if (recording.active() && !recording.finish(machine.frames())) {
+        // Said on screen too: the recording asked for (a bug report's, say) is incomplete or missing.
+        app::log("apb: %s", recording.error().c_str());
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "APB: the recording couldn't be finished", recording.error().c_str(), window);
+    }
 
     if (options.replay.empty() && !eeprom.save(machine.eeprom())) {
         report_save_failure();

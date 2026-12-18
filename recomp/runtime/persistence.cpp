@@ -231,6 +231,7 @@ Publication publish_file(const std::filesystem::path& requested, const std::func
         return Publication::failed;
     }
     bool ok = false;
+    errno = 0;   // (what a failed write leaves here says why: a full drive, say)
     try {
         ok = write(file) && std::fflush(file) == 0 && std::ferror(file) == 0;
     } catch (...) {
@@ -246,17 +247,33 @@ Publication publish_file(const std::filesystem::path& requested, const std::func
 #endif
     if (std::fclose(file) != 0) ok = false;
     bool exists = false;
+    std::string why = ok ? std::string() : "the data couldn't be written (" + std::string(std::strerror(errno ? errno : EIO)) + ")";
     if (ok) {
 #ifdef _WIN32
         const DWORD flags = MOVEFILE_WRITE_THROUGH | (overwrite ? MOVEFILE_REPLACE_EXISTING : 0);
-        ok = MoveFileExW(temporary.c_str(), destination.c_str(), flags) != 0;
+        // A virus scanner, a search indexer or a sync client (OneDrive) briefly holding the
+        // file it replaces makes the move fail with a sharing violation or access denied:
+        // tried again for up to half a second before the save is given up.
+        DWORD failure = 0;
+        for (int attempt = 0; attempt < 10; ++attempt) {
+            ok = MoveFileExW(temporary.c_str(), destination.c_str(), flags) != 0;
+            if (ok) break;
+            failure = GetLastError();
+            if (failure != ERROR_SHARING_VIOLATION && failure != ERROR_ACCESS_DENIED && failure != ERROR_LOCK_VIOLATION) break;
+            if (failure == ERROR_ACCESS_DENIED) {   // (a read-only file or a folder: no wait will help)
+                const DWORD attributes = GetFileAttributesW(destination.c_str());
+                if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_DIRECTORY))) break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        if (!ok) why = std::system_category().message(static_cast<int>(failure));
         if (!ok && !overwrite) {
-            const DWORD failure = GetLastError();
             exists = failure == ERROR_FILE_EXISTS || failure == ERROR_ALREADY_EXISTS ||
                      GetFileAttributesW(destination.c_str()) != INVALID_FILE_ATTRIBUTES;
         }
 #else
         ok = overwrite ? rename(temporary.c_str(), destination.c_str()) == 0 : publish_new(temporary, destination);
+        if (!ok) why = std::strerror(errno);
         exists = !ok && !overwrite && errno == EEXIST;
         if (ok) {
             const auto parent = destination.has_parent_path() ? destination.parent_path() : std::filesystem::path(".");
@@ -268,7 +285,7 @@ Publication publish_file(const std::filesystem::path& requested, const std::func
     if (!ok) {
         std::error_code ignored;
         std::filesystem::remove(temporary, ignored);
-        if (!exists && error) *error = "Could not complete save publication: " + utf8_path(destination);
+        if (!exists && error) *error = "Could not save " + utf8_path(destination) + (why.empty() ? std::string() : ": " + why);
     }
     return ok ? Publication::written : exists ? Publication::exists : Publication::failed;
 }
@@ -431,6 +448,23 @@ bool request_eeprom_restore(const std::string& eeprom_path, const std::string& f
     return replace(beside(eeprom_path, "restore-save.txt"), file + "\n", error);
 }
 
+std::string pending_eeprom_restore(const std::string& eeprom_path) {
+    std::ifstream in(native_path(beside(eeprom_path, "restore-save.txt")), std::ios::binary);
+    std::string name;
+    if (!in || !std::getline(in, name)) return {};
+    if (name.starts_with("\xEF\xBB\xBF")) name.erase(0, 3);
+    if (name.ends_with('\r')) name.pop_back();
+    return copy_time(name) ? name : std::string();
+}
+
+bool cancel_eeprom_restore(const std::string& eeprom_path, std::string* error) {
+    if (error) error->clear();
+    std::error_code ec;
+    std::filesystem::remove(native_path(beside(eeprom_path, "restore-save.txt")), ec);
+    if (ec && error) *error = "The request to put the high scores back couldn't be removed: " + ec.message();
+    return !ec;
+}
+
 Restore apply_eeprom_restore(const std::string& eeprom_path, std::string* error) {
     if (error) error->clear();
     const auto request = native_path(beside(eeprom_path, "restore-save.txt"));
@@ -466,7 +500,15 @@ Restore apply_eeprom_restore(const std::string& eeprom_path, std::string* error)
     }
     if (why.empty()) {
         trim_history(eeprom_path, copy_names(eeprom_path));
-        std::filesystem::remove(request, ec);
+        // The request must go: left there (a sync client or a scanner holding it), the next start
+        // would put the same copy back again, over the high scores made since.
+        if (!std::filesystem::remove(request, ec) && ec) {
+            std::error_code renamed;
+            std::filesystem::rename(request, native_path(beside(eeprom_path, "restore-save.done.txt")), renamed);
+            if (renamed && !replace(utf8_path(request), std::string_view{}, nullptr) && error)
+                *error = "The earlier high scores were put back, but the request " + utf8_path(request) +
+                         " couldn't be removed: delete it, or the next start puts them back again";
+        }
         return Restore::done;
     }
     // Set aside, so the next start plays what is there instead of failing here again.

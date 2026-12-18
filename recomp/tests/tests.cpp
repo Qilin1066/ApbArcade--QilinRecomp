@@ -1233,6 +1233,13 @@ void test_movies_and_profiles() {
     CHECK(reader.load(interrupted) && reader.interrupted() && reader.duration() == 2);
     { std::ofstream tail(interrupted, std::ios::binary | std::ios::app); tail << 'F' << "short"; }
     CHECK(reader.load(interrupted) && reader.interrupted() && reader.duration() == 2);
+    // A tail of zeros (a file system's fill after a power cut): the frames before it replay.
+    const auto zeroed = (dir / "zeroed.qir").string();
+    { qilin::movie::Writer writer; CHECK(writer.open(zeroed, eeprom, initial)); CHECK(writer.frame(1, chosen)); }
+    { std::ofstream tail(zeroed, std::ios::binary | std::ios::app); tail << std::string(4096, '\0'); }
+    CHECK(reader.load(zeroed) && reader.interrupted() && reader.duration() == 2);
+    { std::ofstream tail(zeroed, std::ios::binary | std::ios::app); tail << 'x'; }   // (something after the zeros: damage)
+    CHECK(!reader.load(zeroed));
     const auto damaged = (dir / "damaged.qir").string();
     fs::copy_file(fs::path(std::u8string(path.begin(), path.end())), damaged);
     { std::fstream file(damaged, std::ios::binary | std::ios::in | std::ios::out); file.seekp(580); file.put('X'); }
@@ -1482,6 +1489,12 @@ void test_persistence() {
             // EEPROM (0x99), which prunes that very copy from the history.
             CHECK(persist::request_eeprom_restore(nv, copies[4].file, &error));
             CHECK(fs::exists(folder / "restore-save.txt"));
+            // Taken back in the menu: nothing is put back at the next start.
+            CHECK(persist::pending_eeprom_restore(nv) == copies[4].file);
+            CHECK(persist::cancel_eeprom_restore(nv, &error) && error.empty() && persist::pending_eeprom_restore(nv).empty());
+            CHECK(persist::apply_eeprom_restore(nv, &error) == persist::Restore::none);
+            CHECK(persist::cancel_eeprom_restore(nv, &error));   // (none to take back: fine)
+            CHECK(persist::request_eeprom_restore(nv, copies[4].file, &error));
             CHECK(persist::apply_eeprom_restore(nv, &error) == persist::Restore::done && error.empty());
             CHECK(!fs::exists(folder / "restore-save.txt"));
             Eeprom::Bytes now;
@@ -1642,6 +1655,9 @@ void test_identify() {
     // The other set: named, exit 3.
     i = ask(folder({{"a.rom", "alpha"}, {"b2.rom", "bravo2"}, {"c.rom", "charlie"}}));
     CHECK(i.code == 3 && !i.ok && i.id == "apbx" && i.version == "X" && says(i, "rev X") && says(i, "MAME's apbx"));
+    // ... with its names in upper case, as some tools unpack them (Linux tells the cases apart): still named.
+    i = ask(folder({{"A.ROM", "alpha"}, {"B2.ROM", "bravo2"}, {"C.ROM", "charlie"}}));
+    CHECK(i.code == 3 && i.id == "apbx");
     // A merged set missing a shared file is the set, incomplete: the file is named.
     i = ask(folder({{"b.rom", "bravo"}, {"b2.rom", "bravo2"}, {"c.rom", "charlie"}}));
     CHECK(i.code == 2 && says(i, "1 of its 3 files is missing (a.rom)"));
@@ -1666,7 +1682,7 @@ void test_identify() {
     // Not a folder; not there.
     i = ask(top / "0" / "a.rom");
     CHECK(i.code == 2 && says(i, "a.rom is a file, not a folder"));
-    i = ask(top / "7" / "apb.zip");
+    i = ask(top / "8" / "apb.zip");   // (the folder made with apb.zip in it above)
     CHECK(i.code == 2 && says(i, "apb.zip is a .zip file"));
     i = ask(top / "nowhere");
     CHECK(i.code == 2 && says(i, "Can't find"));
@@ -1677,6 +1693,11 @@ void test_identify() {
     j.message = "Line\nbreak \\ and \u00e9.";
     const std::string json = rom::to_json(j);
     CHECK(json == "{\"ok\": false, \"title\": \"A \\\"quoted\\\" title\", \"id\": \"\", \"version\": \"\", \"message\": \"Line\\nbreak \\\\ and \u00e9.\"}\n");
+    // Bytes that aren't UTF-8 (a Latin-1 folder name on Linux) become U+FFFD: the line stays valid JSON.
+    rom::Identity latin;
+    latin.message = "Spi\xE8le \xC3\xA9 \xED\xA0\x80.";
+    const std::string latin_json = rom::to_json(latin);
+    CHECK(latin_json.find("Spi\\ufffdle \u00e9 \\ufffd\\ufffd\\ufffd.") != std::string::npos);
 
     // The real tables: other sets' own files aren't rev 7's, and what they
     // replace is; the real set in a folder without it.

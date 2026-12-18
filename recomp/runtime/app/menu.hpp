@@ -133,6 +133,8 @@ private:
     std::vector<std::string> sound_devices_;   // the playback devices, listed when the Game page first shows
     bool sound_devices_loaded_ = false;
     std::string restore_note_;              // what choosing a copy did
+    std::string pending_restore_;           // the copy a request will put back at the next start, if any
+    bool pending_restore_checked_ = false;
     // F9: the frames still to take, those taken (PNG), and where the capture
     // went (shown in the hint's place, and in the open menu, until banner_until_).
     std::function<bool(std::vector<std::uint8_t>&, std::uint32_t&, std::uint32_t&)> frame_source_;

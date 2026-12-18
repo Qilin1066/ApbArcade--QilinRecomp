@@ -52,7 +52,8 @@ void AudioOutput::open() {
     last_queued_ = 0;
     period_frames_ = target_frames_ = extra_frames_ = 0;
     state_.store(stream_ ? State::buffering : State::unavailable);
-    retry_at_ = SDL_GetTicks() + 1000;
+    if (!stream_) retry_delay_ = std::min<Uint64>(retry_delay_ * 2, 16000);
+    retry_at_ = SDL_GetTicks() + retry_delay_;
 }
 void AudioOutput::unavailable() {
     set_reason(SDL_GetError());   // (what failed just now, on this thread)
@@ -65,7 +66,12 @@ void AudioOutput::unavailable() {
     period_frames_ = target_frames_ = extra_frames_ = 0;
     pacer_.reset();
     state_.store(State::unavailable);
-    retry_at_ = SDL_GetTicks() + 1000;
+    const Uint64 now = SDL_GetTicks();
+    // A device that played a good while and then went: tried again soon. One that keeps
+    // stopping (a suspended sink) waits longer each time, rather than coming and going every few seconds.
+    retry_delay_ = playing_since_ && now - playing_since_ >= 10000 ? 1000 : std::min<Uint64>(retry_delay_ * 2, 16000);
+    playing_since_ = 0;
+    retry_at_ = now + retry_delay_;
 }
 std::vector<std::string> AudioOutput::playback_devices() {
     std::vector<std::string> names;
@@ -84,6 +90,7 @@ bool AudioOutput::push(std::span<const std::int16_t> samples) {
         return false;
     if (reopen_.exchange(false)) {
         fallback_ = false;
+        retry_delay_ = 500;   // (a device came or went: at once, and soon again if it isn't ready; open doubles it)
         open();
     } else if (!stream_ && SDL_GetTicks() >= retry_at_) open();
     if (stream_ && !samples.empty() && !queue(samples)) unavailable();
@@ -128,6 +135,7 @@ bool AudioOutput::queue(std::span<const std::int16_t> samples) {
         if (queued >= pacer_.target() * frame_size) {
             if (!SDL_ResumeAudioStreamDevice(stream_)) return false;
             started_ = true;
+            if (!playing_since_) playing_since_ = SDL_GetTicks();
             state_.store(State::playing);
         }
     } else {
