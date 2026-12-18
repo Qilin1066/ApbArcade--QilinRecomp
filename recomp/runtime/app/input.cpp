@@ -8,6 +8,7 @@
 #include "text.hpp"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cmath>
 #if defined(__APPLE__)
@@ -17,7 +18,6 @@
 #include <fstream>
 #include <filesystem>
 #include <iomanip>
-#include <iterator>
 #include <limits>
 #include <locale>
 #include <map>
@@ -251,11 +251,14 @@ bool Settings::load(const std::string& path) {
         keep_file = there();
         return false;
     }
-    std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-    if (in.bad()) {
+    std::string text;
+    std::array<char, 4096> buffer;
+    while (in.read(buffer.data(), static_cast<std::streamsize>(buffer.size()))) text.append(buffer.data(), buffer.size());
+    if (in.bad() || !in.eof()) {
         keep_file = true;
         return false;
     }
+    text.append(buffer.data(), static_cast<std::size_t>(in.gcount()));
     // An editor's byte-order mark; a file saved as UTF-16 (Notepad's
     // "Unicode"), read as the UTF-8 it stands for; old Mac line ends (CR
     // alone) as lines, where they were one line with only its first setting.
