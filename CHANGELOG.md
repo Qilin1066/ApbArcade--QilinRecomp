@@ -11,6 +11,8 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 ## [Unreleased]
 
+## [0.27.1] - 2026-12-18
+
 - Scripts: the packaging scripts and the shader script clear `CDPATH`, so with it set a relative `cd` no longer goes to a folder of that name elsewhere or prints the folder into a path (`$(cd ... && pwd)` held it twice); a new test, `qilin_shell_syntax_test`, parses every shell script with sh and bash (bash alone for bash scripts)
 - Settings: apb.ini saved by an editor as UTF-16 (Notepad's "Unicode") or with old Mac line ends is read as it is, not as nothing or as one line; a settings file that is there but can't be read (held by a sync client, a cloud copy not downloaded) is no longer replaced with the defaults at start, at the end or when the menu closes; settings a newer version wrote are kept when this one saves.
 - Game page: **Pause while another window is in front** can be turned off, so the game and its sound go on behind other windows (the controls work again when it's in front).
