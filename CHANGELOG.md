@@ -15,6 +15,7 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 - Game page: **Pause while another window is in front** can be turned off, so the game and its sound go on behind other windows (the controls work again when it's in front).
 - Keys are named as your keyboard's layout names them on the Controls page (an AZERTY keyboard's Z key no longer shows as "W"), in the built-in column too.
 - A trigger or pedal bound to a button presses past half its travel and lets go only below a third, so one resting near half no longer fires, coins or starts over and over.
+- With two identical controllers plugged in, a button bound on them works on either (the second one's presses went unread).
 - A full-screen switch the system refuses is no longer saved as full screen.
 - Unfinished save files left by a crash or power cut (an F9 capture's can be megabytes) are removed at the next start.
 - `Play APB.bat` and `Update APB.bat` work from a network share (`\\server\share`); `tools/build-apb.ps1` starts the game from a folder with `[` or `]` in its path, passes over a CMake older than 3.25 found first on the PATH for Visual Studio's own, and says APB is running instead of failing at the link after the whole compile; `tools/build-apb.sh` says when CMake is older than 3.25.
