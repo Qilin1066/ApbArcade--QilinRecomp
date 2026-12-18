@@ -520,7 +520,12 @@ int main(int argc, char** argv) {
     if (!options.mute) {
         sound = std::make_unique<app::AudioOutput>(saved.sound.device);
         sound->set_volume(saved.sound.volume);
-        audio = std::make_unique<sys2::AudioWorker>([&](std::span<const std::int16_t> pcm) { return sound->push(pcm); }, profiler.get());
+        audio = std::make_unique<sys2::AudioWorker>([&](std::span<const std::int16_t> pcm) {
+            // (On the worker's thread: its crashes and uncaught exceptions are reported too.)
+            thread_local const bool reporting = (app::report_crashes_on_this_thread(), true);
+            (void)reporting;
+            return sound->push(pcm);
+        }, profiler.get());
         machine.sound_sink = audio.get();
     }
 

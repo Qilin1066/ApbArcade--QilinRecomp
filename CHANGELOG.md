@@ -11,6 +11,24 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 ## [Unreleased]
 
+- `apb --help` and `apb --version` answer and stop (also while the game runs); `-h` is no longer taken for a ROM folder's name.
+- Say in a message box, not only on the console, when the window system can't start (a double-click showed nothing).
+- Make the `QILIN_SAVE_DIR` folder when it isn't there yet: nothing, the high scores included, could be saved in it.
+- Windows: a save of the high scores or settings that a virus scanner, the search indexer or OneDrive holds for a moment is tried again for half a second before it is given up, and a save that fails says why (a full disk, the file in use, no permission).
+- A high-score restore chosen in the Game page whose request file can't be removed is no longer put back again at every start, over the scores made since; and a restore can be taken back before the next start ("Don't put them back").
+- Say in a message box when an input recording (`--record`) couldn't be finished; end a recording at its ten-hour limit as a whole recording instead of cutting it off; and remove a recording that couldn't be started, so the same `--record` can be tried again.
+- Replay a recording whose end was left as zeros by a power cut or a crash: the frames before it play, as for one cut short.
+- Crash reports reach `apb.log` after a stack overflow too (the handler has a stack of its own), and from the sound thread as well.
+- With no sound device, or one that stops taking sound, the game tries again less often (up to every 16 seconds, at once when a device is plugged in) instead of stalling for a reopen every second.
+- `qilin identify` names another revision of APB (rev 6 and the rest) when its files are in upper case, as some tools unpack them; a ROM file that is there but can't be read (no permission, a cloud file not downloaded) is said to be so, not "missing" or "a bad dump"; and the JSON stays valid for a folder name that isn't UTF-8.
+- `qilin` ends with a message (and identify with its JSON) instead of aborting, whatever goes wrong; `qilin verify` on a path that isn't a folder says so once instead of listing 36 files missing.
+- `qilin lift` writes each file whole (beside it, then renamed), reports a folder it can't create and files it can't remove, and removes only the names a lift writes.
+- `qilin cfg` and `qilin lift` refuse options for the other CPU instead of ignoring them (`--from-where` without `--cpu sound`, `--seeds` or `--why` with it); `qilin insns` refuses `--to` below `--from`; `qilin coverage --check-seeds` checks its file before the analysis.
+- `qilin_run` refuses any output (a trace, the log, the frame hashes) on the input recording or on another output, by where the file really is, and stops with the reason when a trace can't be written; `qilin_refrun` seeds code run through bank window 1 at its own address, adds up several `--seeds`, and never writes over earlier results it can't read; `--press` takes a `0x` mask; both list all their options.
+- `tools/build-apb.sh`: `--help`, an unknown option or two ROM folders are said as such (not taken for the folder), a ROM folder that doesn't verify says what is needed, `rom_dir` in apb.ini is read as the game reads it (spaces after it, a byte-order mark, the last of two), and a `CDPATH` set in the shell no longer breaks it.
+- `Update APB.bat` and `tools/build-apb.ps1 -Pull`: a folder that isn't a git clone, or a branch that follows nothing, is said as such; an update that changes the build script is built by the new one; and the batch file is no longer misread when the update rewrites it. A ROM folder given with a backslash at the end no longer breaks the build.
+- README: what the build from source needs on Linux (the packages SDL3 builds against) and macOS (MoltenVK); the Mac download's minimum is macOS 14.5, as its app now says too.
+
 ## [0.27.0] - 2026-12-17
 
 - README: a "Your ROM set" section says which set works (rev 7, MAME's `apb`, 36 files), what to choose (the unzipped folder; not a .zip or another revision), how it's checked (size and SHA-1) and what `qilin identify` says when it's right.

@@ -22,6 +22,9 @@ namespace qilin::app {
 // Once, at the start of main: Windows' unhandled-exception filter; elsewhere
 // one-shot handlers for SIGSEGV, SIGBUS, SIGILL and SIGFPE; and std::terminate's.
 void report_crashes();
+// The same for another thread (the audio worker): its std::terminate handler, and the
+// room its crash handler needs after a stack overflow. Once on that thread.
+void report_crashes_on_this_thread();
 
 // "APB QilinRecomp <version> (<OS> <arch>)": the CMake project's VERSION,
 // compiled into this library (the player kit's too), and the platform.

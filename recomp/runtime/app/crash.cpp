@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <exception>
 #include <initializer_list>
+#include <memory>
 #include <system_error>
 
 #if defined(__APPLE__)
@@ -177,28 +178,40 @@ void log(const char* format, ...) {
     va_end(args);
 }
 
-void report_crashes() {
+void report_crashes_on_this_thread() {
+    // std::terminate's handler is the thread's own in Microsoft's C runtime: each thread sets it.
     std::set_terminate(terminated);
 #if defined(_WIN32)
-    const LPTOP_LEVEL_EXCEPTION_FILTER before = SetUnhandledExceptionFilter(crashed);
-    if (before != crashed) runtime_filter = before;
     // A stack overflow's filter runs on what's left of the stack: kept large enough for its line.
     ULONG guarantee = 64 * 1024;
     (void)SetThreadStackGuarantee(&guarantee);
 #else
-    // The handler runs on a stack of its own: a stack overflow (deep native recursion)
-    // leaves none on the thread's, and it would die without its line.
-    static std::byte alternate[64 * 1024];
-    stack_t stack{};
-    stack.ss_sp = alternate;
-    stack.ss_size = sizeof alternate;
-    const bool own_stack = sigaltstack(&stack, nullptr) == 0;
+    // The handler runs on a stack of its own, the thread's: a stack overflow (deep native
+    // recursion) leaves none on the thread's own, and it would die without its line.
+    thread_local std::unique_ptr<std::byte[]> alternate;
+    if (!alternate) {
+        constexpr std::size_t size = 64 * 1024;
+        alternate = std::make_unique<std::byte[]>(size);
+        stack_t stack{};
+        stack.ss_sp = alternate.get();
+        stack.ss_size = size;
+        if (sigaltstack(&stack, nullptr) != 0) alternate.reset();
+    }
+#endif
+}
+
+void report_crashes() {
+#if defined(_WIN32)
+    const LPTOP_LEVEL_EXCEPTION_FILTER before = SetUnhandledExceptionFilter(crashed);
+    if (before != crashed) runtime_filter = before;
+#else
     struct sigaction action {};
     action.sa_sigaction = crashed;
-    action.sa_flags = SA_SIGINFO | SA_RESETHAND | (own_stack ? SA_ONSTACK : 0);
+    action.sa_flags = SA_SIGINFO | SA_RESETHAND | SA_ONSTACK;   // (the thread's own stack where it has no other)
     sigemptyset(&action.sa_mask);
     for (const int sig : {SIGSEGV, SIGBUS, SIGILL, SIGFPE}) sigaction(sig, &action, nullptr);
 #endif
+    report_crashes_on_this_thread();
 }
 
 } // namespace qilin::app
