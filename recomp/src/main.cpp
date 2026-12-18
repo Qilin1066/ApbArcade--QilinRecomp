@@ -58,7 +58,7 @@ int usage() {
                "       qilin verify <rom-dir>\n"
                "       qilin identify <rom-dir> --json [--build <title>]\n"
                "       qilin insns <rom-dir> [--cpu main|sound] [--banks B0,B1] [--from HEX] [--to HEX] [-o FILE]\n"
-               "       qilin cfg <rom-dir> [--cpu main|sound] [--seeds FILE] [--all] [--why FILE]\n"
+               "       qilin cfg <rom-dir> [--cpu main|sound] [--seeds FILE] [--all] [--why FILE] [--from-where HEX]\n"
                "       qilin lift <rom-dir> [--cpu main|sound] [--seeds FILE] [--service-interval CYCLES] --out DIR\n"
                "       qilin coverage <rom-dir> [--seeds FILE] [--reads FILE] [--check-seeds FILE] [--list]\n");
     return 2;
@@ -81,6 +81,12 @@ int verify(const std::vector<std::string_view>& args) {
         return usage();
     }
     unsigned matched = 0;
+    // A mistyped path or a .zip: said once, not as 36 files missing.
+    std::error_code folder_error;
+    if (!std::filesystem::is_directory(qilin::native_path(args[0]), folder_error)) {
+        std::print(stderr, "qilin: {} is not a folder (a ROM set's 36 files, unzipped into a folder of their own)\n", args[0]);
+        return 1;
+    }
     const auto checks = rom::verify(qilin::native_path(args[0]));
     for (const auto& c : checks) {
         switch (c.status) {
@@ -95,6 +101,9 @@ int verify(const std::vector<std::string_view>& args) {
             break;
         case rom::FileCheck::Status::wrong_digest:
             std::print("{:<16} wrong SHA-1\n", c.file->name);
+            break;
+        case rom::FileCheck::Status::unreadable:
+            std::print("{:<16} can't be read\n", c.file->name);
             break;
         }
     }
@@ -192,6 +201,10 @@ int insns(const std::vector<std::string_view>& args) {
     }
     if (from < 0x4000) {
         std::print(stderr, "qilin: the listing covers ROM (0x4000-0xFFFF)\n");
+        return 2;
+    }
+    if (to <= from) {   // (nothing listed, or a header ending at FFFFFFFE)
+        std::print(stderr, "qilin: --to must be above --from\n");
         return 2;
     }
     const auto set = rom::RomSet::load(qilin::native_path(args[0]));
@@ -338,6 +351,15 @@ int cfg_report(const std::vector<std::string_view>& args) {
     }
     if (args.empty()) {
         return usage();
+    }
+    // Options for the other CPU were ignored without a word: said instead.
+    if (at && !sound) {
+        std::print(stderr, "qilin: --from-where is for --cpu sound\n");
+        return 2;
+    }
+    if (sound && (!why.empty() || !seeds.empty())) {
+        std::print(stderr, "qilin: --why and --seeds are for the main CPU, not --cpu sound\n");
+        return 2;
     }
     const auto set = rom::RomSet::load(qilin::native_path(args[0]));
     if (!set) {
@@ -490,6 +512,10 @@ int lift(const std::vector<std::string_view>& args) {
     if (args.empty() || out_dir.empty()) {
         return usage();
     }
+    if (sound && !seeds.empty()) {   // (the sound CPU's analysis takes none: they were ignored)
+        std::print(stderr, "qilin: --seeds is for the main CPU, not --cpu sound\n");
+        return 2;
+    }
     const auto set = rom::RomSet::load(qilin::native_path(args[0]));
     if (!set) {
         std::print(stderr, "qilin: {}\n", set.error());
@@ -525,7 +551,10 @@ int lift(const std::vector<std::string_view>& args) {
     }
     const std::filesystem::path out = qilin::native_path(out_dir);
     std::error_code error;
-    std::filesystem::create_directories(out, error);
+    if (!std::filesystem::create_directories(out, error) && error) {
+        std::print(stderr, "qilin: can't create {}: {}\n", qilin::utf8_path(out), error.message());
+        return 1;
+    }
     // Files already as they'd be written are left alone, so a build doesn't
     // recompile them; files an earlier lift wrote that this one doesn't
     // (this lifter's prefix, .cpp or .hpp) are removed, as the build compiles
@@ -539,22 +568,42 @@ int lift(const std::vector<std::string_view>& args) {
             const std::string old((std::istreambuf_iterator<char>(existing)), std::istreambuf_iterator<char>());
             if (old == text) continue;
         }
-        std::ofstream stream(out / name, std::ios::binary | std::ios::trunc);
+        // Written beside it and renamed into place: a full disk or a stop part way leaves the
+        // earlier file whole, never a cut-off one for the next build to compile.
+        const std::filesystem::path staged = out / (name + ".tmp");
+        std::ofstream stream(staged, std::ios::binary | std::ios::trunc);
         stream << text;
         stream.close();   // (a full disk shows at the flush: a cut-off file must not count as written)
-        if (!stream) {
+        std::error_code renamed;
+        if (stream) std::filesystem::rename(staged, out / name, renamed);
+        if (!stream || renamed) {
+            std::filesystem::remove(staged, renamed);
             std::print(stderr, "qilin: can't write {}\n", qilin::utf8_path(out / name));
             return 1;
         }
         ++changed;
     }
     const std::string prefix = sound ? "sound" : "lifted";
-    for (const auto& entry : std::filesystem::directory_iterator(out, error)) {
-        const std::string name = qilin::utf8_path(entry.path().filename());
-        const std::string ext = qilin::utf8_path(entry.path().extension());
-        if (entry.is_regular_file() && name.starts_with(prefix) && (ext == ".cpp" || ext == ".hpp") && !written.contains(name)) {
-            std::filesystem::remove(entry.path(), error);
-            ++removed;
+    // Only names a lift writes (lifted.hpp, lifted_3.cpp, lifted_dispatch.cpp; sound_lifted.hpp,
+    // sound_2.cpp...): a file of the player's own with a like name in the folder is kept.
+    const auto lifted_name = [&](std::string_view name) {
+        for (const std::string_view ext : {".cpp", ".hpp"}) {
+            if (!name.ends_with(ext)) continue;
+            std::string_view stem = name.substr(0, name.size() - ext.size());
+            if (stem == prefix || (sound && stem == "sound_lifted")) return true;
+            if (!stem.starts_with(prefix) || stem.size() < prefix.size() + 2 || stem[prefix.size()] != '_') return false;
+            stem.remove_prefix(prefix.size() + 1);
+            return stem == "dispatch" || std::ranges::all_of(stem, [](char c) { return c >= '0' && c <= '9'; });
+        }
+        return false;
+    };
+    for (std::filesystem::directory_iterator it(out, error), end; !error && it != end; it.increment(error)) {
+        const std::string name = qilin::utf8_path(it->path().filename());
+        std::error_code type;
+        if (it->is_regular_file(type) && lifted_name(name) && !written.contains(name)) {
+            std::error_code gone;
+            if (std::filesystem::remove(it->path(), gone)) ++removed;
+            else std::print(stderr, "qilin: can't remove {} left over from an earlier lift: {}\n", qilin::utf8_path(it->path()), gone.message());
         }
     }
     std::print("Lifted {} {} functions ({} instructions with shared code counted per function) into {} files, {} KiB, in {}: "
@@ -583,6 +632,11 @@ int coverage_report(const std::vector<std::string_view>& args) {
             options.seeds = std::move(*loaded);
         } else if (args[i] == "--check-seeds" && i + 1 < args.size()) {
             options.check_seeds = args[++i];
+            // Read now too: a mistyped name is said at once, not after the whole analysis.
+            if (const auto loaded = qilin::cfg::read_seeds(qilin::native_path(options.check_seeds)); !loaded) {
+                std::print(stderr, "qilin: {}\n", loaded.error());
+                return 1;
+            }
         } else if (args[i] == "--reads" && i + 1 < args.size()) {
             options.reads = args[++i];
         } else {
@@ -597,7 +651,8 @@ int coverage_report(const std::vector<std::string_view>& args) {
     return qilin::coverage::report(*set, options);
 }
 
-int main(int argc, char** argv) {
+namespace {
+int run(int argc, char** argv) {
     const qilin::CommandLine command_line(argc, argv);   // UTF-8 on Windows too, not the ANSI code page
     argv = command_line.values();
     std::vector<std::string_view> args(argv + 1, argv + command_line.count());
@@ -629,4 +684,26 @@ int main(int argc, char** argv) {
         return lift(args);
     }
     return usage();
+}
+} // namespace
+
+// Whatever goes wrong (an argument that isn't valid text, stdout closed, no
+// memory) ends with a message and exit 1, not an abort; identify still gives
+// the launcher its JSON and exit 2 (identify.hpp's contract), not MSVC's
+// abort code 3, which means "another set".
+int main(int argc, char** argv) {
+    try {
+        return run(argc, argv);
+    } catch (const std::exception& e) {
+        const bool identifying = argc > 1 && argv[1] && std::string_view(argv[1]) == "identify";
+        if (identifying) {
+            rom::Identity id;
+            id.message = std::format("The recompiler failed: {}.", e.what());
+            std::fputs(rom::to_json(id).c_str(), stdout);
+            std::fflush(stdout);
+            return 2;
+        }
+        std::fprintf(stderr, "qilin: %s\n", e.what());
+        return 1;
+    }
 }

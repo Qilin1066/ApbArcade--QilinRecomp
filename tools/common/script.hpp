@@ -44,7 +44,9 @@ public:
         } else if (flag == "--press") {
             const auto colon = value.find(':');
             unsigned mask = 0;
-            if (colon == std::string_view::npos || !parse_integer(value.substr(0, colon), mask, 16) || mask > 0xffff ||
+            auto hex = value.substr(0, colon == std::string_view::npos ? 0 : colon);
+            if (hex.starts_with("0x") || hex.starts_with("0X")) hex.remove_prefix(2);   // (as qilin's --from takes it)
+            if (colon == std::string_view::npos || !parse_integer(hex, mask, 16) || mask > 0xffff ||
                 !parse_integer(value.substr(colon + 1), number)) invalid();
             else presses_.emplace_back(static_cast<std::uint16_t>(mask), number);
         } else if (flag == "--coin" || flag == "--pedal" || flag == "--monkey" || flag == "--test-switch") {

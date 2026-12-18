@@ -78,6 +78,16 @@ std::optional<std::vector<std::uint8_t>> read_file(const std::filesystem::path& 
     return bytes;
 }
 
+// A file that is there but couldn't be read whole (a cloud placeholder that
+// can't be fetched offline, a failing drive, no permission): not "missing" or
+// "a bad dump", which would send the player looking for other ROMs.
+bool unreadable(const std::filesystem::path& path, const std::optional<std::vector<std::uint8_t>>& bytes) {
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(path, ec)) return false;
+    const auto size = std::filesystem::file_size(path, ec);
+    return !ec && (!bytes || bytes->size() != size);
+}
+
 // A folder's ROM files by MAME's names. MAME's are lower case; a set
 // unpacked by some tools or copied from elsewhere can have them in upper
 // case (136051-2126.7L), which Linux's file systems tell apart: there such a
@@ -110,7 +120,10 @@ private:
     std::map<std::string, std::filesystem::path> names_;
 };
 
-FileCheck check(const File& file, const std::optional<std::vector<std::uint8_t>>& bytes) {
+FileCheck check(const File& file, const std::optional<std::vector<std::uint8_t>>& bytes, const std::filesystem::path& path) {
+    if (unreadable(path, bytes)) {
+        return {&file, FileCheck::Status::unreadable};
+    }
     if (!bytes) {
         return {&file, FileCheck::Status::missing};
     }
@@ -129,6 +142,8 @@ std::string describe(const FileCheck& c) {
     case FileCheck::Status::wrong_size:
         return std::format("{} has {} bytes, expected {}", c.file->name, c.actual_size, c.file->size);
     case FileCheck::Status::wrong_digest: return std::format("{} has the wrong SHA-1 (another revision or a bad dump)", c.file->name);
+    case FileCheck::Status::unreadable:
+        return std::format("{} is there but can't be read (no permission, a failing drive, or a cloud file not downloaded)", c.file->name);
     case FileCheck::Status::ok: break;
     }
     return std::format("{} matches", c.file->name);
@@ -144,6 +159,10 @@ std::span<const File> rev7_files() noexcept {
     return files;
 }
 
+std::filesystem::path find_file(const std::filesystem::path& dir, std::string_view name) {
+    return Folder(dir).find(name);
+}
+
 std::vector<FileCheck> verify(const std::filesystem::path& dir) {
     return verify(dir, files);
 }
@@ -152,7 +171,8 @@ std::vector<FileCheck> verify(const std::filesystem::path& dir, std::span<const 
     std::vector<FileCheck> result;
     Folder folder(dir);
     for (const auto& file : list) {
-        result.push_back(check(file, read_file(folder.find(file.name))));
+        const auto path = folder.find(file.name);
+        result.push_back(check(file, read_file(path), path));
     }
     return result;
 }
@@ -167,8 +187,9 @@ std::expected<RomSet, std::string> RomSet::load(const std::filesystem::path& dir
     unsigned matched = 0;
     Folder folder(dir);
     for (const auto& file : files) {
-        const auto bytes = read_file(folder.find(file.name));
-        const auto result = check(file, bytes);
+        const auto path = folder.find(file.name);
+        const auto bytes = read_file(path);
+        const auto result = check(file, bytes, path);
         if (result.status != FileCheck::Status::ok) {
             problems += "\n  " + describe(result);
             continue;

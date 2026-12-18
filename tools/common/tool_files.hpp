@@ -2,6 +2,7 @@
 #include "path.hpp"
 #include <cstdio>
 #include <fstream>
+#include <print>
 #include <string>
 #include <string_view>
 
@@ -19,13 +20,13 @@ inline bool finish_tool_file(std::FILE* file, std::string_view path) {
     const bool written = std::fflush(file) == 0 && std::ferror(file) == 0;
     const bool closed = std::fclose(file) == 0;
     if (written && closed) return true;
-    std::fprintf(stderr, "cannot complete diagnostic file %s\n", std::string(path).c_str());
+    std::print(stderr, "cannot complete diagnostic file {}\n", path);   // (std::print: a UTF-8 name shows as written on a Windows console)
     return false;
 }
 inline bool finish_tool_output(std::ofstream& file, std::string_view path) {
     file.close();
     if (file) return true;
-    std::fprintf(stderr, "cannot complete diagnostic file %s\n", std::string(path).c_str());
+    std::print(stderr, "cannot complete diagnostic file {}\n", path);   // (std::print: a UTF-8 name shows as written on a Windows console)
     return false;
 }
 } // namespace qilin::tools

@@ -50,6 +50,7 @@
 #include <vector>
 #include <charconv>
 #include <cmath>
+#include <filesystem>
 #include <print>
 #include <string_view>
 
@@ -61,7 +62,10 @@ int main(int argc, char** argv) {
     if (argc < 2) {
         std::print(stderr, "usage: qilin_run <rom-dir> [--frames N] [--record FILE.qir | --replay FILE.qir]\n"
                            "                 [--profile FILE] [--draw 1] [--wav FILE] [--audio-threaded 1]\n"
-                           "                 [--frame-hashes FILE] [--frame-out FRAME:FILE]\n");
+                           "                 [--frame-hashes FILE] [--frame-out FRAME:FILE]... [--look EFFECT:WxH]\n"
+                           "                 [--coin FRAME]... [--press MASK:FRAME]... [--pedal V] [--steer V] [--monkey SEED]\n"
+                           "                 [--test-switch 1] [--log FILE] [--io-trace FILE] [--input-trace FILE] [--quantum CYCLES]\n"
+                           "                 [--mame-scheduling 1 [--mame-log FILE] [--mame-log-until SECONDS] [--mame-pixels 1]]\n");
         return 2;
     }
     if (argc % 2 != 0) {
@@ -144,9 +148,27 @@ int main(int argc, char** argv) {
         ((!record_path.empty() || !replay_path.empty()) && quantum != 64)) {
         std::fprintf(stderr, "Input movies require the default quantum; replay cannot combine recording or scripted controls\n"); return 2;
     }
-    if ((!profile_path.empty() && (profile_path == record_path || profile_path == replay_path)) ||
-        (!wav_path.empty() && (wav_path == record_path || wav_path == replay_path))) {
-        std::fprintf(stderr, "Movie and diagnostic output paths must differ\n"); return 2;
+    {
+        // Every file this run writes, against the movie and each other, by where it really is
+        // ("./run.qir" is run.qir): a trace or log opened (emptied) on the recording to be
+        // replayed destroyed it before it was read.
+        const auto where = [](std::string_view path) {
+            std::error_code ec;
+            auto full = std::filesystem::weakly_canonical(native_path(path), ec);
+            return ec ? native_path(path).lexically_normal() : full;
+        };
+        std::vector<std::pair<std::string_view, std::filesystem::path>> files;
+        for (const std::string_view path : {std::string_view(record_path), std::string_view(replay_path), std::string_view(profile_path),
+                                            wav_path, log_path, io_trace_path, input_trace_path, std::string_view(capture.hashes_path),
+                                            mame_log_path})
+            if (!path.empty()) files.emplace_back(path, where(path));
+        for (std::size_t a = 0; a < files.size(); ++a)
+            for (std::size_t b = a + 1; b < files.size(); ++b)
+                if (files[a].second == files[b].second) {
+                    std::print(stderr, "qilin_run: {} and {} are the same file: movie and diagnostic output paths must differ\n",
+                               files[a].first, files[b].first);
+                    return 2;
+                }
     }
     auto profiler = profile_path.empty() ? nullptr : std::make_unique<profile::Profiler>();
     capture.profiler = profiler.get();
@@ -160,6 +182,7 @@ int main(int argc, char** argv) {
     if (!log_path.empty()) machine.log = &log;
     if (!capture.attach(*set, machine)) return 1;
     // --io-trace FILE: the sound CPU's chip and latch accesses, time in main-CPU cycles, as MAME's Lua tap logs them.
+    bool trace_failed = false;
     std::unique_ptr<std::FILE, int (*)(std::FILE*)> io_trace(nullptr, std::fclose);
     if (!io_trace_path.empty()) {
         io_trace.reset(tools::open_tool_file(io_trace_path, "w"));
@@ -168,7 +191,12 @@ int main(int argc, char** argv) {
             return 1;
         }
         machine.io_trace = [&](char kind, std::uint16_t address, std::uint8_t value, std::int64_t sound_time) {
-            std::print(io_trace.get(), "{} {:04X} {:02X} {}\n", kind, address, value, sys2::main_cycles_at(sound_time));
+            // (A failed write, a full disk, stops the run with its reason: std::print would throw past the scheduler.)
+            if (std::fprintf(io_trace.get(), "%c %04X %02X %lld\n", kind, address, value,
+                             static_cast<long long>(sys2::main_cycles_at(sound_time))) < 0) {
+                trace_failed = true;
+                throw game::Stop{game::Stop::frames, "the I/O trace couldn't be written"};
+            }
         };
     }
     std::unique_ptr<std::FILE, int (*)(std::FILE*)> input_trace(nullptr, std::fclose);
@@ -176,7 +204,10 @@ int main(int argc, char** argv) {
         input_trace.reset(tools::open_tool_file(input_trace_path, "w"));
         if (!input_trace) { std::print(stderr, "qilin_run: can't write {}\n", input_trace_path); return 1; }
         machine.input_trace = [&](std::uint16_t address, std::uint16_t value, std::int64_t time) {
-            std::print(input_trace.get(), "r {:04X} {:04X} {}\n", address, value, time);
+            if (std::fprintf(input_trace.get(), "r %04X %04X %lld\n", address, value, static_cast<long long>(time)) < 0) {
+                trace_failed = true;
+                throw game::Stop{game::Stop::frames, "the input trace couldn't be written"};
+            }
         };
     }
     script.attach(machine);
@@ -258,7 +289,11 @@ int main(int argc, char** argv) {
     const auto stop = scheduler.run(frames);
     const bool capture_finished = capture.finish(machine);
     if (capture_failed || !capture_finished) return 1;
-    if (io_trace) std::print(io_trace.get(), "# end {}\n", sys2::main_cycles_at(machine.sound_time));
+    if (trace_failed) {
+        std::print(stderr, "qilin_run: {}\n", stop.detail);
+        return 1;
+    }
+    if (io_trace) std::fprintf(io_trace.get(), "# end %lld\n", static_cast<long long>(sys2::main_cycles_at(machine.sound_time)));   // (checked at the close)
     if (!record_path.empty() && (!recording.active() || !recording.finish(machine.frames()))) {
         std::fprintf(stderr, "%s\n", recording.error().c_str()); return 1;
     }

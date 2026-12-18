@@ -118,7 +118,7 @@ std::optional<std::vector<std::uint8_t>> read_sized(const fs::path& path, std::u
 }
 
 bool matches(const fs::path& dir, const Known& k) {
-    const auto bytes = read_sized(dir / native_path(k.name), k.size);
+    const auto bytes = read_sized(find_file(dir, k.name), k.size);   // (in any case, as the rev 7 files are found)
     return bytes && sha1(*bytes) == k.sha1;
 }
 
@@ -134,10 +134,35 @@ std::string name_list(const std::vector<std::string_view>& names, std::size_t mo
     return out;
 }
 
+// The length of a well-formed UTF-8 sequence at the start of s, or 0.
+std::size_t utf8_sequence(std::string_view s) {
+    const auto at = [&](std::size_t i) { return static_cast<unsigned char>(s[i]); };
+    const unsigned char lead = at(0);
+    const std::size_t length = lead >= 0xF0 && lead <= 0xF4 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC2 && lead <= 0xDF ? 2 : 0;
+    if (length == 0 || lead >= 0xF5 || s.size() < length) return 0;
+    for (std::size_t i = 1; i < length; ++i)
+        if ((at(i) & 0xC0) != 0x80) return 0;
+    if ((lead == 0xE0 && at(1) < 0xA0) || (lead == 0xED && at(1) > 0x9F) || (lead == 0xF0 && at(1) < 0x90) || (lead == 0xF4 && at(1) > 0x8F))
+        return 0;   // overlong, a surrogate, or past U+10FFFF
+    return length;
+}
+
 std::string json_string(std::string_view s) {
     std::string out = "\"";
-    for (const char c : s) {
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        const char c = s[i];
         const auto u = static_cast<unsigned char>(c);
+        if (u >= 0x80) {
+            // A folder name that isn't UTF-8 (a Latin-1 name on Linux) would make the whole line
+            // invalid JSON for the launcher: each such byte becomes U+FFFD.
+            if (const std::size_t n = utf8_sequence(s.substr(i)); n) {
+                out.append(s.substr(i, n));
+                i += n - 1;
+            } else {
+                out += "\\ufffd";
+            }
+            continue;
+        }
         if (c == '"' || c == '\\') {
             out += '\\';
             out += c;
@@ -150,7 +175,7 @@ std::string json_string(std::string_view s) {
         } else if (u < 0x20) {
             out += std::format("\\u{:04x}", u);
         } else {
-            out += c;  // UTF-8 as it is
+            out += c;
         }
     }
     return out + "\"";
@@ -176,11 +201,12 @@ Identity identify(const fs::path& input, std::span<const File> files, std::span<
 
     // The supported set, file by file.
     const auto checks = verify(input, files);
-    std::vector<std::string_view> missing, damaged;
+    std::vector<std::string_view> missing, damaged, unreadable;
     std::size_t good = 0;
     for (const auto& c : checks) {
         if (c.status == FileCheck::Status::ok) ++good;
         else if (c.status == FileCheck::Status::missing) missing.push_back(c.file->name);
+        else if (c.status == FileCheck::Status::unreadable) unreadable.push_back(c.file->name);
         else damaged.push_back(c.file->name);
     }
     if (good == checks.size()) {
@@ -207,7 +233,7 @@ Identity identify(const fs::path& input, std::span<const File> files, std::span<
         return i;
     }
 
-    if (good == 0 && damaged.empty()) {
+    if (good == 0 && damaged.empty() && unreadable.empty()) {
         // None of APB's files: what is there instead?
         bool zip = false, apb_zip = false, any = false, apb_folder = false;
         for (fs::directory_iterator it(input, ec), end; !ec && it != end; it.increment(ec)) {
@@ -246,6 +272,10 @@ Identity identify(const fs::path& input, std::span<const File> files, std::span<
     if (!damaged.empty())
         message += std::format(" {} {} the wrong size or contents ({}): a bad dump, or from another set.", damaged.size(),
                                damaged.size() == 1 ? "file has" : "files have", name_list(damaged));
+    if (!unreadable.empty())
+        message += std::format(" {} {} there but can't be read ({}): check the folder's permissions, or download it first if it is "
+                               "in a cloud folder (OneDrive, iCloud).", unreadable.size(), unreadable.size() == 1 ? "file is" : "files are",
+                               name_list(unreadable));
     message += std::format(" {}", kNeeded);
     Identity i = answer(2, std::move(message));
     i.title = "APB - All Points Bulletin";

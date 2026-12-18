@@ -84,6 +84,7 @@ int main(int argc, char** argv) {
     if (argc != 4) { std::fprintf(stderr, "usage: qilin_video_trace ROM_DIR CAPTURE OUTPUT_PREFIX\n"); return 2; }
     try {
         std::ifstream capture(native_path(argv[2]), std::ios::binary);
+        if (!capture) throw std::runtime_error(std::string("cannot open the capture ") + argv[2]);   // (not "an invalid header")
         std::string magic(8, '\0');
         if (!capture.read(magic.data(), 8) || magic != std::string("APBVID1\0", 8)) throw std::runtime_error("Invalid video capture header");
         const auto set = rom::RomSet::load(native_path(argv[1]));

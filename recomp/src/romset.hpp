@@ -50,9 +50,13 @@ struct File {
 // The result of checking one file in a ROM directory.
 struct FileCheck {
     const File* file;
-    enum class Status { ok, missing, wrong_size, wrong_digest } status;
+    enum class Status { ok, missing, wrong_size, wrong_digest, unreadable } status;
     std::uint64_t actual_size = 0;
 };
+
+// A ROM file in 'dir' by MAME's name, in any case (Linux tells 136051-2126.7L
+// from 136051-2126.7l); the name as given if there's none.
+[[nodiscard]] std::filesystem::path find_file(const std::filesystem::path& dir, std::string_view name);
 
 // Checks every rev 7 file's size and SHA-1 in 'dir'.
 [[nodiscard]] std::vector<FileCheck> verify(const std::filesystem::path& dir);

@@ -45,6 +45,7 @@
 #include "t11_reference.h"
 
 #include <algorithm>
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <charconv>
@@ -121,7 +122,10 @@ int main(int argc, char** argv) {
     argc = command_line.count();
     argv = command_line.values();
     if (argc < 2) {
-        std::print(stderr, "usage: qilin_refrun <rom-dir> [--frames N] [--quantum CYCLES] [--coin FRAME]...\n");
+        std::print(stderr, "usage: qilin_refrun <rom-dir> [--frames N] [--quantum CYCLES] [--seeds FILE]... [--seeds-out FILE]\n"
+                           "                    [--executed-out FILE] [--reads-out FILE] [--log FILE] [--frame-hashes FILE]\n"
+                           "                    [--frame-out FRAME:FILE]... [--coin FRAME]... [--press MASK:FRAME]... [--pedal V]\n"
+                           "                    [--steer V] [--monkey SEED] [--test-switch 1]\n");
         return 2;
     }
     if (argc % 2 != 0) {
@@ -168,7 +172,7 @@ int main(int argc, char** argv) {
                 std::print(stderr, "qilin_refrun: {}\n", loaded.error());
                 return 1;
             }
-            initial_seeds = *loaded;
+            initial_seeds.insert(initial_seeds.end(), loaded->begin(), loaded->end());   // (given twice: both, as runs add up)
         }
         else {
             std::print(stderr, "qilin_refrun: unknown option {}\n", flag);
@@ -199,6 +203,7 @@ int main(int argc, char** argv) {
     bool sound_was_held = true;
 
     std::vector<std::uint8_t> main_seen(set->region(rom::Region::main_cpu).size());
+    std::set<std::uint32_t> main_window1;   // banked locations executed through window 1 (6000-7FFF), not window 0
     std::vector<std::uint8_t> sound_seen(0x10000);
     std::map<std::uint32_t, Arrival> main_arrivals;   // physical offset -> first arrival
     std::map<std::uint16_t, std::uint16_t> sound_arrivals;
@@ -299,6 +304,7 @@ int main(int argc, char** argv) {
                 const auto physical = sys2::rom_offset(pc, banks[0], banks[1]);
                 if (!main_seen[physical]) {
                     main_seen[physical] = 1;
+                    if (pc >= 0x6000 && pc < 0x8000) main_window1.insert(physical);
                     main_arrivals.emplace(physical, Arrival{last_main_pc, last_main_bank});
                 }
             }
@@ -344,9 +350,12 @@ int main(int argc, char** argv) {
                m.counters.eeprom_writes, m.counters.watchdog_strobes, watchdog_resets);
 
     // ---- Executed code against the static analyses ----
-    const auto loc_of = [](std::uint32_t physical) {
+    // A banked location at the CPU address it ran at: code run through window 1 is 6xxx/bN to the
+    // analysis (and the lift's entries), not 4xxx/bN, which would seed it at the wrong address.
+    const auto loc_of = [&](std::uint32_t physical) {
         if (physical < 0x10000) return cfg::Loc{static_cast<std::uint16_t>(physical), 0};
-        return cfg::Loc{static_cast<std::uint16_t>(0x4000 + (physical & 0x1fff)), static_cast<std::uint8_t>((physical - 0x10000) / 0x2000)};
+        const std::uint16_t window = main_window1.contains(physical) ? 0x6000 : 0x4000;
+        return cfg::Loc{static_cast<std::uint16_t>(window + (physical & 0x1fff)), static_cast<std::uint8_t>((physical - 0x10000) / 0x2000)};
     };
     const auto describe_physical = [&](std::uint32_t p) { return loc_of(p).name(); };
     std::vector<cfg::Loc> seeds = initial_seeds;
@@ -416,7 +425,12 @@ int main(int argc, char** argv) {
         // Every T-11 location executed, added to what the file already lists
         // (so runs add up), in the seed file format: qilin coverage --executed.
         std::set<cfg::Loc> executed;
-        if (const auto earlier = cfg::read_seeds(native_path(executed_out)); earlier) executed.insert(earlier->begin(), earlier->end());
+        if (std::error_code there; std::filesystem::exists(native_path(executed_out), there)) {
+            // Unreadable or damaged: stop, rather than write over every earlier run's results.
+            const auto earlier = cfg::read_seeds(native_path(executed_out));
+            if (!earlier) { std::print(stderr, "qilin_refrun: {} (left as it is)\n", earlier.error()); return 1; }
+            executed.insert(earlier->begin(), earlier->end());
+        }
         for (std::size_t p = 0; p < main_seen.size(); ++p)
             if (main_seen[p]) executed.insert(loc_of(static_cast<std::uint32_t>(p)));
         std::ofstream out(native_path(executed_out), std::ios::trunc);
@@ -427,7 +441,11 @@ int main(int argc, char** argv) {
     if (!reads_out.empty()) {
         // ROM locations the T-11 read as data, added to what the file lists: qilin coverage --reads.
         std::set<cfg::Loc> reads;
-        if (const auto earlier = cfg::read_seeds(native_path(reads_out)); earlier) reads.insert(earlier->begin(), earlier->end());
+        if (std::error_code there; std::filesystem::exists(native_path(reads_out), there)) {
+            const auto earlier = cfg::read_seeds(native_path(reads_out));
+            if (!earlier) { std::print(stderr, "qilin_refrun: {} (left as it is)\n", earlier.error()); return 1; }
+            reads.insert(earlier->begin(), earlier->end());
+        }
         // A reader that sweeps a whole ROM (the checksums) is no
         // evidence of what any one of them is: leave its reads out.
         std::map<std::uint32_t, std::size_t> per_reader;
