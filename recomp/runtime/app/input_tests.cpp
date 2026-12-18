@@ -105,6 +105,20 @@ int main(int argc, char** argv) {
     (void)argc;
     (void)argv;
     using namespace qilin;
+    {
+        app::Settings settings;
+        settings.pause_unfocused = false;
+        settings.sound.volume = 65;
+        settings.moza_sdk = "custom-sdk.dll";
+        settings.wheel_axis.device = "active-wheel";
+        settings.stick_speed = 9;
+        settings.profiles.emplace("active-wheel", app::ControlSettings{});
+        settings.profiles.emplace("other-wheel", app::ControlSettings{});
+        settings.reset_controls();
+        CHECK(settings.wheel_axis.device.empty() && settings.stick_speed == app::ControlSettings{}.stick_speed);
+        CHECK(!settings.profiles.contains("active-wheel") && settings.profiles.contains("other-wheel"));
+        CHECK(!settings.pause_unfocused && settings.sound.volume == 65 && settings.moza_sdk == "custom-sdk.dll");
+    }
     // The menu's keys and the controller chord (menu_shortcut.hpp): Escape and Back (Android's
     // Back gesture reaches the game as AC_BACK) open it; Back and Start together, once a press,
     // on one controller; Start alone closes an open menu; a chord refused while not allowed

@@ -108,6 +108,7 @@ struct Settings : ControlSettings {
     std::map<std::string, ControlSettings, std::less<>> profiles;
     void remember_controls();
     bool select_profile(const std::string& guid);
+    void reset_controls();
     DisplaySettings display;
     SoundSettings sound;
     std::string rom_dir;               // where the ROMs were last found (apb with no folder given uses it)

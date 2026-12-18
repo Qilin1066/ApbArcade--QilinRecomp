@@ -401,6 +401,13 @@ void write_controls(std::ostream& destination, const ControlSettings& c, const s
     for (std::string line; std::getline(lines, line);) destination << prefix << line << '\n';
 }
 }
+void Settings::reset_controls() {
+    profiles.erase(wheel_axis.device);
+    ControlSettings defaults;
+    defaults.moza_sdk = std::move(moza_sdk);
+    static_cast<ControlSettings&>(*this) = std::move(defaults);
+}
+
 void Settings::remember_controls() {
     if (steering == Steering::wheel && is_guid(wheel_axis.device))
         profiles[wheel_axis.device] = static_cast<const ControlSettings&>(*this);
@@ -577,16 +584,16 @@ void Input::remove(SDL_JoystickID id) {
 // spring (APB's wheel spins freely) and, if set, some friction (or damping,
 // where the wheel has no friction effect), so it doesn't spin on its own.
 void Input::start_force(Device& d) {
-    const bool bound = playing && settings.steering == Steering::wheel &&
+    const bool bound = settings.steering == Steering::wheel &&
                       (settings.moza_angle ? find(settings.wheel_axis.device) : axis_device(settings.wheel_axis)) == &d;
-    if (!bound) {
+    if (!bound || !playing) {
         if (d.haptic) {
             SDL_StopHapticEffects(d.haptic);
             SDL_CloseHaptic(d.haptic);
             d.haptic = nullptr;
             d.effect = -1;
         }
-        d.force_status.clear();
+        if (!bound) d.force_status.clear();
         return;
     }
     if (!haptics_ready_) { d.force_status = "Force feedback unavailable: SDL haptics could not start"; return; }

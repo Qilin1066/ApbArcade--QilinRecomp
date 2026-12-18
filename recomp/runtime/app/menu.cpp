@@ -609,7 +609,7 @@ void Menu::draw_frame_times() {
         // The game makes 60.1 frames a second, as the cabinet did; "match the
         // display" shows each one a whole number of times.
         double hz = 0;
-        const int repeats = display_repeats(window_, input_.settings.display, &hz);
+        const int repeats = display_repeats(window_, input_.settings.display, &hz, !no_vsync);
         if (repeats > 1) ImGui::Text("display %.0f Hz: each frame shown %d times", hz, repeats);
         else if (hz > 0) ImGui::Text("display %.0f Hz%s", hz, repeats == 1 ? ": locked" : "");
         std::array<float, 240> samples;
@@ -640,22 +640,7 @@ void Menu::controls_tab() {
     buttons_section();
     ImGui::Separator();
     if (ImGui::Button("Back to the defaults")) {
-        const DisplaySettings display = input_.settings.display;   // the display, the sound and the ROM folder aren't controls
-        const SoundSettings sound = input_.settings.sound;
-        const std::string rom_dir = input_.settings.rom_dir;
-        auto profiles = std::move(input_.settings.profiles);   // other wheels' setups, and the SDK's place, stay
-        const std::string moza_sdk = input_.settings.moza_sdk;
-        const bool keep_file = input_.settings.keep_file;   // (an unreadable apb.ini is still left as it is)
-        auto other_lines = std::move(input_.settings.other_lines);   // and a newer version's settings kept
-        input_.settings = Settings{};
-        input_.settings.keep_file = keep_file;
-        input_.settings.other_lines = std::move(other_lines);
-        input_.settings.display = display;
-        input_.settings.sound = sound;
-        input_.settings.rom_dir = rom_dir;
-        input_.settings.profiles = std::move(profiles);
-        input_.settings.moza_sdk = moza_sdk;
-        if (!input_.settings.wheel_axis.device.empty()) input_.settings.profiles.erase(input_.settings.wheel_axis.device);
+        input_.settings.reset_controls();
         input_.stop_listening();
         input_.end_wheel_measurement();
         measuring_ = finding_wheel_ = false;
@@ -1031,16 +1016,17 @@ void Menu::display_tab() {
 
     ImGui::SeparatorText("Refresh rate");
     if (ImGui::Checkbox("Variable refresh (G-Sync, FreeSync: on in the driver too)", &d.variable_refresh)) apply();
-    if (d.vsync && d.variable_refresh) {
+    const bool vsync_active = d.vsync && !no_vsync;
+    if (vsync_active && d.variable_refresh) {
         ImGui::TextDisabled("Each frame is presented as the game makes it, at the cabinet's exact 60.1 Hz: the display follows.");
-    } else if (d.vsync) {
+    } else if (vsync_active) {
         int speed = d.match_display ? 1 : 0;
         bool speed_changed = ImGui::RadioButton("Exact (the cabinet's 60.1 Hz)", &speed, 0);
         beside(radio_width("Match the display (smoothest)"));
         speed_changed |= ImGui::RadioButton("Match the display (smoothest)", &speed, 1);
         if (speed_changed) d.match_display = speed == 1;
         double hz = 0;
-        const int repeats = display_repeats(window_, d, &hz);
+        const int repeats = display_repeats(window_, d, &hz, !no_vsync);
         if (d.match_display && !speed_note.empty()) {
             ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "%s", speed_note.c_str());
         } else if (!d.match_display) {
