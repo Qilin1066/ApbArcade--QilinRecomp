@@ -1,5 +1,6 @@
 file(MAKE_DIRECTORY "${OUT}")
-file(REMOVE "${OUT}/session.qir")
+# Every output, not only the recording: one a run failed to write must not be a passing run's from before.
+file(REMOVE "${OUT}/session.qir" "${OUT}/record.hashes" "${OUT}/record.wav" "${OUT}/replay.hashes" "${OUT}/replay.wav")
 execute_process(COMMAND "${NATIVE}" "${ROM_DIR}" --frames 6000 --monkey 20261120
     --record "${OUT}/session.qir" --frame-hashes "${OUT}/record.hashes" --wav "${OUT}/record.wav"
     --profile "${OUT}/record-profile.txt"

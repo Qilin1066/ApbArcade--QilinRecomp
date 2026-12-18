@@ -86,6 +86,11 @@ public final class LauncherActivity extends Activity {
         // Once per launch: not again when the activity is recreated (a rotation, say).
         if (BuildConfig.DEBUG && state == null && getIntent().getBooleanExtra("qilin.selftest", false)) selfTest();
     }
+    // Back from the game or another app: the build may have been removed, the folder changed.
+    @Override protected void onResume() {
+        super.onResume();
+        update();
+    }
     private void selfTest() {
         building = true; update();
         new Thread(() -> {
@@ -104,11 +109,16 @@ public final class LauncherActivity extends Activity {
             runOnUiThread(() -> { building = false; update(); status.setText(shown); });
         }, "self-test").start();
     }
+    // The newer of the build's log and the game's: the build's is there after every build, and
+    // taking it whenever it was there meant a game that then failed could never have its own log
+    // (and its crash report) saved.
     private File logFile() {
         File buildLog = DeviceBuild.log(this);
-        if (buildLog.isFile()) return buildLog;
         String game = getString(R.string.qilin_game);
-        return new File(getFilesDir(), "qilin/" + game + "/" + game + ".log");
+        File gameLog = new File(getFilesDir(), "qilin/" + game + "/" + game + ".log");
+        if (!gameLog.isFile()) return buildLog;
+        if (!buildLog.isFile()) return gameLog;
+        return gameLog.lastModified() >= buildLog.lastModified() ? gameLog : buildLog;
     }
     private void update() {
         choose.setEnabled(!copying && !building);
@@ -142,6 +152,9 @@ public final class LauncherActivity extends Activity {
     }
 
     private void message(String title, String text) {
+        // (A build or copy that ends after the player left this screen: there's no window to show
+        // it in, and show() would throw and end the whole app.)
+        if (isFinishing() || isDestroyed()) return;
         new AlertDialog.Builder(this).setTitle(title).setMessage(text).setPositiveButton("OK", null).show();
     }
     private long copyTree(Uri tree, String id, File into, long copied) throws IOException {

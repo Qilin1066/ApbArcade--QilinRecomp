@@ -311,9 +311,9 @@ void Menu::handle(const SDL_Event& e) {
             save();
         }
 #endif
-        // Escape opens the menu, or closes it (unless a control is being set:
-        // then it gives up waiting for one).
-        if (e.key.key == SDLK_ESCAPE) {
+        // Escape (or Back: menu_escape_key) opens the menu, or closes it (unless a
+        // control is being set: then it gives up waiting for one).
+        if (menu_escape_key(e.key.key)) {
             // A drop-down or a text box open: Escape is ImGui's, to close that.
             if (open_ && ok_ && (ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) || ImGui::GetIO().WantTextInput)) break;
             if (open_ && (input_.listening() != Input::Listen::none || measuring_)) {

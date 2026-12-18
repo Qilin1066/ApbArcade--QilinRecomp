@@ -262,7 +262,13 @@ const std::string& data_folder() {
         };
 #if defined(_WIN32)
         const char sep = '\\';
-        const std::string base = env("LOCALAPPDATA"), old_base = env("APPDATA");
+        // (A program that starts the game with an environment of its own may leave LOCALAPPDATA out:
+        // the profile's own AppData\Local is the same folder. Without it, the old Roaming folder was
+        // used. From BillyHatcher--QilinRecomp.)
+        const std::string profile = env("USERPROFILE");
+        const std::string local = env("LOCALAPPDATA");
+        const std::string base = !local.empty() ? local : profile.empty() ? std::string() : profile + "\\AppData\\Local";
+        const std::string old_base = env("APPDATA");
 #elif defined(QILIN_IOS)
         // iPadOS: the app's Documents, which the Files app shows (On My
         // iPad, APB) and backups keep; there was never an older folder.

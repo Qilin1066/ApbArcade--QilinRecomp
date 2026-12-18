@@ -105,6 +105,24 @@ int main(int argc, char** argv) {
     (void)argc;
     (void)argv;
     using namespace qilin;
+    // The menu's keys and the controller chord (menu_shortcut.hpp): Escape and Back (Android's
+    // Back gesture reaches the game as AC_BACK) open it; Back and Start together, once a press,
+    // on one controller; Start alone closes an open menu; a chord refused while not allowed
+    // (another window in front) is taken only when pressed again.
+    {
+        CHECK(menu_escape_key(SDLK_ESCAPE) && menu_escape_key(SDLK_AC_BACK) && !menu_escape_key(SDLK_BACKSPACE));
+        MenuShortcut chord;
+        CHECK(!chord.button(1, false, true, false, true));   // Back alone: coin 1, not the menu
+        CHECK(chord.button(1, true, true, false, true));     // + Start: the menu
+        CHECK(!chord.button(1, true, true, true, true));     // (a repeat of the held Start: nothing)
+        CHECK(!chord.button(1, true, false, true, true) && !chord.button(1, false, false, true, true));
+        CHECK(!chord.button(2, true, true, false, true));    // Start alone, menu shut: the game's
+        CHECK(!chord.button(1, false, true, false, true));   // another controller's Back doesn't make a chord with it
+        chord.clear();
+        CHECK(chord.button(3, true, true, true, true));      // Start alone, menu open: closes it
+        CHECK(!chord.button(4, false, true, false, false) && !chord.button(4, true, true, false, false));
+        CHECK(!chord.button(4, true, false, false, true) && chord.button(4, true, true, false, true));   // pressed again, allowed: taken
+    }
     // The playback queue's level and rate (AudioPacer): two game frames at
     // least, a game frame more than the device's period, a game frame more
     // for each time it ran dry (four at most, given back after a minute).
@@ -115,6 +133,9 @@ int main(int argc, char** argv) {
         CHECK(pacer.target() == 2 * f);
         pacer.set_period(2048);
         CHECK(pacer.target() == 2048 + f);
+        // A stall (the window dragged, the system asleep) refills to the same level: it isn't late frames.
+        pacer.starved(true);
+        CHECK(pacer.extra() == 0 && pacer.target() == 2048 + f);
         for (int i = 0; i < 6; ++i) pacer.starved();
         CHECK(pacer.extra() == 4 && pacer.target() == 2048 + 5 * f);
         for (int i = 0; i < 3600; ++i) (void)pacer.update(pacer.target());
@@ -998,6 +1019,15 @@ int main(int argc, char** argv) {
         CHECK(audio_report.find("Audio submitted stereo frames: 22368\n") != std::string::npos);
         CHECK(output.pause());
         CHECK(output.diagnostics().find("Audio last/peak queued source bytes: 0 / ") != std::string::npos);
+        // A stall (no sound for 400 ms, the window dragged, say): the device runs dry, and the queue
+        // refills to the same level, not one raised for a minute as for frames merely late.
+        for (int i = 0; i < 4; ++i) CHECK(output.push(pcm));
+        CHECK(output.state() == app::AudioOutput::State::playing);
+        SDL_Delay(400);
+        CHECK(output.push(pcm) && output.state() == app::AudioOutput::State::buffering);
+        const auto stall_report = output.diagnostics();
+        CHECK(stall_report.find("level not raised): 1\n") != std::string::npos);
+        CHECK(stall_report.find("Audio target raised after starvation by game frames: 0\n") != std::string::npos);
     }
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
     SDL_Quit();

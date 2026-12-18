@@ -152,10 +152,13 @@ int main(int argc, char** argv) {
     std::uint64_t last_frame = m.frames(), outside = 0;
     std::uint16_t first_outside = 0;
     bool sound_held = m.sound_held_in_reset();
+    const auto report_frame = [&] {
+        std::print("  frame {}: lowest SP {:04X}{}\n", last_frame, lowest,
+                   outside ? std::format(", {} instructions outside ROM from {:04X}", outside, first_outside) : "");
+    };
     while (m.frames() < end) {
         if (m.frames() != last_frame) {
-            std::print("  frame {}: lowest SP {:04X}{}\n", last_frame, lowest,
-                       outside ? std::format(", {} instructions outside ROM from {:04X}", outside, first_outside) : "");
+            report_frame();
             last_frame = m.frames();
             lowest = 0xffff;
             outside = 0;
@@ -198,5 +201,8 @@ int main(int argc, char** argv) {
             t11.reset();
         }
     }
+    // The last frame too (it was left out: --frames 1 said nothing, and code run outside ROM
+    // in the final frame, what this looks for, went unreported).
+    if (m.frames() != last_frame) report_frame();
     return 0;
 }

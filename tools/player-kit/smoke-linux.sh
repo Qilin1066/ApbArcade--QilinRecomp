@@ -53,7 +53,9 @@ echo "layout: ok ($(wc -l < "$kit/files.txt") files)"
 # zig, with a cache of its own, as on a player's computer the first time.
 export ZIG_GLOBAL_CACHE_DIR="$scratch/zig-cache" ZIG_LOCAL_CACHE_DIR="$scratch/zig-cache"
 zig="$kit/toolchain/zig/zig"
-"$zig" c++ --version | head -1
+# (Not piped into head alone: sh has no pipefail, and a zig that doesn't run passed this step.)
+zig_version=$("$zig" c++ --version) || fail "the bundled zig doesn't run: $zig"
+printf '%s\n' "$zig_version" | head -1
 
 # build-flags.txt as the launcher reads it (build.cpp): `name = value`, $kit the kit.
 flags_file="$kit/build-flags.txt"

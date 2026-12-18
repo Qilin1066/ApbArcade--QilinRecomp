@@ -181,17 +181,24 @@ add_test(NAME qilin_identify_unicode COMMAND "${CMAKE_COMMAND}"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/check/identify_unicode.cmake")
 # `qilin lift --service-interval` takes a whole number or nothing: "64x" is
 # the usage, before any ROM is looked for (it was read as 64).
-add_test(NAME qilin_lift_service_interval_whole COMMAND qilin lift no-such-roms --service-interval 64x --out no-such-out)
-set_tests_properties(qilin_lift_service_interval_whole PROPERTIES PASS_REGULAR_EXPRESSION "usage: qilin --version")
+# Each of these checks the exit status as well as the text (tools/check/expect_output.cmake):
+# PASS_REGULAR_EXPRESSION alone ignores it, so a usage error that went on to exit 0, or a crash
+# after the message, passed.
+function(qilin_expect name status expect)
+    add_test(NAME ${name} COMMAND "${CMAKE_COMMAND}" "-DEXPECT=${expect}" "-DSTATUS=${status}"
+             -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/check/expect_output.cmake" -- ${ARGN})
+endfunction()
+qilin_expect(qilin_lift_service_interval_whole 2 "usage: qilin --version"
+             $<TARGET_FILE:qilin> lift no-such-roms --service-interval 64x --out no-such-out)
 # `qilin --help` succeeds with the usage (it was the usage error, exit 2); a misspelt command is named.
-add_test(NAME qilin_help COMMAND qilin --help)   # (exit 0 is the check: PASS_REGULAR_EXPRESSION would ignore it)
-add_test(NAME qilin_unknown_command COMMAND qilin veryfy no-such-roms)
-set_tests_properties(qilin_unknown_command PROPERTIES PASS_REGULAR_EXPRESSION "unknown command veryfy")
+qilin_expect(qilin_help 0 "usage: qilin --version" $<TARGET_FILE:qilin> --help)
+qilin_expect(qilin_unknown_command 2 "unknown command veryfy" $<TARGET_FILE:qilin> veryfy no-such-roms)
 
 # The build script parses, on every machine with PowerShell: a syntax error
 # in it would otherwise be found by whoever double-clicks Play APB.bat. As
 # Mario Kart: Double Dash!!'s test.
-find_program(QILIN_POWERSHELL NAMES pwsh powershell)
+# Windows PowerShell 5.1 first, as players run the scripts (pwsh 7 takes syntax 5.1 doesn't: ?? and &&).
+find_program(QILIN_POWERSHELL NAMES powershell pwsh NAMES_PER_DIR)
 if(QILIN_POWERSHELL)
     add_test(NAME qilin_powershell_syntax_test COMMAND ${QILIN_POWERSHELL} -NoProfile -ExecutionPolicy Bypass
              -File ${CMAKE_CURRENT_SOURCE_DIR}/tools/check/powershell_syntax_test.ps1)

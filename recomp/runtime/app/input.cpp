@@ -157,7 +157,7 @@ bool bindable_key(int key) {
     if (key <= SDL_SCANCODE_UNKNOWN || key >= SDL_SCANCODE_COUNT) return false;
     switch (key) {
     case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_F1: case SDL_SCANCODE_F2: case SDL_SCANCODE_F3:
-    case SDL_SCANCODE_F9: case SDL_SCANCODE_F11: return false;
+    case SDL_SCANCODE_F9: case SDL_SCANCODE_F11: case SDL_SCANCODE_AC_BACK: return false;   // (Back: menu_escape_key)
     default: return true;
     }
 }

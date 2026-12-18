@@ -71,7 +71,7 @@ bool Writer::open(const std::string& path, const std::array<std::uint8_t, 512>& 
     file_ = std::fopen(native_path(path).c_str(), "wbx");
 #endif
     if (!file_) { error_ = path + ": can't create the input recording: " + std::string(std::strerror(errno)); return false; }
-    error_.clear(); next_ = 1;
+    error_.clear(); next_ = 1; path_ = path;
     buffer_.assign({'A','P','B','M','O','V','1',0});
     std::array<char, 32> version{};
     const std::string build = QILIN_MOVIE_VERSION;
@@ -104,6 +104,14 @@ bool Writer::frame(std::uint64_t number, const sys2::Inputs& input) {
 bool Writer::finish(std::uint64_t duration) {
     if (!file_) return false;
     if (duration > next_ || duration + 1 < next_) return failed("Invalid recording end frame");
+    if (duration == 0) {
+        // Closed before the first game frame: no recording a replay would take ("ended before any
+        // game frames"), and left there it would stop the same --record from being tried again.
+        failed(path_ + ": nothing was recorded (APB closed before the game's first frame)");
+        std::error_code ec;
+        std::filesystem::remove(native_path(path_), ec);
+        return false;
+    }
     buffer_.assign(1, 'E'); put(buffer_, duration, 8);
     if (!flush()) return false;
     const int closed = std::fclose(file_); file_ = nullptr;
@@ -150,7 +158,17 @@ bool Reader::load(const std::string& path) {
         record.assign(type == 'F' ? 26 : 13, 0);
         record[0] = static_cast<std::uint8_t>(type);
         if (!input.read(reinterpret_cast<char*>(record.data() + 1), static_cast<std::streamsize>(record.size() - 1))) break;
-        if (!valid(record)) return fail("Input recording checksum failed");
+        if (!valid(record)) {
+            // The zeros of a power cut start where the file system's block does, which is
+            // seldom where a record does: a record that ends in zeros, with only zeros after
+            // it to the end, is that fill too, not damage. The frames before it replay.
+            if (record.back() == 0) {
+                int next = 0;
+                while ((next = input.get()) == 0) {}
+                if (next == EOF && !input.bad()) break;
+            }
+            return fail("Input recording checksum failed");
+        }
         at = 1;
         const auto frame_number = get(record, at, 8);
         if (type == 'E') {

@@ -10,6 +10,8 @@ pkg=$(adb shell pm list packages | tr -d '\r' | sed -n 's/^package://p' | grep '
 activity=$(adb shell cmd package resolve-activity --brief -c android.intent.category.LAUNCHER "$pkg" | tr -d '\r' | tail -1)
 echo "Self-test of $pkg ($activity)"
 adb logcat -c || true
+# (adb install -r keeps the app's data: an earlier run's "SELFTEST OK" would pass a run that never got that far.)
+adb shell run-as "$pkg" rm -f files/device-build.log || true
 adb shell am start -n "$activity" --ez qilin.selftest true
 log=
 for _ in $(seq 1 360); do

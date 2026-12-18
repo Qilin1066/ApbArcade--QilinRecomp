@@ -42,6 +42,6 @@ private:
     std::FILE* file_ = nullptr;
     std::uint64_t next_ = 1;
     std::vector<std::uint8_t> buffer_;
-    std::string error_;
+    std::string error_, path_;
 };
 } // namespace qilin::movie

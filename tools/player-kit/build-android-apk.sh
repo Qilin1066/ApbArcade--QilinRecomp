@@ -31,7 +31,7 @@ builds=${QILIN_ANDROID_BUILD:-$root/build-android}
 # This project's part: the archive of the runtime and the program the APK carries.
 kit_targets="apb_kit qilin"
 case $version in
-    *[!0-9.]*|"") code=2 ;;  # a development build (the previews were 2)
+    *[!0-9.]*|""|*.*.*.*|*.|.*|*..*) code=2 ;;  # a development build (the previews were 2); also 1.2.3.4 or 1.2. (not a number to add up)
     *) IFS=. read -r major minor patch <<< "$version"
        # (Base 10: "0.08.0" would be read as octal and stop the build.)
        code=$(( 10#${major:-0} * 1000000 + 10#${minor:-0} * 1000 + 10#${patch:-0} )) ;;

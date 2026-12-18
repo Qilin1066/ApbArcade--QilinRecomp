@@ -1,10 +1,19 @@
 // Back and Start belong to the same controller and trigger once per press.
 #pragma once
 
+#include <SDL3/SDL_keycode.h>
+
 #include <cstdint>
 #include <map>
 
 namespace qilin {
+
+// The keys that open the menu, or close it, as Escape does: Escape, and Back. On Android, SDL
+// 3.4's surface takes the phone's Back (the edge swipe, the navigation bar's button) as a key of
+// its own, AC_BACK (SDLActivity.handleKeyEvent), so the activity's onBackPressed never comes:
+// without this Back did nothing, and a touch-screen player had no way to the menu and its Quit.
+// A keyboard's Back key, on the desktops, does the same.
+inline bool menu_escape_key(SDL_Keycode key) { return key == SDLK_ESCAPE || key == SDLK_AC_BACK; }
 
 class MenuShortcut {
 public:

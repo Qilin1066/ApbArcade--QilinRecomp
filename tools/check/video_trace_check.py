@@ -21,6 +21,12 @@ cases = {
     'bad_count': (magic + band + palette + b'E' + struct.pack('<II', 2, 1), 1),
     'unicode-映像-é': (magic + band + palette + end, 0),
 }
+def check(condition, what):
+    # (Not assert: python -O, or PYTHONOPTIMIZE set, drops asserts, and every picture check passed.)
+    if not condition:
+        raise RuntimeError(what)
+
+
 with tempfile.TemporaryDirectory(dir=parent) as folder:
     out = pathlib.Path(folder)
     for name, (content, expected) in cases.items():
@@ -35,10 +41,11 @@ with tempfile.TemporaryDirectory(dir=parent) as folder:
             raise RuntimeError(f'{name}: exit {result.returncode}, expected {expected}: {result.stderr}')
         if not expected:
             data = png.read_bytes()
-            assert data[:8] == b'\x89PNG\r\n\x1a\n' and struct.unpack('>II', data[16:24]) == (384, 512)
+            check(data[:8] == b'\x89PNG\r\n\x1a\n' and struct.unpack('>II', data[16:24]) == (384, 512),
+                  f'{name}: not a 384x512 PNG')
         elif name == 'truncated':
-            assert png.read_bytes() == b'previous frame'
+            check(png.read_bytes() == b'previous frame', f'{name}: the earlier picture was replaced')
         else:
-            assert not png.exists()
-        assert not list(out.glob('.apb-video-*'))
+            check(not png.exists(), f'{name}: a picture was written from a bad capture')
+        check(not list(out.glob('.apb-video-*')), f'{name}: a temporary file was left behind')
 print('Complete video captures accepted; invalid captures preserve existing output')

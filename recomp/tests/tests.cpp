@@ -33,7 +33,12 @@
 #include <random>
 #include <string>
 #include <vector>
+#include <thread>
 #ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 #include <process.h>
 #else
 #include <unistd.h>
@@ -1245,10 +1250,35 @@ void test_movies_and_profiles() {
     CHECK(reader.load(zeroed) && reader.interrupted() && reader.duration() == 2);
     { std::ofstream tail(zeroed, std::ios::binary | std::ios::app); tail << 'x'; }   // (something after the zeros: damage)
     CHECK(!reader.load(zeroed));
+    // The zeros starting part way through a record (a block's fill rarely starts at a record): the frames before it replay.
+    const auto mid_record = (dir / "mid-record.qir").string();
+    {
+        qilin::movie::Writer writer;
+        CHECK(writer.open(mid_record, eeprom, initial));
+        CHECK(writer.frame(1, chosen) && writer.frame(2, chosen));
+    }
+    {
+        const auto size = static_cast<std::streamoff>(fs::file_size(fs::path(std::u8string(mid_record.begin(), mid_record.end()))));
+        std::fstream file(mid_record, std::ios::binary | std::ios::in | std::ios::out);
+        file.seekp(size - 10);
+        file << std::string(10, '\0') << std::string(4000, '\0');
+    }
+    CHECK(reader.load(mid_record) && reader.interrupted() && reader.duration() == 2);
+    { std::ofstream tail(mid_record, std::ios::binary | std::ios::app); tail << 'x'; }   // (not zeros to the end: damage)
+    CHECK(!reader.load(mid_record) && reader.error().find("checksum") != std::string::npos);
     const auto damaged = (dir / "damaged.qir").string();
     fs::copy_file(fs::path(std::u8string(path.begin(), path.end())), damaged);
     { std::fstream file(damaged, std::ios::binary | std::ios::in | std::ios::out); file.seekp(580); file.put('X'); }
     CHECK(!reader.load(damaged) && reader.error().find("checksum") != std::string::npos);
+    // Ended before the first game frame: no file a replay would refuse, and --record can be given again.
+    const auto empty = (dir / "empty.qir").string();
+    {
+        qilin::movie::Writer writer;
+        CHECK(writer.open(empty, eeprom, initial));
+        CHECK(!writer.finish(0) && writer.error().find("nothing was recorded") != std::string::npos);
+        CHECK(!fs::exists(fs::path(std::u8string(empty.begin(), empty.end()))));
+        CHECK(writer.open(empty, eeprom, initial) && writer.frame(1, chosen) && writer.finish(2));
+    }
     const auto order = (dir / "order.qir").string();
     { qilin::movie::Writer writer; CHECK(writer.open(order, eeprom, initial)); CHECK(!writer.frame(2, chosen)); }
     CHECK(reader.load(order) && reader.interrupted());
@@ -1629,6 +1659,31 @@ void test_persistence() {
 #endif
         CHECK(qilin::persist::lock_folder(held.string(), "test.lock", 0, &error) && error.empty());
         qilin::persist::unlock_folder();
+#ifdef _WIN32
+        {
+            // The last copy's lock still being deleted, held a moment by a scanner (delete pending: access
+            // denied): waited for within the wait and then taken, not given up at once with the game unlocked.
+            const auto lock = (held / "test.lock").wstring();
+            const HANDLE scanner = CreateFileW(lock.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                               nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            const HANDLE closing = CreateFileW(lock.c_str(), DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                               nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            FILE_DISPOSITION_INFO gone{TRUE};
+            CHECK(scanner != INVALID_HANDLE_VALUE && closing != INVALID_HANDLE_VALUE &&
+                  SetFileInformationByHandle(closing, FileDispositionInfo, &gone, sizeof gone));
+            if (closing != INVALID_HANDLE_VALUE) CloseHandle(closing);   // (pending: the scanner's handle keeps it)
+            std::thread release([scanner] {
+                std::this_thread::sleep_for(std::chrono::milliseconds(200));
+                if (scanner != INVALID_HANDLE_VALUE) CloseHandle(scanner);
+            });
+            error.clear();
+            const bool locked = qilin::persist::lock_folder(held.string(), "test.lock", 3000, &error);
+            release.join();
+            CHECK(locked && error.empty());
+            CHECK(!qilin::persist::lock_folder(held.string(), "test.lock", 0, &error));   // really held
+            qilin::persist::unlock_folder();
+        }
+#endif
         fs::remove_all(held, ec);
     }
     fs::remove_all(dir);

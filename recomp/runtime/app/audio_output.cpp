@@ -108,11 +108,15 @@ bool AudioOutput::queue(std::span<const std::int16_t> samples) {
     if (queued < 0) return false;
     last_queued_ = queued;
     queue_peak_ = std::max(queue_peak_.load(), static_cast<std::uint64_t>(queued));
+    const Uint64 now = SDL_GetTicks();
+    const bool stalled = last_push_ && now - last_push_ > AudioPacer::stall_ms;
+    last_push_ = now;
     if (started_ && queued < dry_frames * frame_size) {
         ++starvations_;
-        // Refill, to a higher level, rather than starving on single frames.
+        if (stalled) ++stalls_;
+        // Refill, to a higher level (unless nothing came for a while: a stall), rather than starving on single frames.
         if (!SDL_PauseAudioStreamDevice(stream_)) return false;
-        pacer_.starved();
+        pacer_.starved(stalled);
         started_ = false;
         state_.store(State::buffering);
     }
@@ -167,6 +171,7 @@ std::string AudioOutput::diagnostics() const {
     out << "Audio state: " << (current == State::playing ? "playing" : current == State::buffering ? "buffering" : "unavailable")
         << "\nAudio open attempts: " << open_attempts_.load()
         << "\nAudio observed queue starvations: " << starvations_.load()
+        << "\nAudio starvations after a stall (no sound for over " << AudioPacer::stall_ms << " ms; the level not raised): " << stalls_.load()
         << "\nAudio submitted stereo frames: " << submitted_frames_.load()
         << "\nAudio last/peak queued source bytes: " << last_queued_.load() << " / " << queue_peak_.load()
         << "\nAudio frequency ratio ppm: " << frequency_ppm_.load()

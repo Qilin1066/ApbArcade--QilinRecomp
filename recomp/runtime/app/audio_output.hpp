@@ -34,8 +34,18 @@ public:
     // The level to keep, before each push, and to reach before playing.
     [[nodiscard]] double target() const { return std::max(2 * game_frame, period_ + game_frame) + extra_ * game_frame; }
     [[nodiscard]] int extra() const { return extra_; }
-    // The device found the queue empty: refill to a higher level.
-    void starved() { extra_ = std::min(extra_ + 1, max_extra); calm_ = 0; level_ = -1; }
+    // The device found the queue empty: refill to a higher level. Not after a stall
+    // (`stalled`: no sound came for far longer than any late frame, as when the window
+    // is dragged on Windows, the system sleeps or a debugger stops the game): the queue
+    // ran out because nothing came at all, and a higher level wouldn't have held it,
+    // only added latency for the next minute. Refilled to the same level then.
+    void starved(bool stalled = false) {
+        if (!stalled) { extra_ = std::min(extra_ + 1, max_extra); calm_ = 0; }
+        level_ = -1;
+    }
+    // Longer than this between two pushes is a stall (starved): a quarter of a second,
+    // fifteen game frames, past any frame merely late.
+    static constexpr std::uint64_t stall_ms = 250;
     // Playback stopped and starts again (a refill, a pause): the clock
     // difference learned so far stays.
     void restart() { level_ = -1; }
@@ -120,6 +130,8 @@ private:
     // at each failure to sixteen, so an outage doesn't stall the game for a reopen every second;
     // back to one when a device is added or removed, or once one has played for ten seconds.
     Uint64 retry_delay_ = 1000, playing_since_ = 0;
+    Uint64 last_push_ = 0;   // when sound last came (SDL_GetTicks), to tell a stall from late frames
+    std::atomic<std::uint64_t> stalls_{0};
     SDL_AudioStream* stream_ = nullptr;
     bool using_named_ = false, fallback_ = false;
     bool started_ = false;

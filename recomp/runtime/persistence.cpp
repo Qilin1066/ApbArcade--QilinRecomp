@@ -583,7 +583,12 @@ bool lock_folder(const std::string& folder, const char* name, unsigned wait_ms, 
             return true;
         }
         const DWORD code = GetLastError();
-        if (code != ERROR_SHARING_VIOLATION && code != ERROR_LOCK_VIOLATION) {
+        // (Access denied or delete pending is also the last copy's lock still being deleted, held a
+        // moment by a virus scanner or the indexer as that copy closed: tried again within the wait,
+        // not taken at once for a folder that can't be locked, the game then running unlocked.
+        // From BillyHatcher--QilinRecomp.)
+        const bool deleting = (code == ERROR_ACCESS_DENIED || code == ERROR_DELETE_PENDING) && std::chrono::steady_clock::now() < until;
+        if (code != ERROR_SHARING_VIOLATION && code != ERROR_LOCK_VIOLATION && !deleting) {
             if (error) *error = utf8_path(path) + " can't be opened (error " + std::to_string(code) + "): another copy of the game won't be noticed";
             return true;
         }
