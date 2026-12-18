@@ -11,6 +11,10 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 ## [Unreleased]
 
+## [0.27.2] - 2026-12-18
+
+- Start with defaults when apb.ini cannot be read on Linux, and leave the path intact.
+
 ## [0.27.1] - 2026-12-18
 
 - Scripts: the packaging scripts and the shader script clear `CDPATH`, so with it set a relative `cd` no longer goes to a folder of that name elsewhere or prints the folder into a path (`$(cd ... && pwd)` held it twice); a new test, `qilin_shell_syntax_test`, parses every shell script with sh and bash (bash alone for bash scripts)
