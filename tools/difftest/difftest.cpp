@@ -16,6 +16,7 @@
 #include "compare.hpp"
 
 #include "romset.hpp"
+#include "command_line.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -68,23 +69,43 @@ std::string entry_name(const rt::Entry& e) {
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc < 2) {
+    // (The ROM folder in UTF-8 on Windows too: an accented folder name couldn't be found.)
+    const qilin::CommandLine command_line(argc, argv);
+    argc = command_line.count();
+    argv = command_line.values();
+    if (argc < 2 || argv[1][0] == '-') {
         std::print(stderr, "usage: qilin_difftest <rom-dir> [--trials N] [--seed S] [--only XXXX]\n");
         return 2;
     }
     int trials = 8;
     unsigned seed = 1;
     std::optional<std::uint16_t> only;
-    for (int i = 2; i + 1 < argc; i += 2) {
+    // Every option and its value, whole: "--trials 1O" or a misspelt option ran the default
+    // trials (or none: "--trials x" was 0, a pass with nothing tested) without a word.
+    for (int i = 2; i < argc; i += 2) {
         const std::string_view flag = argv[i];
+        if (flag != "--trials" && flag != "--seed" && flag != "--only") {
+            std::print(stderr, "qilin_difftest: unknown option {}\n", flag);
+            return 2;
+        }
+        if (i + 1 >= argc) {
+            std::print(stderr, "qilin_difftest: {} needs a value\n", flag);
+            return 2;
+        }
         const std::string_view value = argv[i + 1];
         unsigned number = 0;
-        std::from_chars(value.data(), value.data() + value.size(), number, flag == "--only" ? 16 : 10);
+        const auto parsed = std::from_chars(value.data(), value.data() + value.size(), number, flag == "--only" ? 16 : 10);
+        if (value.empty() || parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() ||
+            (flag == "--trials" && (number == 0 || number > 1000000)) || (flag == "--only" && number > 0xffff)) {
+            std::print(stderr, "qilin_difftest: {} {}: {}\n", flag, value,
+                       flag == "--only" ? "a hexadecimal address up to FFFF" : flag == "--trials" ? "a count from 1 to 1000000" : "a whole number");
+            return 2;
+        }
         if (flag == "--trials") trials = static_cast<int>(number);
         else if (flag == "--seed") seed = number;
-        else if (flag == "--only") only = static_cast<std::uint16_t>(number);
+        else only = static_cast<std::uint16_t>(number);
     }
-    const auto set = rom::RomSet::load(argv[1]);
+    const auto set = rom::RomSet::load(qilin::native_path(argv[1]));
     if (!set) {
         std::print(stderr, "qilin_difftest: {}\n", set.error());
         return 1;

@@ -183,6 +183,10 @@ add_test(NAME qilin_identify_unicode COMMAND "${CMAKE_COMMAND}"
 # the usage, before any ROM is looked for (it was read as 64).
 add_test(NAME qilin_lift_service_interval_whole COMMAND qilin lift no-such-roms --service-interval 64x --out no-such-out)
 set_tests_properties(qilin_lift_service_interval_whole PROPERTIES PASS_REGULAR_EXPRESSION "usage: qilin --version")
+# `qilin --help` succeeds with the usage (it was the usage error, exit 2); a misspelt command is named.
+add_test(NAME qilin_help COMMAND qilin --help)   # (exit 0 is the check: PASS_REGULAR_EXPRESSION would ignore it)
+add_test(NAME qilin_unknown_command COMMAND qilin veryfy no-such-roms)
+set_tests_properties(qilin_unknown_command PROPERTIES PASS_REGULAR_EXPRESSION "unknown command veryfy")
 
 # The build script parses, on every machine with PowerShell: a syntax error
 # in it would otherwise be found by whoever double-clicks Play APB.bat. As
@@ -472,9 +476,13 @@ if(SDL3_FOUND)
     # on stderr and in the log file (apb.log, the one before kept as apb.old.log), with
     # the build's line (build_line) before it, as the log's first line too.
     add_executable(qilin_crash_test recomp/runtime/app/crash_test.cpp)
-    target_link_libraries(qilin_crash_test PRIVATE qilin_app qilin_warnings)
+    target_link_libraries(qilin_crash_test PRIVATE qilin_app qilin_warnings Threads::Threads)
     add_test(NAME qilin_crash_report_exception COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=$<TARGET_FILE:qilin_crash_test>" -DMODE=exception "-DBUILD=APB QilinRecomp ${PROJECT_VERSION} ("
         "-DEXPECT=nobody caught: the test's own exception" "-DLOG_DIR=${CMAKE_CURRENT_BINARY_DIR}/crash_log_exception"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/check/crash_report.cmake")
+    # The audio worker's thread: an exception it doesn't catch is reported as the main thread's.
+    add_test(NAME qilin_crash_report_thread COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=$<TARGET_FILE:qilin_crash_test>" -DMODE=thread "-DBUILD=APB QilinRecomp ${PROJECT_VERSION} ("
+        "-DEXPECT=nobody caught: the worker's own exception" "-DLOG_DIR=${CMAKE_CURRENT_BINARY_DIR}/crash_log_thread"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/check/crash_report.cmake")
     add_test(NAME qilin_crash_report_fault COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=$<TARGET_FILE:qilin_crash_test>" -DMODE=fault "-DBUILD=APB QilinRecomp ${PROJECT_VERSION} ("
         "-DEXPECT=apb: crashed: (exception C0000005|signal 0B)" "-DLOG_DIR=${CMAKE_CURRENT_BINARY_DIR}/crash_log_fault"
@@ -739,16 +747,18 @@ add_test(NAME qilin_capture_integration_test COMMAND qilin_capture_integration_t
 
 if(Python3_Interpreter_FOUND)
     set(QILIN_QUANTUM_CHECK_TOOLS "$<TARGET_FILE:qilin_refrun>")
-    if(TARGET qilin_handoff)
-        list(APPEND QILIN_QUANTUM_CHECK_TOOLS "$<TARGET_FILE:qilin_handoff>")
-    endif()
+    foreach(tool IN ITEMS qilin_handoff qilin_run)
+        if(TARGET ${tool})
+            list(APPEND QILIN_QUANTUM_CHECK_TOOLS "$<TARGET_FILE:${tool}>")
+        endif()
+    endforeach()
     add_test(NAME qilin_quantum_arguments_test COMMAND "${Python3_EXECUTABLE}"
              "${CMAKE_CURRENT_SOURCE_DIR}/tools/check/quantum_arguments_test.py" ${QILIN_QUANTUM_CHECK_TOOLS})
 endif()
 
 # These tools decode the native Windows command line before handling UTF-8 paths.
 if(WIN32)
-    foreach(tool IN ITEMS qilin_refrun qilin_run qilin_handoff)
+    foreach(tool IN ITEMS qilin_refrun qilin_run qilin_handoff qilin_difftest qilin_sound_difftest)
         if(TARGET ${tool})
             target_link_libraries(${tool} PRIVATE shell32)
         endif()

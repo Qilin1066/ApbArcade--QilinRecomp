@@ -38,16 +38,27 @@ function Find-Built([string[]]$candidates) {
     throw "built, but none of these exists: $($candidates -join ', ')"
 }
 
-# CMake and Git: on the PATH, else the ones Visual Studio installs, else the usual places.
-function Add-Tool([string]$name, [string[]]$folders) {
-    if (Get-Command $name -ErrorAction SilentlyContinue) { return $true }
+# CMake and Git: on the PATH, else the ones Visual Studio installs, else the usual places;
+# each only if $usable takes it.
+function Add-Tool([string]$name, [string[]]$folders, [scriptblock]$usable = { $true }) {
+    $onPath = Get-Command $name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($onPath -and (& $usable $onPath.Source)) { return $true }
     foreach ($f in $folders) {
-        if ($f -and (Test-Path -LiteralPath (Join-Path $f "$name.exe"))) {
+        $candidate = if ($f) { Join-Path $f "$name.exe" } else { "" }
+        if ($candidate -and (Test-Path -LiteralPath $candidate) -and (& $usable $candidate)) {
             $env:PATH = "$f;$env:PATH"
             return $true
         }
     }
     return $false
+}
+# CMake 3.25 or newer, CMakeLists.txt's minimum: an older one first on the PATH (another
+# program's) stopped the configure with "CMake 3.25 or higher is required" while Visual
+# Studio's own, new enough, was installed; it is passed over for that one.
+$cmakeMinimum = [version]"3.25"
+function Test-CmakeVersion([string]$exe) {
+    $line = & $exe --version 2>$null | Select-Object -First 1
+    return ($line -match '(\d+)\.(\d+)') -and ([version]"$($Matches[1]).$($Matches[2])" -ge $cmakeMinimum)
 }
 if ($onWindows) {
     $vs = ""
@@ -60,13 +71,15 @@ if ($onWindows) {
         $vsVersion = & $vswhere @vsArgs -property catalog_productLineVersion | Select-Object -First 1
     }
     $ide = if ($vs) { Join-Path $vs "Common7\IDE\CommonExtensions\Microsoft" } else { "" }
-    $haveCmake = Add-Tool "cmake" @($(if ($ide) { Join-Path $ide "CMake\CMake\bin" }), (Join-Path $env:ProgramFiles "CMake\bin"))
+    $haveCmake = Add-Tool "cmake" @($(if ($ide) { Join-Path $ide "CMake\CMake\bin" }), (Join-Path $env:ProgramFiles "CMake\bin")) ${function:Test-CmakeVersion}
     $haveGit = Add-Tool "git" @((Join-Path $env:ProgramFiles "Git\cmd"), $(if ($ide) { Join-Path $ide "TeamFoundation\Team Explorer\Git\cmd" }))
     if (-not $vs) { throw "Visual Studio 2022 (17.10) or newer with the C++ tools wasn't found. Install it (the free Community edition) with 'Desktop development with C++'." }
-    if (-not $haveCmake) { throw "CMake wasn't found. In the Visual Studio Installer, add 'C++ CMake tools for Windows'." }
+    if (-not $haveCmake) { throw "CMake $cmakeMinimum or newer wasn't found. In the Visual Studio Installer, add 'C++ CMake tools for Windows' (or update Visual Studio)." }
     if (-not $haveGit) { throw "Git wasn't found. Install Git for Windows (git-scm.com), or add 'Git for Windows' in the Visual Studio Installer." }
 } elseif (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
     throw "CMake isn't installed."
+} elseif (-not (Test-CmakeVersion "cmake")) {
+    throw "CMake $cmakeMinimum or newer is needed: $(& cmake --version | Select-Object -First 1)"
 }
 
 if ($Pull) {
@@ -150,6 +163,14 @@ Write-Host "== Checking the ROMs" -ForegroundColor Cyan
 if ($LASTEXITCODE -ne 0) { throw "the ROMs in $RomDir aren't a complete rev 7 set (36 files, as MAME's apb, unzipped). Choose another folder with -RomDir <folder>." }
 Invoke-Step "Lifting the main CPU (T-11)" $qilin @("lift", $RomDir, "--out", $gen)
 Invoke-Step "Lifting the sound CPU (6502)" $qilin @("lift", $RomDir, "--cpu", "sound", "--out", $genSound)
+# A copy of this build running (Update APB.bat while playing): its program can't be replaced, and the
+# link failed with "cannot open file apb.exe" after the whole compile.
+if ($onWindows) {
+    $built = [IO.Path]::GetFullPath((Join-Path $build "Release/apb.exe"))
+    $running = Get-Process -Name "apb" -ErrorAction SilentlyContinue |
+        Where-Object { try { $_.Path -and [string]::Equals([IO.Path]::GetFullPath($_.Path), $built, [StringComparison]::OrdinalIgnoreCase) } catch { $false } }
+    if ($running) { throw "APB is running, so it can't be rebuilt: close it, then start this again." }
+}
 Invoke-Step "Configuring with the lifted code" "cmake" @("-S", $root, "-B", $build, "-DQILIN_GEN_DIR=$gen", "-DQILIN_SOUND_GEN_DIR=$genSound")
 Invoke-Step "Building apb (the first time takes a while)" "cmake" @("--build", $build, "--config", "Release", "--target", "apb", "--parallel")
 $apb = Find-Built @((Join-Path $build "Release/apb$exe"), (Join-Path $build "apb$exe"))
@@ -158,7 +179,14 @@ Write-Host "Built: $apb" -ForegroundColor Green
 if ($Run) {
     Write-Host "Starting APB..."
     # A trailing backslash would escape the closing quote ("E:\" reads as E:"): double it.
-    Start-Process -FilePath $apb -ArgumentList "`"$RomDir$(if ($RomDir.EndsWith('\')) { '\' })`"" -WorkingDirectory (Split-Path -Parent $apb)
+    # Through .NET, not Start-Process: Windows PowerShell reads -WorkingDirectory as a wildcard,
+    # so a project folder with [ or ] in its path built the game and then never started it.
+    $start = New-Object System.Diagnostics.ProcessStartInfo
+    $start.FileName = $apb
+    $start.Arguments = "`"$RomDir$(if ($RomDir.EndsWith('\')) { '\' })`""
+    $start.WorkingDirectory = Split-Path -Parent $apb
+    $start.UseShellExecute = $onWindows   # (its own window, as Start-Process; elsewhere a plain child)
+    [System.Diagnostics.Process]::Start($start) | Out-Null
 } else {
     Write-Host "Run it with:  & `"$apb`"   (it remembers the ROM folder)"
 }

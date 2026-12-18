@@ -29,6 +29,13 @@ if ! command -v cmake >/dev/null 2>&1; then
     echo "cmake isn't installed (or isn't on the PATH): the build needs CMake 3.25 or newer" >&2
     exit 1
 fi
+# (An older one, a distribution's own, stopped the configure with CMake's own words only.)
+cmake_version=$(cmake --version 2>/dev/null | sed -n '1s/^[^0-9]*\([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2/p')
+set -- $cmake_version
+if [ $# -ne 2 ] || [ "$1" -lt 3 ] || { [ "$1" -eq 3 ] && [ "$2" -lt 25 ]; }; then
+    echo "the build needs CMake 3.25 or newer; $(command -v cmake) is: $(cmake --version 2>/dev/null | head -n 1)" >&2
+    exit 1
+fi
 if ! command -v git >/dev/null 2>&1; then   # (CMake fetches SDL3 with it when the system has none)
     echo "note: git isn't installed: the build can't fetch SDL3 if this system has no SDL3 of its own" >&2
 fi

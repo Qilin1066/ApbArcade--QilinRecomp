@@ -56,8 +56,17 @@ int main(int argc, char** argv) {
     const qilin::CommandLine command_line(argc, argv);
     argc = command_line.count();
     argv = command_line.values();
-    if (argc < 2) {
-        std::print(stderr, "usage: qilin_handoff <rom-dir> --at FRAME [--frames N] [--monkey SEED] [--test-switch 1]\n");
+    // --help (or -h) first: usage on stdout, and done. Anything else starting with "-" where the
+    // ROM folder goes was taken for the folder, and the options after it shifted by one.
+    const auto usage = [&](std::FILE* to) {
+        std::print(to, "usage: qilin_handoff <rom-dir> --at FRAME [--frames N] [--monkey SEED] [--test-switch 1]\n");
+    };
+    if (argc >= 2 && (std::string_view(argv[1]) == "--help" || std::string_view(argv[1]) == "-h")) {
+        usage(stdout);
+        return 0;
+    }
+    if (argc < 2 || argv[1][0] == '-') {
+        usage(stderr);
         return 2;
     }
     if (argc % 2 != 0) {

@@ -59,13 +59,23 @@ int main(int argc, char** argv) {
     argc = command_line.count();
     argv = command_line.values();
     using namespace qilin;
-    if (argc < 2) {
-        std::print(stderr, "usage: qilin_run <rom-dir> [--frames N] [--record FILE.qir | --replay FILE.qir]\n"
+    // --help (or -h) first: usage on stdout, and done. Anything else starting with "-" where the
+    // ROM folder goes was taken for the folder, and the options after it shifted by one.
+    const auto usage = [&](std::FILE* to) {
+        std::print(to, "usage: qilin_run <rom-dir> [--frames N] [--record FILE.qir | --replay FILE.qir]\n"
                            "                 [--profile FILE] [--draw 1] [--wav FILE] [--audio-threaded 1]\n"
                            "                 [--frame-hashes FILE] [--frame-out FRAME:FILE]... [--look EFFECT:WxH]\n"
                            "                 [--coin FRAME]... [--press MASK:FRAME]... [--pedal V] [--steer V] [--monkey SEED]\n"
                            "                 [--test-switch 1] [--log FILE] [--io-trace FILE] [--input-trace FILE] [--quantum CYCLES]\n"
-                           "                 [--mame-scheduling 1 [--mame-log FILE] [--mame-log-until SECONDS] [--mame-pixels 1]]\n");
+                           "                 [--mame-scheduling 1 [--mame-log FILE] [--mame-log-until SECONDS] [--mame-pixels 1]]\n"
+                           "exit: 0 the frames run, 3 the game stopped first (watchdog, unlifted code), 1 an error, 2 a usage error\n");
+    };
+    if (argc >= 2 && (std::string_view(argv[1]) == "--help" || std::string_view(argv[1]) == "-h")) {
+        usage(stdout);
+        return 0;
+    }
+    if (argc < 2 || argv[1][0] == '-') {
+        usage(stderr);
         return 2;
     }
     if (argc % 2 != 0) {
@@ -162,6 +172,8 @@ int main(int argc, char** argv) {
                                             wav_path, log_path, io_trace_path, input_trace_path, std::string_view(capture.hashes_path),
                                             mame_log_path})
             if (!path.empty()) files.emplace_back(path, where(path));
+        // The pictures too: "--frame-out 100:run.qir --replay run.qir" wrote a picture over the recording.
+        for (const std::string_view path : capture.frame_paths()) files.emplace_back(path, where(path));
         for (std::size_t a = 0; a < files.size(); ++a)
             for (std::size_t b = a + 1; b < files.size(); ++b)
                 if (files[a].second == files[b].second) {
@@ -341,5 +353,7 @@ int main(int argc, char** argv) {
     if (io_trace && !tools::finish_tool_file(io_trace.release(), io_trace_path)) return 1;
     if (input_trace && !tools::finish_tool_file(input_trace.release(), input_trace_path)) return 1;
     if (mame_log && !tools::finish_tool_file(mame_log.release(), mame_log_path)) return 1;
-    return stop.reason == game::Stop::frames ? 0 : 1;
+    // 3: the run was made and the game stopped before the frame count (the watchdog, code
+    // nothing was lifted for), told apart from 1, a run that couldn't be made or written.
+    return stop.reason == game::Stop::frames ? 0 : 3;
 }

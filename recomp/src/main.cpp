@@ -52,8 +52,8 @@ namespace {
 namespace rom = qilin::rom;
 namespace t11 = qilin::t11;
 
-int usage() {
-    std::print(stderr,
+int usage(std::FILE* to = stderr) {
+    std::print(to,
                "usage: qilin --version\n"
                "       qilin verify <rom-dir>\n"
                "       qilin identify <rom-dir> --json [--build <title>]\n"
@@ -61,7 +61,7 @@ int usage() {
                "       qilin cfg <rom-dir> [--cpu main|sound] [--seeds FILE] [--all] [--why FILE] [--from-where HEX]\n"
                "       qilin lift <rom-dir> [--cpu main|sound] [--seeds FILE] [--service-interval CYCLES] --out DIR\n"
                "       qilin coverage <rom-dir> [--seeds FILE] [--reads FILE] [--check-seeds FILE] [--list]\n");
-    return 2;
+    return to == stderr ? 2 : 0;
 }
 
 std::optional<unsigned> parse_number(std::string_view text, int base) {
@@ -159,6 +159,8 @@ int finish_listing(std::ofstream& file, const std::string& output) {
 }
 
 int insns(const std::vector<std::string_view>& args) {
+    // --help (or -h): the usage on stdout, and success (it was an error, exit 2, on stderr).
+    if (args.size() == 1 && (args[0] == "--help" || args[0] == "-h")) return usage(stdout);
     if (args.empty()) {
         return usage();
     }
@@ -349,6 +351,8 @@ int cfg_report(const std::vector<std::string_view>& args) {
             return usage();
         }
     }
+    // --help (or -h): the usage on stdout, and success (it was an error, exit 2, on stderr).
+    if (args.size() == 1 && (args[0] == "--help" || args[0] == "-h")) return usage(stdout);
     if (args.empty()) {
         return usage();
     }
@@ -616,6 +620,8 @@ int lift(const std::vector<std::string_view>& args) {
 } // namespace
 
 int coverage_report(const std::vector<std::string_view>& args) {
+    // --help (or -h): the usage on stdout, and success (it was an error, exit 2, on stderr).
+    if (args.size() == 1 && (args[0] == "--help" || args[0] == "-h")) return usage(stdout);
     if (args.empty()) {
         return usage();
     }
@@ -660,6 +666,8 @@ int run(int argc, char** argv) {
         std::print("{}\n", QILIN_VERSION);
         return 0;
     }
+    // --help (or -h): the usage on stdout, and success (it was an error, exit 2, on stderr).
+    if (args.size() == 1 && (args[0] == "--help" || args[0] == "-h")) return usage(stdout);
     if (args.empty()) {
         return usage();
     }
@@ -683,6 +691,7 @@ int run(int argc, char** argv) {
     if (command == "lift") {
         return lift(args);
     }
+    std::print(stderr, "qilin: unknown command {}\n", command);   // (a misspelt one said as such, before the usage)
     return usage();
 }
 } // namespace

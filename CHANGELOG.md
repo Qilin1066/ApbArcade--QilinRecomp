@@ -11,6 +11,15 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 ## [Unreleased]
 
+- Settings: apb.ini saved by an editor as UTF-16 (Notepad's "Unicode") or with old Mac line ends is read as it is, not as nothing or as one line; a settings file that is there but can't be read (held by a sync client, a cloud copy not downloaded) is no longer replaced with the defaults at start, at the end or when the menu closes; settings a newer version wrote are kept when this one saves.
+- Game page: **Pause while another window is in front** can be turned off, so the game and its sound go on behind other windows (the controls work again when it's in front).
+- Keys are named as your keyboard's layout names them on the Controls page (an AZERTY keyboard's Z key no longer shows as "W"), in the built-in column too.
+- A trigger or pedal bound to a button presses past half its travel and lets go only below a third, so one resting near half no longer fires, coins or starts over and over.
+- A full-screen switch the system refuses is no longer saved as full screen.
+- Unfinished save files left by a crash or power cut (an F9 capture's can be megabytes) are removed at the next start.
+- `Play APB.bat` and `Update APB.bat` work from a network share (`\\server\share`); `tools/build-apb.ps1` starts the game from a folder with `[` or `]` in its path, passes over a CMake older than 3.25 found first on the PATH for Visual Studio's own, and says APB is running instead of failing at the link after the whole compile; `tools/build-apb.sh` says when CMake is older than 3.25.
+- `qilin --help` succeeds and a misspelt command is named; `qilin_run`, `qilin_refrun` and `qilin_handoff` answer `--help`, refuse an option where the ROM folder goes, and tell a game that stopped early (or an analysis that misses code) by exit code 3 from an error (1); `qilin_run` and `qilin_refrun` refuse two outputs on one file, `--frame-out` pictures included; `qilin_difftest` and `qilin_sound_difftest` refuse unknown options and values that aren't whole numbers (`--trials x` ran nothing and passed) and take ROM folders with any characters on Windows.
+- README: Android is among the systems it plays on.
 - `apb --help` and `apb --version` answer and stop (also while the game runs); `-h` is no longer taken for a ROM folder's name.
 - Say in a message box, not only on the console, when the window system can't start (a double-click showed nothing).
 - Make the `QILIN_SAVE_DIR` folder when it isn't there yet: nothing, the high scores included, could be saved in it.

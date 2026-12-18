@@ -13,5 +13,14 @@ for exe in sys.argv[1:]:
     if result.returncode != 1:
         print(f"FAIL {exe}: valid quantum did not reach ROM validation")
         failures += 1
+    # --help answers on stdout and succeeds; an option where the ROM folder goes is a usage error.
+    result = subprocess.run([exe, "--help"], capture_output=True, timeout=10)
+    if result.returncode != 0 or b"usage:" not in result.stdout:
+        print(f"FAIL {exe}: --help returned {result.returncode} without the usage on stdout")
+        failures += 1
+    result = subprocess.run([exe, "--frames", "5"], capture_output=True, timeout=10)
+    if result.returncode != 2 or b"usage:" not in result.stderr:
+        print(f"FAIL {exe}: an option in the ROM folder's place returned {result.returncode}, expected 2 with the usage")
+        failures += 1
 print(f"{failures} quantum-validation failures")
 sys.exit(bool(failures))

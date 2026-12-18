@@ -37,6 +37,12 @@ public:
         return true;
     }
     [[nodiscard]] bool empty() const noexcept { return wanted_.empty(); }
+    // The --frame-out files, for checking them against a run's other files.
+    [[nodiscard]] std::vector<std::string_view> frame_paths() const {
+        std::vector<std::string_view> paths;
+        for (const auto& w : wanted_) paths.emplace_back(w.path);
+        return paths;
+    }
     // Parses "EFFECT:WxH" for --look and starts the renderer; false (with a message) if it can't.
     bool look(std::string_view value) {
         const auto parsed = parse_capture_look(value);

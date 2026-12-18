@@ -121,11 +121,21 @@ int main(int argc, char** argv) {
     const qilin::CommandLine command_line(argc, argv);
     argc = command_line.count();
     argv = command_line.values();
-    if (argc < 2) {
-        std::print(stderr, "usage: qilin_refrun <rom-dir> [--frames N] [--quantum CYCLES] [--seeds FILE]... [--seeds-out FILE]\n"
+    // --help (or -h) first: usage on stdout, and done. Anything else starting with "-" where the
+    // ROM folder goes was taken for the folder, and the options after it shifted by one.
+    const auto usage = [&](std::FILE* to) {
+        std::print(to, "usage: qilin_refrun <rom-dir> [--frames N] [--quantum CYCLES] [--seeds FILE]... [--seeds-out FILE]\n"
                            "                    [--executed-out FILE] [--reads-out FILE] [--log FILE] [--frame-hashes FILE]\n"
                            "                    [--frame-out FRAME:FILE]... [--coin FRAME]... [--press MASK:FRAME]... [--pedal V]\n"
-                           "                    [--steer V] [--monkey SEED] [--test-switch 1]\n");
+                           "                    [--steer V] [--monkey SEED] [--test-switch 1]\n"
+                           "exit: 0 the analysis covers everything run, 3 it misses some, 1 an error, 2 a usage error\n");
+    };
+    if (argc >= 2 && (std::string_view(argv[1]) == "--help" || std::string_view(argv[1]) == "-h")) {
+        usage(stdout);
+        return 0;
+    }
+    if (argc < 2 || argv[1][0] == '-') {
+        usage(stderr);
         return 2;
     }
     if (argc % 2 != 0) {
@@ -181,6 +191,26 @@ int main(int argc, char** argv) {
     }
     if (!script.error().empty()) {
         std::fprintf(stderr, "%s\n", script.error().c_str()); return 2;
+    }
+    {
+        // No two outputs on one file, by where it really is: --executed-out and --reads-out on
+        // one file read each other's lines as their own, and a picture could land on the log.
+        const auto where = [](std::string_view path) {
+            std::error_code ec;
+            auto full = std::filesystem::weakly_canonical(native_path(path), ec);
+            return ec ? native_path(path).lexically_normal() : full;
+        };
+        std::vector<std::pair<std::string_view, std::filesystem::path>> files;
+        for (const std::string_view path : {std::string_view(seeds_out), std::string_view(log_path), std::string_view(executed_out),
+                                            std::string_view(reads_out), std::string_view(capture.hashes_path)})
+            if (!path.empty()) files.emplace_back(path, where(path));
+        for (const std::string_view path : capture.frame_paths()) files.emplace_back(path, where(path));
+        for (std::size_t a = 0; a < files.size(); ++a)
+            for (std::size_t b = a + 1; b < files.size(); ++b)
+                if (files[a].second == files[b].second) {
+                    std::print(stderr, "qilin_refrun: {} and {} are the same file: each output needs its own\n", files[a].first, files[b].first);
+                    return 2;
+                }
     }
     const auto set = rom::RomSet::load(native_path(argv[1]));
     if (!set) {
@@ -493,5 +523,7 @@ int main(int argc, char** argv) {
     std::print("6502: {} locations executed, {} of them not found by the analysis; {} analysed locations not executed.\n",
                sound_run, sound_missed_count, sound_unrun);
     for (const auto& [pc, count] : sound_ram_code) std::print("  6502 code in RAM at {:04X}, {} instructions\n", pc, count);
-    return main_missed == 0 && sound_missed_count == 0 ? 0 : 1;
+    // 3, not 1: the run went through and the analysis misses code it executed (the result
+    // asked about), where 1 is a run that couldn't be made (no ROMs, an output not written).
+    return main_missed == 0 && sound_missed_count == 0 ? 0 : 3;
 }
