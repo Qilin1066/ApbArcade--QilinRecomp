@@ -244,8 +244,14 @@ bool Settings::load(const std::string& path) {
     // this run's defaults: that would lose every setting in it (save refuses).
     const auto there = [&] {
         std::error_code ec;
-        return std::filesystem::status(native, ec).type() != std::filesystem::file_type::not_found;
+        return std::filesystem::symlink_status(native, ec).type() != std::filesystem::file_type::not_found;
     };
+    // Some standard libraries read a directory as EOF. Check the type before opening it.
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(native, ec)) {
+        keep_file = there();
+        return false;
+    }
     std::ifstream in(native, std::ios::binary);
     if (!in) {
         keep_file = there();
