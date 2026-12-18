@@ -1,6 +1,6 @@
 # ApbArcade--QilinRecomp
 
-**Plays on Windows, macOS, Linux and iPad / iPhone (iOS).** The Mac download installs it on your iPad or iPhone.
+**Plays on Windows, macOS, Linux, Android and iPad / iPhone (iOS).** The Android app builds the game on the phone itself; the Mac download installs it on your iPad or iPhone.
 
 A static recompilation of **APB — All Points Bulletin** (Atari Games, Atari System 2 arcade hardware, 1987) into portable C++23 with a Vulkan 1.3 renderer, for 64-bit Windows, Linux and macOS on x86-64 or ARM64. Any GPU with a Vulkan 1.3 driver is in scope, down to the Raspberry Pi 4 (Mesa 24.3+). Macs run it through MoltenVK (the game itself runs on macOS 10.15 or later; the download, which builds it with Xcode 16's tools, needs macOS 14.5).
 
@@ -29,10 +29,10 @@ A static recompilation of **APB — All Points Bulletin** (Atari Games, Atari Sy
 
 - **Direct-drive wheels** — the cabinet's free-spinning wheel from a MOZA base's physical angle or any wrapping wheel axis, with force-feedback friction and a saved setup for each wheel
 - **Any controls** — keyboard and gamepads with no setting up; pedals, spinners, mice, and any button, key or axis on any device
-- **Settings menu in the game** — F1, Esc or Back + Start, with Controls, Display and Game pages; the game pauses when you switch away
+- **Settings menu in the game** — F1, Esc or Back + Start, with Controls, Display and Game pages; the game pauses when you switch away (or goes on behind other windows, a Game page setting)
 - **High scores kept safe** — the cabinet's EEPROM saved atomically with a backup, and the last five starts' copies kept for the menu to put one back
 - **The cabinet's own switches** — coins and the self-test switch, for the game's audits and settings
-- **Windows, Linux and macOS** — on x86-64 and ARM64 (a Raspberry Pi 4 or 5 included), with a launcher that builds the game from your ROMs; and the iPad or iPhone, built and installed from the Mac
+- **Windows, Linux and macOS** — on x86-64 and ARM64 (a Raspberry Pi 4 or 5 included), with a launcher that builds the game from your ROMs; Android phones and tablets (ARM64), with an app that builds it there; and the iPad or iPhone, built and installed from the Mac
 - **Bug reports in one key** — F9 captures the next pictures, the log and the settings into one file
 
 In F1, tick **Original** to compare the original picture with your current display settings. Untick it to restore your settings.
@@ -132,7 +132,7 @@ On a Mac the game draws through MoltenVK, which the build doesn't bring: install
 | Capture the next pictures for a bug report | F9 | |
 | Full screen (on/off) | F11 or Alt+Enter | |
 
-F9 captures the next four pictures shown, with the log and the settings, in one `.tar` in `captures` in the data folder (below): send it with a bug report. The settings menu has Controls, Display and Game pages. Back counts as a coin only once held for 50 ms without Start, so Back + Start doesn't drop a coin in. Switching away from the window pauses the game and its sound.
+F9 captures the next four pictures shown, with the log and the settings, in one `.tar` in `captures` in the data folder (below): send it with a bug report. The settings menu has Controls, Display and Game pages. Back counts as a coin only once held for 50 ms without Start, so Back + Start doesn't drop a coin in. Switching away from the window pauses the game and its sound; with **Pause while another window is in front** off (the Game page) they go on, and the controls work again when the window is back in front.
 
 ### Wheels, pedals and spinners
 

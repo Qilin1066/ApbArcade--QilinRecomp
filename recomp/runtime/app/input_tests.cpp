@@ -298,6 +298,48 @@ int main(int argc, char** argv) {
     SDL_SetJoystickVirtualButton(wheel, 3, false);
     frame(input, in);
     CHECK((in.in0 & 0x0008) != 0);
+    // Two identical controllers (one GUID): a button bound on them is read on either.
+    {
+        SDL_Joystick* twin_a = attach("Twin pad", SDL_JOYSTICK_TYPE_ARCADE_STICK, 0, 4);
+        SDL_Joystick* twin_b = attach("Twin pad", SDL_JOYSTICK_TYPE_ARCADE_STICK, 0, 4);
+        CHECK(twin_a && twin_b);
+        frame(input, in);
+        std::string twin_guid;
+        int twins = 0;
+        for (const auto& d : input.devices())
+            if (d.name == "Twin pad") twin_guid = d.guid, ++twins;
+        CHECK(twins == 2);
+        // (Button 4: no gamepad button APB has its own use for, were SDL to map the pads as gamepads.)
+        input.settings.buttons[2] = app::Binding{app::Binding::Kind::button, twin_guid, "Twin pad", 3, 0};
+        SDL_SetJoystickVirtualButton(twin_b, 3, true);
+        frame(input, in);
+        CHECK((in.in0 & 0x0008) == 0);   // siren (alternate) from the second of the two
+        SDL_SetJoystickVirtualButton(twin_b, 3, false);
+        frame(input, in);
+        CHECK((in.in0 & 0x0008) != 0);
+        input.settings.buttons[2] = {};
+        const SDL_JoystickID ids[2] = {SDL_GetJoystickID(twin_a), SDL_GetJoystickID(twin_b)};
+        SDL_CloseJoystick(twin_a);
+        SDL_CloseJoystick(twin_b);
+        for (const SDL_JoystickID id : ids) SDL_DetachVirtualJoystick(id);
+        frame(input, in);
+    }
+    // An axis bound as fire (a pedal's second axis, pushed up): pressed past half its travel,
+    // held while it dips a little below, let go below a third, and not pressed again just under half.
+    input.settings.buttons[1] = app::Binding{app::Binding::Kind::axis, input.settings.pedal_axis.device, "Test pedals", 1, 1};
+    const auto fire_at = [&](double travel) {
+        SDL_SetJoystickVirtualAxis(pedals, 1, static_cast<Sint16>(32767 * travel));
+        frame(input, in);
+        return (in.in0 & 0x0002) == 0;
+    };
+    CHECK(!fire_at(0.45));
+    CHECK(fire_at(0.6));
+    CHECK(fire_at(0.45) && fire_at(0.4));
+    CHECK(!fire_at(0.3));
+    CHECK(!fire_at(0.45));
+    CHECK(fire_at(0.55));
+    CHECK(!fire_at(0));
+    input.settings.buttons[1] = {};
 
     // The settings file keeps all of it.
     const auto path = (std::filesystem::temp_directory_path() / "apb_input_test.ini").string();
@@ -308,6 +350,7 @@ int main(int argc, char** argv) {
     input.settings.display.variable_refresh = true;
     input.settings.sound.device = "Speakers (Some Device)";
     input.settings.rom_dir = "D:\\APB Arcade Project";
+    input.settings.pause_unfocused = false;   // (the Game page's "Pause while another window is in front")
     input.settings.moza_angle = true;
     input.settings.moza_sdk = "D:\\Wheel tools\\MOZA_SDK.dll";
     CHECK(input.settings.save(path));
@@ -328,6 +371,7 @@ int main(int argc, char** argv) {
     CHECK(loaded.sound.device == "Speakers (Some Device)" && app::Settings{}.sound.device.empty());
     CHECK(app::Settings{}.display.smooth && app::Settings{}.display.low_latency && !app::Settings{}.display.variable_refresh);
     CHECK(loaded.rom_dir == "D:\\APB Arcade Project");
+    CHECK(!loaded.pause_unfocused && app::Settings{}.pause_unfocused);
     // The stick's settings; a file from before them, with the old stick_counts = 6, gets the new defaults.
     CHECK(loaded.stick_speed == input.settings.stick_speed && loaded.stick_curve == input.settings.stick_curve);
     {
@@ -341,6 +385,60 @@ int main(int argc, char** argv) {
         app::Settings bom;
         CHECK(bom.load(bom_path) && bom.sound.volume == 27);
         std::filesystem::remove(bom_path);
+    }
+    // Saved by an editor as UTF-16 (little- or big-endian, with its mark), or with old Mac line
+    // ends (CR alone): read as the settings they are, not as one line or as nothing.
+    {
+        const auto wide_path = path + ".utf16";
+        const std::string ascii = "volume = 41\r\nrom_dir = D:\\ROMs \xc3\xa9t\xc3\xa9\r\nvsync = 0\r\n";
+        std::string le = "\xFF\xFE", be = "\xFE\xFF";
+        // (as UTF-16: the two accented e's are U+00E9)
+        for (std::size_t i = 0; i < ascii.size(); ++i) {
+            if (ascii[i] == '\xc3') { le += "\xE9"; le += '\0'; be += '\0'; be += "\xE9"; ++i; continue; }
+            le += ascii[i], le += '\0', be += '\0', be += ascii[i];
+        }
+        for (const std::string& bytes : {le, be}) {
+            { std::ofstream out(wide_path, std::ios::binary); out << bytes; }
+            app::Settings wide;
+            CHECK(wide.load(wide_path) && wide.sound.volume == 41 && !wide.display.vsync && !wide.keep_file);
+            CHECK(wide.rom_dir == "D:\\ROMs \xc3\xa9t\xc3\xa9");
+        }
+        { std::ofstream out(wide_path, std::ios::binary); out << "volume = 42\rvsync = 0\rfullscreen = 1\r"; }
+        app::Settings old_mac;
+        CHECK(old_mac.load(wide_path) && old_mac.sound.volume == 42 && !old_mac.display.vsync && old_mac.display.fullscreen);
+        std::filesystem::remove(wide_path);
+    }
+    // A settings file that is there but can't be read (here a folder in its place; for a player,
+    // a file held by a sync client or a cloud copy not downloaded): the defaults are used, and the
+    // file is never replaced with them. One that isn't there at all is written as usual.
+    {
+        const auto locked = std::filesystem::temp_directory_path() / "apb_input_test_locked.ini";
+        std::filesystem::remove_all(locked);
+        std::filesystem::create_directories(locked);
+        app::Settings unreadable;
+        CHECK(!unreadable.load(locked.string()) && unreadable.keep_file);
+        CHECK(!unreadable.save(locked.string()) && std::filesystem::is_directory(locked));
+        std::filesystem::remove_all(locked);
+        app::Settings missing;
+        CHECK(!missing.load(locked.string()) && !missing.keep_file);
+        CHECK(missing.save(locked.string()) && std::filesystem::is_regular_file(locked));
+        std::filesystem::remove(locked);
+    }
+    // A newer version's settings, which this one doesn't read, are written back as they were;
+    // the names older versions wrote and this one leaves behind are not.
+    {
+        const auto newer_path = path + ".newer";
+        { std::ofstream out(newer_path, std::ios::binary); out << "volume = 44\nhdr_brightness = 300\nstick_counts = 6\nFuture_Thing = On\n"; }
+        app::Settings newer;
+        CHECK(newer.load(newer_path) && newer.sound.volume == 44 && newer.other_lines.size() == 2);
+        newer.sound.volume = 45;
+        CHECK(newer.save(newer_path));
+        app::Settings again;
+        CHECK(again.load(newer_path) && again.sound.volume == 45 && again.other_lines == newer.other_lines);
+        const std::string written = again.text();
+        CHECK(written.find("hdr_brightness = 300\n") != std::string::npos && written.find("future_thing = On\n") != std::string::npos);
+        CHECK(written.find("stick_counts") == std::string::npos && app::Settings{}.text().find("Not read") == std::string::npos);
+        std::filesystem::remove(newer_path);
     }
     // A hand edit's case and words: names and choices in any case, on and off as words.
     {
@@ -390,6 +488,11 @@ int main(int argc, char** argv) {
         CHECK(app::Binding::parse(bad).empty());
     }
     CHECK(app::Binding::parse("key:4").index == 4);
+    // Keys by the keyboard layout's names (SDL's US one here, with no window): the settings
+    // keep the scancode, where the key sits.
+    CHECK(app::Binding::parse("key:" + std::to_string(SDL_SCANCODE_LCTRL)).describe() == "Key Left Ctrl");
+    CHECK(app::key_label(SDL_SCANCODE_Z) == "Z" && app::key_label(SDL_SCANCODE_SPACE) == "Space");
+    CHECK(app::key_label(-1) == "scancode -1" && app::key_label(SDL_SCANCODE_COUNT) == "scancode " + std::to_string(SDL_SCANCODE_COUNT));
     // The program's own keys can't be bound: F9 among them (a capture for a report).
     CHECK(app::Binding::parse("key:" + std::to_string(SDL_SCANCODE_F9)).empty());
     CHECK(app::Binding::parse("key:" + std::to_string(SDL_SCANCODE_F11)).empty());

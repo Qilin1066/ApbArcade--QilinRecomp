@@ -341,6 +341,9 @@ int main(int argc, char** argv) {
     }
     app::open_log(qilin::native_path(data_folder()));   // apb.log, and apb.old.log the run before
     if (!lock_note.empty()) app::log("apb: %s", lock_note.c_str());
+    // What a save cut short (a crash, a power cut) left: an F9 capture's partial .tar can be megabytes.
+    if (const int stale = persist::remove_stale_temporaries(data_folder()))
+        app::log("apb: removed %d unfinished save file%s left by an earlier run", stale, stale == 1 ? "" : "s");
 #endif
     run_above_background();
     if (!parsed) {
@@ -360,7 +363,9 @@ int main(int argc, char** argv) {
     // The player's settings: the controls (for the input below), the display and the ROM folder.
     const std::string settings_path = pref_path("apb.ini");
     app::Settings saved;
-    saved.load(settings_path);
+    if (!saved.load(settings_path) && saved.keep_file)
+        app::log("apb: can't read the settings in %s: the defaults are used, and the file is left as it is "
+                 "(changes made in the menu last until APB closes)", settings_path.c_str());
 
     // The ROMs: the folder given, else the one used last time, else ask (and
     // ask again while the folder chosen doesn't hold a verified set).
@@ -430,7 +435,10 @@ int main(int argc, char** argv) {
     // No smaller than half the picture: the settings menu stays usable.
     SDL_SetWindowMinimumSize(window, width / 2, height / 2);
     SDL_SetWindowPosition(window, static_cast<int>(SDL_WINDOWPOS_CENTERED_DISPLAY(display)), static_cast<int>(SDL_WINDOWPOS_CENTERED_DISPLAY(display)));
-    if (saved.display.fullscreen && !SDL_SetWindowFullscreen(window, true)) app::log("apb: full screen: %s", SDL_GetError());
+    if (saved.display.fullscreen && !SDL_SetWindowFullscreen(window, true)) {
+        app::log("apb: full screen: %s", SDL_GetError());
+        saved.display.fullscreen = false;   // (as the window is: the menu's box and the next start say so)
+    }
     SDL_ShowWindow(window);
     SDL_SyncWindow(window);
     // Started minimised (a shortcut set to Run: Minimized): the renderer and the menu need a window with a size.
@@ -764,13 +772,22 @@ int main(int argc, char** argv) {
         }
         renderer->set_lock_to_display(repeats > 0);
         // The menu pauses the game: the same frame, the menu over it, until it closes.
-        if (options.replay.empty() && (menu.is_open() || !input.focused()) && !eeprom.save(machine.eeprom())) report_save_failure();
-        if ((menu.is_open() || !input.focused()) && audio) {
+        // Paused too while another window is in front, unless the player turned that off
+        // (the Game page; iPadOS always: no GPU work is allowed in the background).
+        const auto away = [&] {
+#if defined(QILIN_IOS)
+            return !input.focused();
+#else
+            return !input.focused() && input.settings.pause_unfocused;
+#endif
+        };
+        if (options.replay.empty() && (menu.is_open() || away()) && !eeprom.save(machine.eeprom())) report_save_failure();
+        if ((menu.is_open() || away()) && audio) {
             audio->drain();
             if (!sound->pause()) app::log("apb: audio pause: %s", SDL_GetError());
         }
-        const bool paused = menu.is_open() || !input.focused();
-        while ((menu.is_open() || !input.focused()) && !quit) {
+        const bool paused = menu.is_open() || away();
+        while ((menu.is_open() || away()) && !quit) {
             // Away from the window, the picture stays with a note that the
             // game is paused (nothing is drawn while it's minimised).
 #if defined(QILIN_IOS)
@@ -779,10 +796,10 @@ int main(int argc, char** argv) {
             if (!(SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED)) {
 #endif
                 renderer->write_back_buffer(pixels.data());
-                menu.frame(!input.focused());
+                menu.frame(away());
                 renderer->present();
             }
-            if (!input.focused()) SDL_Delay(50);
+            if (away()) SDL_Delay(50);
             else if (!renderer->config().lock_to_display || !renderer->config().vsync) SDL_Delay(16);   // only a locked FIFO waits by itself
             events();
             // Keeps the menu's meters live. Into a copy: the board's inputs

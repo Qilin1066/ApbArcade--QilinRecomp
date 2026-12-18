@@ -33,6 +33,11 @@
 #include <random>
 #include <string>
 #include <vector>
+#ifdef _WIN32
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
 
 namespace {
 
@@ -1452,6 +1457,28 @@ void test_persistence() {
     CHECK(!qilin::persist::replace(blocked.string(), "text"));
     CHECK(fs::is_directory(blocked));
     for (const auto& entry : fs::directory_iterator(dir)) CHECK(entry.path().filename().string().find(".tmp.") == std::string::npos);
+    // What saves cut short by an earlier run left (another process's number) is removed, in the folder and one
+    // level down; this process's own, other files and anything deeper are left.
+    {
+        const fs::path stale_dir = dir / "stale";
+        fs::create_directories(stale_dir / "captures" / "deeper");
+        const auto put = [](const fs::path& p) { std::ofstream(p, std::ios::binary) << "x"; };
+#ifdef _WIN32
+        const std::string own = ".qilin.tmp.save." + std::to_string(_getpid()) + ".7";
+#else
+        const std::string own = ".qilin.tmp.save." + std::to_string(static_cast<int>(getpid())) + ".7";
+#endif
+        const std::string other = own == ".qilin.tmp.save.1.7" ? ".qilin.tmp.save.2.0" : ".qilin.tmp.save.1.0";
+        for (const auto& f : {stale_dir / other, stale_dir / "captures" / other, stale_dir / own, stale_dir / ".qilin.tmp.save.x.1",
+                              stale_dir / "eeprom.bin", stale_dir / "captures" / "deeper" / other})
+            put(f);
+        CHECK(qilin::persist::remove_stale_temporaries(stale_dir.string()) == 2);
+        CHECK(!fs::exists(stale_dir / other) && !fs::exists(stale_dir / "captures" / other));
+        CHECK(fs::exists(stale_dir / own) && fs::exists(stale_dir / ".qilin.tmp.save.x.1") && fs::exists(stale_dir / "eeprom.bin"));
+        CHECK(fs::exists(stale_dir / "captures" / "deeper" / other));
+        CHECK(qilin::persist::remove_stale_temporaries((stale_dir / "missing").string()) == 0);
+        fs::remove_all(stale_dir);
+    }
     const auto text = (dir / "settings.ini").string();
     CHECK(qilin::persist::replace(text, "old complete settings"));
     CHECK(qilin::persist::replace(text, "new complete settings"));

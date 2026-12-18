@@ -35,6 +35,12 @@ bool adopt_folder(const std::string& from, const std::string& to, int* moved = n
 // lock that can't be made at all (a read-only folder) doesn't stop the game:
 // true, with *error saying why.
 bool lock_folder(const std::string& folder, const char* name, unsigned wait_ms, std::string* error = nullptr);
+// The temporaries a save left when the program writing it stopped before it
+// was done (a crash, a power cut) in `folder` and the folders directly in it
+// (captures, the EEPROM's history): any `.qilin.tmp.save.<pid>.<n>` not this
+// process's. Only once the folder is locked (lock_folder): no other copy is
+// writing there. How many were removed.
+int remove_stale_temporaries(const std::string& folder);
 // Lets go of the folders lock_folder took (for tests: the game holds its lock to its end).
 // On Windows the lock file is deleted when let go, or when the process ends however it ends.
 void unlock_folder();

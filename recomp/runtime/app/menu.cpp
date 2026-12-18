@@ -645,7 +645,11 @@ void Menu::controls_tab() {
         const std::string rom_dir = input_.settings.rom_dir;
         auto profiles = std::move(input_.settings.profiles);   // other wheels' setups, and the SDK's place, stay
         const std::string moza_sdk = input_.settings.moza_sdk;
+        const bool keep_file = input_.settings.keep_file;   // (an unreadable apb.ini is still left as it is)
+        auto other_lines = std::move(input_.settings.other_lines);   // and a newer version's settings kept
         input_.settings = Settings{};
+        input_.settings.keep_file = keep_file;
+        input_.settings.other_lines = std::move(other_lines);
         input_.settings.display = display;
         input_.settings.sound = sound;
         input_.settings.rom_dir = rom_dir;
@@ -863,8 +867,13 @@ void Menu::pedal_section() {
 void Menu::buttons_section() {
     ImGui::SeparatorText("Buttons and coins");
     auto& s = input_.settings;
-    static constexpr const char* defaults[] = {"Left Ctrl, Z, gamepad A or Start", "Left Alt, X, gamepad B", "Space, C, gamepad X",
-                                               "5, gamepad Back", "6", "9"};
+    // The built-in keys by where they sit, named as the keyboard's layout names them (an AZERTY
+    // keyboard's key in the US Z key's place is its W).
+    const auto key = [](SDL_Scancode sc) { return key_label(sc); };
+    const std::string defaults[] = {key(SDL_SCANCODE_LCTRL) + ", " + key(SDL_SCANCODE_Z) + ", gamepad A or Start",
+                                    key(SDL_SCANCODE_LALT) + ", " + key(SDL_SCANCODE_X) + ", gamepad B",
+                                    key(SDL_SCANCODE_SPACE) + ", " + key(SDL_SCANCODE_C) + ", gamepad X",
+                                    key(SDL_SCANCODE_5) + ", gamepad Back", key(SDL_SCANCODE_6), key(SDL_SCANCODE_9)};
     if (ImGui::BeginTable("buttons", 4, ImGuiTableFlags_RowBg)) {
         // Set widths: with the page's text wrapping, a column sized by what's
         // in it would shrink to a letter's width.
@@ -880,7 +889,7 @@ void Menu::buttons_section() {
             ImGui::TableNextColumn();
             ImGui::TextUnformatted(button_names[i]);
             ImGui::TableNextColumn();
-            ImGui::TextDisabled("%s", defaults[i]);
+            ImGui::TextDisabled("%s", defaults[i].c_str());
             ImGui::TableNextColumn();
             if (listening_button_ == i) ImGui::TextColored(ImVec4(1, 0.8f, 0.2f, 1), "Press it... (Esc: cancel)");
             else ImGui::TextUnformatted(s.buttons[i].empty() ? "" : s.buttons[i].describe().c_str());
@@ -903,8 +912,13 @@ void Menu::buttons_section() {
 }
 
 void Menu::set_fullscreen(bool fullscreen) {
+    // Kept only once the system takes it: a switch refused (no display mode, a window
+    // manager that won't) left the settings saying full screen, and the next start tried again.
+    if (!SDL_SetWindowFullscreen(window_, fullscreen)) {
+        app::log("apb: full screen: %s", SDL_GetError());
+        return;
+    }
     input_.settings.display.fullscreen = fullscreen;
-    if (!SDL_SetWindowFullscreen(window_, fullscreen)) app::log("apb: full screen: %s", SDL_GetError());
 }
 
 void Menu::move_to_display(SDL_DisplayID display) {
@@ -1064,12 +1078,20 @@ void Menu::game_tab() {
     ImGui::SeparatorText("Sound");
     SoundSettings& sound = input_.settings.sound;
     ImGui::SliderInt(labelled("Volume"), &sound.volume, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp);
+#if defined(QILIN_IOS)
     ImGui::BeginDisabled();
     bool mute = true;
     ImGui::Checkbox("Mute when unfocused", &mute);
     ImGui::EndDisabled();
-    beside(ImGui::CalcTextSize("(always: APB pauses while another window is in front)").x);
-    ImGui::TextDisabled("(always: APB pauses while another window is in front)");
+    beside(ImGui::CalcTextSize("(always: APB pauses while another app is in front)").x);
+    ImGui::TextDisabled("(always: APB pauses while another app is in front)");
+#else
+    // Off: the game and its sound go on behind another window (attract mode on a second
+    // display, say); its controls rest until the window is in front again.
+    ImGui::Checkbox("Pause while another window is in front", &input_.settings.pause_unfocused);
+    if (!input_.settings.pause_unfocused)
+        ImGui::TextDisabled("The game and its sound go on behind other windows; the controls work when it's in front.");
+#endif
     // The playback device: the system's default (followed when it changes), or one by name.
     if (!sound_devices_loaded_) sound_devices_ = AudioOutput::playback_devices(), sound_devices_loaded_ = true;
     const bool unplugged = !sound.device.empty() && std::ranges::find(sound_devices_, sound.device) == sound_devices_.end();

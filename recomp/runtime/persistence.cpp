@@ -529,6 +529,43 @@ std::vector<int> g_held;
 #endif
 }  // namespace
 
+int remove_stale_temporaries(const std::string& folder) {
+    if (!valid_path(folder)) return 0;
+#ifdef _WIN32
+    const std::string mine = ".qilin.tmp.save." + std::to_string(_getpid()) + ".";
+#else
+    const std::string mine = ".qilin.tmp.save." + std::to_string(static_cast<int>(getpid())) + ".";
+#endif
+    // ".qilin.tmp.save.<digits>.<digits>", as replace names them, and nothing else.
+    const auto temporary = [&](const std::string& name) {
+        constexpr std::string_view prefix = ".qilin.tmp.save.";
+        if (!name.starts_with(prefix) || name.starts_with(mine)) return false;
+        const auto rest = std::string_view(name).substr(prefix.size());
+        const auto dot = rest.find('.');
+        const auto digits = [](std::string_view text) {
+            return !text.empty() && text.find_first_not_of("0123456789") == std::string_view::npos;
+        };
+        return dot != std::string_view::npos && digits(rest.substr(0, dot)) && digits(rest.substr(dot + 1));
+    };
+    int removed = 0;
+    std::vector<std::filesystem::path> folders{native_path(folder)};
+    for (std::size_t i = 0; i < folders.size(); ++i) {
+        std::error_code ec;
+        for (std::filesystem::directory_iterator it(folders[i], ec), end; !ec && it != end; it.increment(ec)) {
+            std::error_code type_error;
+            const auto type = it->symlink_status(type_error).type();
+            if (type_error) continue;
+            if (type == std::filesystem::file_type::directory && i == 0) {
+                folders.push_back(it->path());   // (one level down: captures, the history)
+            } else if (type == std::filesystem::file_type::regular && temporary(utf8_path(it->path().filename()))) {
+                std::error_code removing;
+                if (std::filesystem::remove(it->path(), removing)) ++removed;
+            }
+        }
+    }
+    return removed;
+}
+
 bool lock_folder(const std::string& folder, const char* name, unsigned wait_ms, std::string* error) {
     if (!valid_path(folder)) return true;   // (no data folder: nothing to share)
     const std::filesystem::path path = native_path(folder) / name;

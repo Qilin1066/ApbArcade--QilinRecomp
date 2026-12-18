@@ -17,9 +17,11 @@
 #include <fstream>
 #include <filesystem>
 #include <iomanip>
+#include <iterator>
 #include <limits>
 #include <locale>
 #include <map>
+#include <set>
 #include <sstream>
 
 namespace qilin::app {
@@ -91,6 +93,42 @@ double number(std::string_view text, double fallback) {
     if (result.ec != std::errc{} || result.ptr != magnitude.data() + magnitude.size() || !std::isfinite(value)) return fallback;
     return format == std::chars_format::hex && negative ? -value : value;
 #endif
+}
+
+// Text with a UTF-16 byte-order mark (FF FE little-endian, FE FF big) as
+// UTF-8, a lone surrogate as U+FFFD; anything else as it is.
+std::string from_utf16(const std::string& text) {
+    if (text.size() < 2) return text;
+    const auto byte = [&](std::size_t i) { return static_cast<std::uint32_t>(static_cast<unsigned char>(text[i])); };
+    const bool little = byte(0) == 0xFF && byte(1) == 0xFE, big = byte(0) == 0xFE && byte(1) == 0xFF;
+    if (!little && !big) return text;
+    const auto unit = [&](std::size_t i) { return little ? byte(i) | byte(i + 1) << 8 : byte(i) << 8 | byte(i + 1); };
+    std::string out;
+    for (std::size_t i = 2; i + 1 < text.size(); i += 2) {
+        std::uint32_t c = unit(i);
+        if (c >= 0xD800 && c <= 0xDBFF && i + 3 < text.size() && unit(i + 2) >= 0xDC00 && unit(i + 2) <= 0xDFFF) {
+            c = 0x10000 + ((c - 0xD800) << 10) + (unit(i + 2) - 0xDC00);
+            i += 2;
+        } else if (c >= 0xD800 && c <= 0xDFFF) {
+            c = 0xFFFD;
+        }
+        if (c < 0x80) {
+            out += static_cast<char>(c);
+        } else if (c < 0x800) {
+            out += static_cast<char>(0xC0 | c >> 6);
+            out += static_cast<char>(0x80 | (c & 0x3F));
+        } else if (c < 0x10000) {
+            out += static_cast<char>(0xE0 | c >> 12);
+            out += static_cast<char>(0x80 | (c >> 6 & 0x3F));
+            out += static_cast<char>(0x80 | (c & 0x3F));
+        } else {
+            out += static_cast<char>(0xF0 | c >> 18);
+            out += static_cast<char>(0x80 | (c >> 12 & 0x3F));
+            out += static_cast<char>(0x80 | (c >> 6 & 0x3F));
+            out += static_cast<char>(0x80 | (c & 0x3F));
+        }
+    }
+    return out;
 }
 
 // The settings file's names and words in any case, as a hand edit may
@@ -186,7 +224,7 @@ std::string Binding::describe() const {
     const std::string on = name.empty() ? std::string() : " on " + name;
     const auto ordinal = static_cast<long long>(index) + 1;
     switch (kind) {
-    case Kind::key: return strf("Key %s", SDL_GetScancodeName(static_cast<SDL_Scancode>(index)));
+    case Kind::key: return "Key " + key_label(index);
     case Kind::button: return strf("Button %lld%s", ordinal, on.c_str());
     case Kind::axis:
         return value == 0 ? strf("Axis %lld%s", ordinal, on.c_str()) : strf("Axis %lld %s%s", ordinal, value > 0 ? "+" : "-", on.c_str());
@@ -199,13 +237,35 @@ std::string Binding::describe() const {
 // ---- Settings ---------------------------------------------------------------
 
 bool Settings::load(const std::string& path) {
-    std::ifstream in(qilin::native_path(path));
-    if (!in) return false;
+    keep_file = false;
+    const auto native = qilin::native_path(path);
+    // A file that is there but can't be read (another user's, held open by a
+    // sync client, a cloud placeholder not downloaded) is never replaced by
+    // this run's defaults: that would lose every setting in it (save refuses).
+    const auto there = [&] {
+        std::error_code ec;
+        return std::filesystem::status(native, ec).type() != std::filesystem::file_type::not_found;
+    };
+    std::ifstream in(native, std::ios::binary);
+    if (!in) {
+        keep_file = there();
+        return false;
+    }
+    std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    if (in.bad()) {
+        keep_file = true;
+        return false;
+    }
+    // An editor's byte-order mark; a file saved as UTF-16 (Notepad's
+    // "Unicode"), read as the UTF-8 it stands for; old Mac line ends (CR
+    // alone) as lines, where they were one line with only its first setting.
+    if (text.starts_with("\xef\xbb\xbf")) text.erase(0, 3);
+    else text = from_utf16(text);
+    for (std::size_t at = 0; (at = text.find('\r', at)) != std::string::npos; ++at)
+        if (at + 1 >= text.size() || text[at + 1] != '\n') text[at] = '\n';
+    std::istringstream lines(text);
     std::map<std::string, std::string, std::less<>> kv;
-    bool first_line = true;
-    for (std::string line; std::getline(in, line);) {
-        if (first_line && line.starts_with("\xef\xbb\xbf")) line.erase(0, 3);
-        first_line = false;
+    for (std::string line; std::getline(lines, line);) {
         if (line.empty() || line[0] == '#') continue;
         const auto eq = line.find('=');
         if (eq == std::string::npos) continue;
@@ -219,10 +279,12 @@ bool Settings::load(const std::string& path) {
             key.replace(8, 32, normalized_device(std::string_view(key).substr(8, 32)));
         kv[std::move(key)] = trim(line.substr(eq + 1));
     }
-    if (in.bad() || !in.eof()) return false;
     std::string prefix;
+    std::set<std::string, std::less<>> asked;   // every name this version reads
     auto get = [&](std::string_view key) -> std::string_view {
-        const auto it = kv.find(prefix + std::string(key));
+        auto name = prefix + std::string(key);
+        const auto it = kv.find(name);
+        asked.insert(std::move(name));
         return it == kv.end() ? std::string_view() : std::string_view(it->second);
     };
     auto num = [&](std::string_view key, double fallback) { return get(key).empty() ? fallback : number(get(key), fallback); };
@@ -290,6 +352,7 @@ bool Settings::load(const std::string& path) {
     sound.volume = static_cast<int>(std::clamp(num("volume", 100), 0.0, 100.0));
     sound.device = std::string(get("sound_device"));
     rom_dir = std::string(get("rom_dir"));
+    pause_unfocused = flag("pause_unfocused", true);
     profiles.clear();
     for (const auto& [key, value] : kv) {
         (void)value;
@@ -305,6 +368,13 @@ bool Settings::load(const std::string& path) {
     std::erase_if(profiles, [](const auto& item) {
         return item.second.steering != Steering::wheel || item.second.wheel_axis.device != item.first;
     });
+    // What this version doesn't read (a newer version's settings, a hand edit's note) is kept
+    // and written back by save: going back a version, or forward again, lost it. Not the
+    // names older versions wrote and this one leaves behind, nor any wheel's profile.
+    other_lines.clear();
+    for (const auto& [key, value] : kv)
+        if (!asked.contains(key) && !key.starts_with("profile.") && key != "stick_counts" && key != "wheel_edge_rate")
+            other_lines.emplace_back(key, value);
     return true;
 }
 
@@ -341,13 +411,23 @@ bool Settings::select_profile(const std::string& guid) {
     static_cast<ControlSettings&>(*this) = it->second;
     return true;
 }
+std::string key_label(int scancode) {
+    if (scancode <= SDL_SCANCODE_UNKNOWN || scancode >= SDL_SCANCODE_COUNT) return strf("scancode %d", scancode);
+    const auto sc = static_cast<SDL_Scancode>(scancode);
+    if (const char* name = SDL_GetKeyName(SDL_GetKeyFromScancode(sc, SDL_KMOD_NONE, false)); name && *name) return name;
+    const char* fallback = SDL_GetScancodeName(sc);
+    return fallback && *fallback ? std::string(fallback) : strf("scancode %d", scancode);
+}
 bool built_in_key(const ControlSettings& c, int scancode, int button) {
     for (std::size_t i = 0; i < c.buttons.size(); ++i)
         if (static_cast<int>(i) != button && c.buttons[i].kind == Binding::Kind::key && c.buttons[i].index == scancode) return false;
     return true;
 }
 
-bool Settings::save(const std::string& path) const { return persist::replace(path, text()); }
+bool Settings::save(const std::string& path) const {
+    if (keep_file) return false;   // (load: a file there that couldn't be read is left as it is)
+    return persist::replace(path, text());
+}
 
 std::string Settings::text() const {
     std::ostringstream out;
@@ -367,10 +447,15 @@ std::string Settings::text() const {
         out << "window_width = " << display.window_width << "\nwindow_height = " << display.window_height << '\n';
     out << "volume = " << sound.volume << "\nsound_device = " << sound.device << '\n';
     out << "rom_dir = " << rom_dir << '\n';
+    out << "pause_unfocused = " << (pause_unfocused ? 1 : 0) << '\n';
     auto saved_profiles = profiles;
     if (steering == Steering::wheel && is_guid(wheel_axis.device))
         saved_profiles[wheel_axis.device] = static_cast<const ControlSettings&>(*this);
     for (const auto& [guid, profile] : saved_profiles) write_controls(out, profile, "profile." + guid + ".");
+    if (!other_lines.empty()) {
+        out << "# Not read by this version, kept as they were:\n";
+        for (const auto& [key, value] : other_lines) out << key << " = " << value << '\n';
+    }
     return out.str();
 }
 
@@ -609,9 +694,13 @@ double Input::read(const Binding& b) const {
         const bool* keys = SDL_GetKeyboardState(&count);
         return keys && b.index >= 0 && b.index < count && keys[b.index] ? 1 : 0;
     }
+    // A button or hat on any controller of the binding's kind: two identical controllers share
+    // one GUID, and the second one's press went unread (find gives the first).
     case Binding::Kind::button:
-        if (const Device* d = find(b.device); d && b.index >= 0 && b.index < SDL_GetNumJoystickButtons(d->joystick))
-            return SDL_GetJoystickButton(d->joystick, b.index) ? 1 : 0;
+        for (const Device& d : devices_)
+            if (d.guid == b.device && b.index >= 0 && b.index < SDL_GetNumJoystickButtons(d.joystick) &&
+                SDL_GetJoystickButton(d.joystick, b.index))
+                return 1;
         return 0;
     case Binding::Kind::axis:
         if (const Device* d = axis_device(b)) {
@@ -620,8 +709,10 @@ double Input::read(const Binding& b) const {
         }
         return 0;
     case Binding::Kind::hat:
-        if (const Device* d = find(b.device); d && b.index >= 0 && b.index < SDL_GetNumJoystickHats(d->joystick))
-            return (SDL_GetJoystickHat(d->joystick, b.index) & b.value) ? 1 : 0;
+        for (const Device& d : devices_)
+            if (d.guid == b.device && b.index >= 0 && b.index < SDL_GetNumJoystickHats(d.joystick) &&
+                (SDL_GetJoystickHat(d.joystick, b.index) & b.value))
+                return 1;
         return 0;
     default: return 0;
     }
@@ -770,8 +861,17 @@ void Input::apply(sys2::Inputs& in) {
     auto pad = [&](SDL_GamepadButton b) {
         return std::ranges::any_of(devices_, [&](const Device& d) { return d.gamepad && SDL_GetGamepadButton(d.gamepad, b); });
     };
-    auto bound = [&](Button b) { return playing && settings.buttons[static_cast<int>(b)].kind != Binding::Kind::none &&
-                                        read(settings.buttons[static_cast<int>(b)]) > 0.5; };
+    // The bound buttons, each read every frame: an axis bound as one (a trigger, a pedal) presses
+    // past half its travel and lets go only below a third of it, so one resting near half
+    // travel doesn't chatter (a burst of shots, coins or starts).
+    unsigned bound_now = 0;
+    for (int i = 0; i < static_cast<int>(Button::count); ++i) {
+        const unsigned bit = 1u << i;
+        const Binding& binding = settings.buttons[static_cast<std::size_t>(i)];
+        if (playing && binding.kind != Binding::Kind::none && read(binding) > ((bound_held_ & bit) ? 0.35 : 0.5)) bound_now |= bit;
+    }
+    bound_held_ = bound_now;
+    auto bound = [&](Button b) { return (bound_now & (1u << static_cast<int>(b))) != 0; };
     const bool live = playing;   // while the menu is open, the cabinet's controls rest
     const bool reading = live || focused_;   // the menu's meters: read while it's open, not while another window has the controls
 

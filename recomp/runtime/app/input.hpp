@@ -99,6 +99,10 @@ struct ControlSettings {
 // does what it does built in. `button` is the control it is built in for
 // (-1: the steering or the gas, which no binding has).
 [[nodiscard]] bool built_in_key(const ControlSettings& c, int scancode, int button = -1);
+// A key (by its scancode, where it sits) as the keyboard's layout names it:
+// an AZERTY keyboard's key where a US one has Z is "W". SDL's scancode name
+// where the layout has none.
+[[nodiscard]] std::string key_label(int scancode);
 
 struct Settings : ControlSettings {
     std::map<std::string, ControlSettings, std::less<>> profiles;
@@ -107,6 +111,13 @@ struct Settings : ControlSettings {
     DisplaySettings display;
     SoundSettings sound;
     std::string rom_dir;               // where the ROMs were last found (apb with no folder given uses it)
+    bool pause_unfocused = true;       // the game pauses while another window is in front (off: it goes on, its controls resting)
+    // load found the file there but couldn't read it: save leaves it alone
+    // (returns false), so this run's defaults never replace the player's settings.
+    bool keep_file = false;
+    // The file's settings this version doesn't read (a newer version's), as name and value:
+    // written back after its own, so they aren't lost.
+    std::vector<std::pair<std::string, std::string>> other_lines;
 
     bool load(const std::string& path);
     bool save(const std::string& path) const;
@@ -207,6 +218,7 @@ private:
     bool menu_combo_ = false, start_from_menu_ = false, back_from_menu_ = false;
     bool held_from_menu_ = false;   // play resumed: take note of what is held
     unsigned held_mask_ = 0;        // buttons held since play resumed, ignored until released
+    unsigned bound_held_ = 0;       // the bound buttons down last frame (an axis's hysteresis), bit per Button
     double mouse_dx_ = 0, mouse_carry_ = 0;
     int pedal_ = 0;   // the keys' and trigger's pedal, 0..0x3f, moved 8 a frame
 
