@@ -8,8 +8,8 @@ game=apb
 REPO="Qilin1066/ApbArcade--QilinRecomp"
 TITLE="APB"; PACKAGE="ApbArcade--QilinRecomp"; EXE="APB.exe"
 BUILD_TITLE="APB - All Points Bulletin (rev 7)"   # recomp/src/identify.hpp's rev7_title
-PRODUCT="MAME's apb set"
-RELEASE="the rev 7 ROM set, MAME's apb: 36 files"
+PRODUCT="MAME's APB ROM sets"
+RELEASE="a complete APB set, 36 files (revision 7 verified; earlier, French and German sets experimental)"
 STUDIO="Atari Games, arcade, 1987"
 
 # Fills a template's @NAME@ places with the game's details.
@@ -82,7 +82,7 @@ write_game_txt() {
         printf 'build=%s\nproduct=%s\ndisc_version=\nrelease=%s\n' "$BUILD_TITLE" "$PRODUCT" "$RELEASE"
         printf 'package=%s\nrepo=%s\nrelease_tag_prefix=v\nrelease_asset_prefix=%s-\n' "$PACKAGE" "$REPO" "$PACKAGE"
         printf 'input=folder\ninput_noun=ROM set\n'
-        printf "input_hint=Choose the folder holding the 36 files of MAME's apb set (revision 7), unzipped: 136051-1101.5t and the rest.\n"
+        printf "input_hint=Choose your extracted APB ROM set. For an alternate set, select its folder beside or inside the extracted apb folder.\n"
         printf 'identify={qilin} identify {input} --json\n'
         printf 'step.1={qilin} lift {input} --out {gen}\n'
         printf 'step.2={qilin} lift {input} --cpu sound --out {gen}/sound\n'

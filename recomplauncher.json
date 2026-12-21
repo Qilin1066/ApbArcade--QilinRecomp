@@ -6,17 +6,14 @@
   "inputs": [
     {
       "id": "game",
-      "label": "Unzipped MAME apb ROM set (revision 7)",
-      "help": "Select the folder containing the 36 extracted files from your own revision 7 APB ROM set.",
+      "label": "Unzipped APB ROM set",
+      "help": "Select your extracted APB ROM set. An alternate set can be beside or inside the extracted apb folder.",
       "role": "game",
       "formats": [
         {
           "type": "folder"
         }
-      ],
-      "check": {
-        "file": "136051-1101.5t"
-      }
+      ]
     }
   ],
   "start": {

@@ -12,8 +12,10 @@ C++ and compiled for your computer, checked against MAME's processor
 cores, drawn with Vulkan.
 
 No game data is included. You need your own copy of the ROMs:
-@RELEASE@ (136051-1101.5t to 136051-7129.6n),
-unzipped into a folder of their own.
+@RELEASE@,
+unzipped into a folder of their own. For a split set, extract the parent set
+into a folder named apb beside the alternate set's folder, then choose the
+alternate set's folder.
 MAME's apb.zip is that set zipped: unzip it first.
 
 

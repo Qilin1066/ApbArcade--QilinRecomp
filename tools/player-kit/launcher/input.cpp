@@ -1,5 +1,6 @@
 // Checking the player's data (input.hpp).
 #include "input.hpp"
+#include "../../../recomp/src/rom_layout.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -114,15 +115,23 @@ std::optional<std::string> identify_fingerprint(const std::vector<std::string>& 
         }
         return out;
     }
-    std::vector<std::pair<std::string, fs::path>> files;
-    for (auto it = fs::recursive_directory_iterator(long_path(input), ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
-        if (files.size() > 200000) return std::nullopt;
-        if (it->is_regular_file(ec)) files.emplace_back(show(it->path().lexically_relative(long_path(input))), it->path());
-    }
-    if (ec) return std::nullopt;
-    std::sort(files.begin(), files.end());
-    for (const auto& [name, path] : files)
-        if (!add(path, name)) return std::nullopt;
+    const auto add_folder = [&](const fs::path& folder, std::string_view prefix, bool recursive) {
+        std::vector<std::pair<std::string, fs::path>> files;
+        const fs::path native = long_path(folder);
+        for (auto it = fs::recursive_directory_iterator(native, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+            if (files.size() > 200000) return false;
+            if (!recursive) it.disable_recursion_pending();
+            if (it->is_regular_file(ec)) files.emplace_back(show(it->path().lexically_relative(native)), it->path());
+        }
+        if (ec) return false;
+        std::sort(files.begin(), files.end());
+        for (const auto& [name, path] : files)
+            if (!add(path, std::string(prefix) + name)) return false;
+        return true;
+    };
+    if (!add_folder(input, {}, true)) return std::nullopt;
+    const auto parent = rom::split_parent(plain_path(input), long_path);
+    if (!parent.empty() && !add_folder(parent, "../apb/", false)) return std::nullopt;
     return out;
 }
 

@@ -127,7 +127,7 @@ if (-not $RomDir) {
 if (-not $RomDir -and $onWindows) {
     Add-Type -AssemblyName System.Windows.Forms
     $dialog = New-Object System.Windows.Forms.FolderBrowserDialog
-    $dialog.Description = "Choose the folder that holds your APB ROMs (the rev 7 set, 36 files)"
+    $dialog.Description = "Choose the folder that holds your APB ROMs (a complete set of 36 files)"
     $dialog.ShowNewFolderButton = $false
     $owner = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true }   # else the dialog can open behind the console
     $answer = $dialog.ShowDialog($owner)
@@ -160,7 +160,7 @@ $exe = if ($onWindows) { ".exe" } else { "" }
 $qilin = Find-Built @((Join-Path $build "Release/qilin$exe"), (Join-Path $build "qilin$exe"))
 Write-Host "== Checking the ROMs" -ForegroundColor Cyan
 & $qilin verify $RomDir
-if ($LASTEXITCODE -ne 0) { throw "the ROMs in $RomDir aren't a complete rev 7 set (36 files, as MAME's apb, unzipped). Choose another folder with -RomDir <folder>." }
+if ($LASTEXITCODE -ne 0) { throw "the ROMs in $RomDir aren't a complete APB set. For a split set, keep the extracted apb folder beside it." }
 Invoke-Step "Lifting the main CPU (T-11)" $qilin @("lift", $RomDir, "--out", $gen)
 Invoke-Step "Lifting the sound CPU (6502)" $qilin @("lift", $RomDir, "--cpu", "sound", "--out", $genSound)
 # A copy of this build running (Update APB.bat while playing): its program can't be replaced, and the

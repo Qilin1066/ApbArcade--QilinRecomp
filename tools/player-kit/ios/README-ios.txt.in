@@ -58,8 +58,8 @@ Building and installing
 4. Install it: xcrun devicectl device install app --device <device> <the .app>
 5. Copy the player's ROM folder into the app's Documents folder (devicectl
    device copy to, the app's data container): Documents/<the folder's
-   name>/ with the 36 files of MAME's apb set (revision 7) in it. The game
-   uses the one folder there that holds a complete set (or the files loose
+   name>/ with the 36 files of the APB set used to build the app. The game
+   uses the one folder there that holds the matching set (or the files loose
    in Documents); with none, or more than one, it says so and waits
    ("Check again"). The player can also copy it with the Files app: On My
    iPad, @TITLE@.
@@ -67,7 +67,8 @@ Building and installing
 On the iPad
 -----------
 Documents/qilin/@GAME@ is the game's data folder (apb.ini, the settings, and
-eeprom.bin, the high scores and audits) and log.txt, the log of the last
+eeprom.bin, the high scores and audits, in a set folder for alternate sets).
+There is also log.txt, the log of the last
 start (the launch environment's QILIN_LOG=console keeps it on stderr
 instead). The game is played with a controller (MFi, Xbox, PlayStation):
 the left stick or the d-pad steers, the right trigger or the d-pad's up is

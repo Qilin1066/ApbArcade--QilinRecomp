@@ -74,7 +74,7 @@ step "Building the recompiler"
 cmake --build "$build" --target qilin --parallel
 step "Checking the ROMs"
 if ! "$build/qilin" verify "$roms"; then
-    echo "$roms isn't a complete APB rev 7 ROM set: MAME's apb set, all 36 files, unzipped into a folder of their own." >&2
+    echo "$roms isn't a complete APB ROM set. For a split set, keep the extracted apb folder beside it." >&2
     echo "The files above are the ones missing or different. Give the folder that holds the right set." >&2
     exit 1
 fi

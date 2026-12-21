@@ -189,6 +189,10 @@ int main(int argc, char** argv) {
         std::print(stderr, "qilin_run: {}\n", set.error());
         return 1;
     }
+    if (!set->matches_lifted_programs(rom::lifted_main_sha1, rom::lifted_sound_sha1)) {
+        std::print(stderr, "qilin_run: rebuild with this ROM set before running it\n");
+        return 1;
+    }
     sys2::Machine machine(set->region(rom::Region::main_cpu), set->region(rom::Region::sound_cpu));
     std::vector<sys2::Machine::LogEntry> log;
     if (!log_path.empty()) machine.log = &log;

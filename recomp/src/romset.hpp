@@ -1,5 +1,5 @@
 #pragma once
-// The APB rev 7 ROM set, loaded into MAME's memory regions.
+// APB ROM sets loaded into MAME's memory regions.
 //
 // The file list, sizes, SHA-1 digests and load layout are MAME's
 // (src/mame/atari/atarisy2.cpp, ROM_START( apb )). Only the owner's own files
@@ -60,8 +60,9 @@ struct FileCheck {
 
 // Checks every rev 7 file's size and SHA-1 in 'dir'.
 [[nodiscard]] std::vector<FileCheck> verify(const std::filesystem::path& dir);
-// The same for any list of files (the tests give their own).
-[[nodiscard]] std::vector<FileCheck> verify(const std::filesystem::path& dir, std::span<const File> files);
+// Check a manifest, optionally looking for missing files in the parent set's directory.
+[[nodiscard]] std::vector<FileCheck> verify(const std::filesystem::path& dir, std::span<const File> files,
+                                           const std::filesystem::path& shared = {});
 
 // The loaded set: each region as MAME builds it, and which bytes a file filled.
 class RomSet {
@@ -69,6 +70,9 @@ public:
     // Loads and verifies all 36 files; fails with a message naming every
     // problem if any file is missing or doesn't match.
     [[nodiscard]] static std::expected<RomSet, std::string> load(const std::filesystem::path& dir);
+
+    [[nodiscard]] std::string_view name() const noexcept { return name_; }
+    [[nodiscard]] bool matches_lifted_programs(std::string_view main_sha1, std::string_view sound_sha1) const;
 
     // A set built from given region contents, for tests.
     [[nodiscard]] static RomSet from_regions(std::array<std::vector<std::uint8_t>, region_count> data,
@@ -85,9 +89,14 @@ public:
     [[nodiscard]] std::optional<std::uint16_t> word(Region r, std::uint32_t offset) const noexcept;
 
 private:
+    std::string name_;
     std::array<std::vector<std::uint8_t>, region_count> data_;
     std::array<std::vector<bool>, region_count> populated_;
 };
+
+// Fingerprints written into the two generated dispatch tables by qilin lift.
+extern const char lifted_main_sha1[];
+extern const char lifted_sound_sha1[];
 
 // SHA-1 of a byte string, as 40 lowercase hex digits.
 [[nodiscard]] std::string sha1(std::span<const std::uint8_t> bytes);

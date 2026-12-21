@@ -5,10 +5,7 @@
 //
 //   {"ok": true|false, "title": "...", "id": "...", "version": "...", "message": "..."}
 //
-// and the exit code: 0 for the rev 7 set (MAME's apb: every one of its 36
-// files, by size and SHA-1, as `qilin verify` checks them), 3 for a folder
-// that can be read but isn't that set (another revision or language of APB,
-// told apart by the program ROMs only it has, or no APB files at all), and 2
+// Exit 0 for a complete known APB set, 3 for a folder with no matching ROMs, and 2
 // when it can't be used (not a folder, missing, empty, a zip still to be
 // unpacked, files missing or damaged). The message is a sentence for the
 // player, ending with a full stop. Nothing is ever written.
@@ -42,6 +39,9 @@ struct OtherSet {
 };
 
 [[nodiscard]] std::span<const OtherSet> other_sets() noexcept;
+
+// Apply a set's replacement chips to the parent set's load positions.
+[[nodiscard]] std::vector<File> set_files(std::span<const File> parent, const OtherSet& variant);
 
 // What the supported set is called.
 inline constexpr std::string_view rev7_set = "apb";

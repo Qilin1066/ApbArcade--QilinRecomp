@@ -1,5 +1,6 @@
 // `qilin identify` (identify.hpp).
 #include "identify.hpp"
+#include "rom_layout.hpp"
 
 #include <algorithm>
 #include <array>
@@ -90,7 +91,7 @@ constexpr std::array<OtherSet, 8> others{{
     {"apbf", "APB - All Points Bulletin (French)", "French", apbf_files, apbf_instead},
 }};
 
-constexpr std::string_view kNeeded = "This download needs APB's rev 7 ROM set, MAME's apb: its 36 files, unzipped into a folder.";
+constexpr std::string_view kNeeded = "Choose a complete APB ROM set: MAME's apb or a known revision or language, all 36 files unzipped together.";
 
 Identity answer(int code, std::string message) {
     Identity i;
@@ -187,6 +188,19 @@ std::span<const OtherSet> other_sets() noexcept {
     return others;
 }
 
+std::vector<File> set_files(std::span<const File> parent, const OtherSet& variant) {
+    if (variant.files.size() != variant.instead.size()) return {};
+    std::vector<File> result(parent.begin(), parent.end());
+    for (std::size_t i = 0; i < variant.files.size(); ++i) {
+        const Known& chip = variant.files[i];
+        const auto original = std::ranges::find(result, variant.instead[i], &File::name);
+        if (original == result.end() || original->size != chip.size) return {};
+        original->name = chip.name;
+        original->sha1 = chip.sha1;
+    }
+    return result;
+}
+
 Identity identify(const fs::path& input, std::span<const File> files, std::span<const OtherSet> other) {
     const std::string shown = utf8_path(input);
     std::error_code ec;
@@ -216,22 +230,35 @@ Identity identify(const fs::path& input, std::span<const File> files, std::span<
         i.version = std::string(rev7_version);
         return i;
     }
-    const auto good_here = [&](std::string_view name) {
-        return std::ranges::any_of(checks, [&](const FileCheck& c) { return c.file->name == name && c.status == FileCheck::Status::ok; });
-    };
-
-    // Another set of APB: all of its own program ROMs here, and not every
-    // rev 7 file it replaces (else it's rev 7 with something else beside it).
+    // A complete parent set takes precedence in a merged folder. For a clone, check both its own
+    // chips and the shared chips from that clone's manifest.
+    std::optional<Identity> incomplete;
+    std::optional<std::vector<FileCheck>> shared_checks;
     for (const OtherSet& o : other) {
-        if (o.files.empty() || !std::ranges::all_of(o.files, [&](const Known& k) { return matches(input, k); })) continue;
-        if (!o.instead.empty() && std::ranges::all_of(o.instead, good_here)) continue;
-        Identity i = answer(3, std::format("This is {}, MAME's {} set. This download is for {}, MAME's {}: those ROMs, not these.",
-                                           o.title, o.set, rev7_title, rev7_set));
+        if (o.files.empty() || !std::ranges::all_of(o.files, [&](const Known& k) { return matches(input, k); }) ||
+            set_files(files, o).empty())
+            continue;
+
+        if (!shared_checks) {
+            const auto parent = split_parent(input);
+            if (!parent.empty()) shared_checks = verify(input, files, parent);
+        }
+        std::vector<std::string_view> problems;
+        for (const auto& c : shared_checks ? *shared_checks : checks)
+            if (c.status != FileCheck::Status::ok && std::ranges::find(o.instead, c.file->name) == o.instead.end())
+                problems.push_back(c.file->name);
+        Identity i = problems.empty()
+            ? answer(0, std::format("This is {}, MAME's {} set. Its ROM files verify. Building and playing this set is experimental.",
+                                    o.title, o.set))
+            : answer(2, std::format("This is MAME's {} set, but these shared ROMs are missing, unreadable or damaged: {}. For a split set, keep the selected folder beside or inside the extracted apb folder.",
+                                    o.set, name_list(problems)));
         i.title = std::string(o.title);
         i.id = std::string(o.set);
         i.version = std::string(o.version);
-        return i;
+        if (i.ok) return i;
+        if (!incomplete) incomplete = std::move(i);
     }
+    if (incomplete) return std::move(*incomplete);
 
     if (good == 0 && damaged.empty() && unreadable.empty()) {
         // None of APB's files: what is there instead?

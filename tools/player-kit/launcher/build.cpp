@@ -1,5 +1,6 @@
 // Building the game from the player's data (build.hpp).
 #include "build.hpp"
+#include "../../../recomp/src/rom_layout.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -65,7 +66,7 @@ std::string lower(std::string s) {
 
 // Every regular file under root, by portable relative name, sorted.
 using FileList = std::vector<std::pair<std::string, fs::path>>;
-std::expected<FileList, std::string> files_under(const fs::path& root, bool optional = false) {
+std::expected<FileList, std::string> files_under(const fs::path& root, bool optional = false, bool recursive = true) {
     if (optional && root.empty()) return FileList{};
     const fs::path native = long_path(root);
     FileList out;
@@ -73,6 +74,7 @@ std::expected<FileList, std::string> files_under(const fs::path& root, bool opti
     auto it = fs::recursive_directory_iterator(native, ec);
     if (optional && ec == std::errc::no_such_file_or_directory) return out;
     for (const fs::recursive_directory_iterator end; !ec && it != end; it.increment(ec)) {
+        if (!recursive) it.disable_recursion_pending();
         const auto status = it->status(ec);
         if (ec == std::errc::no_such_file_or_directory) ec.clear();
         if (ec) break;
@@ -185,6 +187,13 @@ std::expected<std::string, std::string> build_input_identity(const fs::path& inp
         if (!files) return std::unexpected(files.error());
         for (const auto& [name, path] : *files)
             if (auto added = add_file(name, path); !added) return std::unexpected(added.error());
+        const auto parent = rom::split_parent(plain_path(input), long_path);
+        if (!parent.empty()) {
+            const auto shared = files_under(parent, false, false);
+            if (!shared) return std::unexpected(shared.error());
+            for (const auto& [name, path] : *shared)
+                if (auto added = add_file("../apb/" + name, path); !added) return std::unexpected(added.error());
+        }
     } else {
         return std::unexpected(show(input) + " is not a file or folder.");
     }

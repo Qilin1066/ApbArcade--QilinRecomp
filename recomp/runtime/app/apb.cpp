@@ -198,7 +198,7 @@ std::optional<std::string> pick_rom_folder(const std::string& why, const std::st
     SDL_MessageBoxButtonData buttons[2]{};
     buttons[0] = {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "Choose the folder"};
     buttons[1] = {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Quit"};
-    const std::string text = why + "\n\nAPB needs the rev 7 ROM set (all 36 files, as MAME's apb set). Choose the folder that holds them.";
+    const std::string text = why + "\n\nChoose the folder holding all 36 files of your APB ROM set.";
     SDL_MessageBoxData box{};
     box.flags = SDL_MESSAGEBOX_INFORMATION;
     box.title = "APB: the ROMs";
@@ -401,6 +401,9 @@ int main(int argc, char** argv) {
         set = rom::RomSet::load(qilin::native_path(rom_dir));
         if (!set) why = rom_dir + "\n\n" + rom_problem(rom_dir, set.error());
     }
+    if (!set->matches_lifted_programs(rom::lifted_main_sha1, rom::lifted_sound_sha1))
+        fail("These ROM programs differ from the ones used to build this executable. Build APB again with this ROM folder.");
+    app::log("apb: using MAME's %.*s ROM set", int(set->name().size()), set->name().data());
     if (rom_dir != saved.rom_dir) {
         saved.rom_dir = rom_dir;
         if (!saved.save(settings_path)) app::log("apb: couldn't write the settings to %s", settings_path.c_str());
@@ -494,7 +497,14 @@ int main(int argc, char** argv) {
 
     // The board, its saved EEPROM, the video and the scheduler.
     sys2::Machine machine(set->region(rom::Region::main_cpu), set->region(rom::Region::sound_cpu));
-    const std::string nv = pref_path("eeprom.bin");
+    std::string nv = pref_path("eeprom.bin");
+    if (set->name() != rom::rev7_set) {
+        const auto folder = qilin::native_path(data_folder()) / set->name();
+        std::error_code save_error;
+        std::filesystem::create_directories(folder, save_error);
+        if (save_error) fail(qilin::utf8_path(folder) + ": " + save_error.message());
+        nv = qilin::utf8_path(folder / "eeprom.bin");
+    }
     // Earlier high scores chosen in the menu's Game page are put back first;
     // then a copy of the EEPROM as this run finds it joins that list
     // (persistence.hpp). A replay has its own EEPROM and touches neither.
@@ -981,7 +991,7 @@ int main(int argc, char** argv) {
 namespace {
 
 // The ROM folder: iPadOS has no command line, so it's the one folder in the
-// app's Documents that holds a verified rev 7 set, where the Mac app's "Play
+// app's Documents that holds a verified APB set, where the Mac app's "Play
 // on iPad" copies the player's (Documents/<the folder's name>) and the Files
 // app shows it (On My iPad, APB); the 36 files loose in Documents count too.
 // None, or more than one: a message saying what to do, and "Check again".
@@ -1002,8 +1012,10 @@ std::string rom_folder_in_documents() {
         std::string incomplete;
         for (const fs::path& folder : folders) {
             auto set = rom::RomSet::load(folder);
-            if (set) {
+            if (set && set->matches_lifted_programs(rom::lifted_main_sha1, rom::lifted_sound_sha1)) {
                 good.push_back(folder);
+            } else if (set) {
+                incomplete += "\n\n" + qilin::utf8_path(folder.filename()) + ": this app was built from a different ROM set";
             } else if (folder != documents) {
                 const std::string& error = set.error();
                 incomplete += "\n\n" + qilin::utf8_path(folder.filename()) + ": " + error.substr(0, error.find('\n'));
@@ -1015,10 +1027,10 @@ std::string rom_folder_in_documents() {
         }
         std::string text;
         if (good.empty()) {
-            text = "No APB ROMs here yet. APB is built from your own: MAME's apb set (revision 7, 36 files), unzipped into a folder. "
+            text = "No APB ROMs here yet. APB is built from your own complete set of 36 files, unzipped into a folder. "
                    "The Mac app's \"Play on iPad\" copies that folder to this iPad; or put it here with the Files app (On My iPad, APB). "
                    "Then press Check again.";
-            if (!incomplete.empty()) text += "\n\nFolders here that aren't a complete set:" + incomplete;
+            if (!incomplete.empty()) text += "\n\nOther folders checked:" + incomplete;
         } else {
             text = "There's more than one ROM set in this app's folder:";
             for (const auto& f : good) text += "\n" + (f == documents ? std::string("(the files beside the folders)") : qilin::utf8_path(f.filename()));

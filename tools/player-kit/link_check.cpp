@@ -4,6 +4,11 @@
 #include "qilin_board.hpp"
 #include "qilin_sound_board.hpp"
 
+namespace qilin::rom {
+extern const char lifted_main_sha1[] = "";
+extern const char lifted_sound_sha1[] = "";
+}
+
 namespace qilin::rt {
 const Entry lifted_entries[] = {{0, 0, nullptr, 0}};
 const unsigned lifted_entry_count = 0;

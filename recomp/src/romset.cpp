@@ -1,5 +1,10 @@
 #include "romset.hpp"
 
+#include <algorithm>
+
+#include "identify.hpp"
+#include "rom_layout.hpp"
+
 #include <bit>
 #include <format>
 #include <fstream>
@@ -109,6 +114,15 @@ public:
         return it != names_.end() ? it->second : exact;
     }
 
+    std::filesystem::path find(std::string_view name, Folder& shared) {
+        auto local = find(name);
+        if (shared.dir_.empty()) return local;
+        std::error_code ec;
+        const auto status = std::filesystem::symlink_status(local, ec);
+        if (status.type() == std::filesystem::file_type::not_found) return shared.find(name);
+        return local;
+    }
+
 private:
     static std::string lower(std::string s) {
         for (char& c : s)
@@ -167,11 +181,12 @@ std::vector<FileCheck> verify(const std::filesystem::path& dir) {
     return verify(dir, files);
 }
 
-std::vector<FileCheck> verify(const std::filesystem::path& dir, std::span<const File> list) {
+std::vector<FileCheck> verify(const std::filesystem::path& dir, std::span<const File> list,
+                              const std::filesystem::path& shared) {
     std::vector<FileCheck> result;
-    Folder folder(dir);
+    Folder folder(dir), parent(shared);
     for (const auto& file : list) {
-        const auto path = folder.find(file.name);
+        const auto path = folder.find(file.name, parent);
         result.push_back(check(file, read_file(path), path));
     }
     return result;
@@ -179,15 +194,26 @@ std::vector<FileCheck> verify(const std::filesystem::path& dir, std::span<const 
 
 std::expected<RomSet, std::string> RomSet::load(const std::filesystem::path& dir) {
     RomSet set;
+    const Identity identity = identify(dir);
+    std::span<const File> manifest = files;
+    std::vector<File> variant_files;
+    const auto variants = other_sets();
+    const auto variant = std::ranges::find(variants, identity.id, &OtherSet::set);
+    if (variant != variants.end()) {
+        variant_files = set_files(files, *variant);
+        manifest = variant_files;
+    }
+    set.name_ = identity.id.empty() ? rev7_set : std::string_view(identity.id);
     for (std::size_t r = 0; r < region_count; ++r) {
         set.data_[r].assign(regions[r].size, 0);   // MAME zero-fills regions of 4 MB or less
         set.populated_[r].assign(regions[r].size, false);
     }
     std::string problems;
     unsigned matched = 0;
-    Folder folder(dir);
-    for (const auto& file : files) {
-        const auto path = folder.find(file.name);
+    Folder folder(dir), parent(variant == variants.end() ? std::filesystem::path{} : split_parent(dir));
+    for (const auto& file : manifest) {
+        const bool unique = variant != variants.end() && std::ranges::find(variant->files, file.name, &Known::name) != variant->files.end();
+        const auto path = unique ? folder.find(file.name) : folder.find(file.name, parent);
         const auto bytes = read_file(path);
         const auto result = check(file, bytes, path);
         if (result.status != FileCheck::Status::ok) {
@@ -207,8 +233,8 @@ std::expected<RomSet, std::string> RomSet::load(const std::filesystem::path& dir
         }
     }
     if (!problems.empty()) {
-        return std::unexpected(std::format("the APB rev 7 ROM set in {} doesn't verify ({} of {} files match):{}",
-                                           utf8_path(dir), matched, files.size(), problems));
+        return std::unexpected(std::format("the APB ROM set ({}) in {} doesn't verify ({} of {} files match):{}",
+                                           set.name_, utf8_path(dir), matched, manifest.size(), problems));
     }
     for (std::size_t r = 0; r < region_count; ++r) {
         if (regions[r].inverted) {
@@ -218,6 +244,10 @@ std::expected<RomSet, std::string> RomSet::load(const std::filesystem::path& dir
         }
     }
     return set;
+}
+
+bool RomSet::matches_lifted_programs(std::string_view main_sha1, std::string_view sound_sha1) const {
+    return sha1(region(Region::main_cpu)) == main_sha1 && sha1(region(Region::sound_cpu)) == sound_sha1;
 }
 
 RomSet RomSet::from_regions(std::array<std::vector<std::uint8_t>, region_count> data,

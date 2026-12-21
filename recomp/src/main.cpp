@@ -87,6 +87,11 @@ int verify(const std::vector<std::string_view>& args) {
         std::print(stderr, "qilin: {} is not a folder (a ROM set's 36 files, unzipped into a folder of their own)\n", args[0]);
         return 1;
     }
+    const auto identity = rom::identify(qilin::native_path(args[0]));
+    if (!identity.id.empty() && identity.id != rom::rev7_set) {
+        std::println("{}", identity.message);
+        return identity.ok ? 0 : 1;
+    }
     const auto checks = rom::verify(qilin::native_path(args[0]));
     for (const auto& c : checks) {
         switch (c.status) {
@@ -553,6 +558,13 @@ int lift(const std::vector<std::string_view>& args) {
         std::print(stderr, "qilin: {} instructions can't be lifted; nothing written\n", failures.size());
         return 3;
     }
+    const auto region = sound ? rom::Region::sound_cpu : rom::Region::main_cpu;
+    const std::string_view dispatch = sound ? "sound_dispatch.cpp" : "lifted_dispatch.cpp";
+    for (auto& [name, code] : files)
+        if (name == dispatch)
+            code += std::format("\nnamespace qilin::rom {{ extern const char {}[] = \"{}\"; }}\n",
+                                sound ? "lifted_sound_sha1" : "lifted_main_sha1", rom::sha1(set->region(region)));
+
     const std::filesystem::path out = qilin::native_path(out_dir);
     std::error_code error;
     if (!std::filesystem::create_directories(out, error) && error) {

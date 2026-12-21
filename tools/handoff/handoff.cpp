@@ -111,6 +111,10 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    if (!set->matches_lifted_programs(rom::lifted_main_sha1, rom::lifted_sound_sha1)) {
+        std::print(stderr, "qilin_handoff: rebuild with this ROM set before running it\n");
+        return 1;
+    }
     // ---- Natively, to the frame ----
     sys2::Machine native(set->region(rom::Region::main_cpu), set->region(rom::Region::sound_cpu));
     script.attach(native);

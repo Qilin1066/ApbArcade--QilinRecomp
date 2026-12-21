@@ -4,17 +4,19 @@
 
 A static recompilation of **APB — All Points Bulletin** (Atari Games, Atari System 2 arcade hardware, 1987) into portable C++23 with a Vulkan 1.3 renderer, for 64-bit Windows, Linux and macOS on x86-64 or ARM64. Any GPU with a Vulkan 1.3 driver is in scope, down to the Raspberry Pi 4 (Mesa 24.3+). Macs run it through MoltenVK (the game itself runs on macOS 10.15 or later; the download, which builds it with Xcode 16's tools, needs macOS 14.5).
 
-> **No game data is included, and none ever will be.** You need your own copy of the rev 7 ROM set (MAME's `apb`). The tools read it from a directory you give them.
+> **No game data is included, and none ever will be.** You need your own complete APB ROM set. The tools read it from a directory you give them.
 
 ## Your ROM set
 
 **Supported release:** APB — All Points Bulletin **rev 7** (Atari Games, 1987), MAME's `apb` set: 36 files, `136051-1101.5t` and the rest.
 
-**What to choose:** the folder holding those 36 files, unzipped. MAME's `apb.zip` must be unzipped into a folder of its own first; a `.zip` or any single file is refused, and so are the other sets of APB (MAME's `apb1` to `apb6`, the German `apbg` and the French `apbf`). Nothing is uploaded.
+**Experimental sets:** the recompiler also accepts complete sets for revisions 1?6 (`apb1` through `apb6`), German (`apbg`) and French (`apbf`). Build from the set you want to play. The runtime checks both CPU programs against that build and stores each alternate set's EEPROM and backups in a subfolder named for the set.
 
-**Make one from your own board:** read the cabinet's ROM chips into files named as MAME's `apb` set names them; this repository has no dumping guide of its own.
+**What to choose:** the folder holding all 36 files for one set, unzipped. For a split set on desktop, extract the parent `apb` and the alternate set into separate folders beside each other, then choose the alternate folder. If a merged extraction puts that folder inside `apb`, you can select it there too. On mobile, copy the shared files into the alternate folder before importing it. A folder containing several complete sets including revision 7 selects revision 7.
 
-**Check your ROM set:** every file's size and SHA-1 against MAME's `apb` set (`recomp/src/romset.cpp`; `qilin verify <folder>` lists each). `qilin identify <folder> --json` checks it (`Play APB` runs it when you choose the folder) and prints `This is APB - All Points Bulletin (rev 7), MAME's apb set: the right ROM set.` Another revision is named ("This is APB - All Points Bulletin (rev 6), MAME's apb6 set. This download is for …"), and a missing or damaged file by its name.
+**Make one from your own board:** read the cabinet's ROM chips into files named as MAME's set for your revision names them; this repository has no dumping guide of its own.
+
+**Check your ROM set:** `qilin verify <folder>` checks the files against MAME's catalogue. `qilin identify <folder> --json` names the set and reports missing or damaged files. The launcher runs it when you choose the folder.
 
 ## Features
 
@@ -75,9 +77,9 @@ Each release on the [Releases page](https://github.com/Qilin1066/ApbArcade--Qili
 | Android 13 or newer, ARM64, Vulkan 1.3 | `ApbArcade--QilinRecomp-<version>-android.apk` | install it, choose your ROM set folder, tap **Build game** (**On Android**, below) |
 | iPad or iPhone, iOS 16.3 or newer | through the Mac download | build the game on the Mac, then **Play on iPad** (below) |
 
-`Play APB` asks for your ROM folder: the 36 files of the rev 7 set (MAME's `apb`), unzipped into a folder of their own (MAME's `apb.zip` must be unzipped first). It tells you at once if a file is missing or damaged, or if the folder holds another revision or another game (`qilin identify`). The first start builds the game from your ROMs in a few minutes, with the compiler the download brings (LLVM-MinGW on Windows, zig on Linux; on a Mac, Apple's own, which the app offers to install). Then **Play** starts it, and later starts it straight away. The launcher also checks for updates, keeps a desktop shortcut or menu entry, and rebuilds only what changed after an update.
+`Play APB` asks for your extracted ROM set. It identifies the revision and reports missing or damaged chips (`qilin identify`). The first start builds the game from your ROMs in a few minutes, with the compiler the download brings (LLVM-MinGW on Windows, zig on Linux; on a Mac, Apple's own, which the app offers to install). Then **Play** starts it, and later starts it straight away. The launcher also checks for updates, keeps a desktop shortcut or menu entry, and rebuilds only what changed after an update.
 
-Each download holds everything prebuilt except the game's own code, which is made on your computer from your own ROMs and never distributed; that is why there is no ready-made `apb`. Each README.txt says what the download holds. The launcher (`tools/player-kit/launcher/`) is the one the QilinRecomp projects share, copied unchanged from ToyCommander--QilinRecomp (its `LAUNCHER_VERSION` says which); this project gives it `kit/game.txt` (written by `tools/player-kit/games.sh`) and `qilin identify`.
+Each download holds everything prebuilt except the game's own code, which is made on your computer from your own ROMs and never distributed; that is why there is no ready-made `apb`. Each README.txt says what the download holds. The launcher (`tools/player-kit/launcher/`) is the one the QilinRecomp projects share, based on the ToyCommander--QilinRecomp launcher, with APB split-set handling (its `LAUNCHER_VERSION` says which); this project gives it `kit/game.txt` (written by `tools/player-kit/games.sh`) and `qilin identify`.
 
 ### On an iPad, from the Mac
 

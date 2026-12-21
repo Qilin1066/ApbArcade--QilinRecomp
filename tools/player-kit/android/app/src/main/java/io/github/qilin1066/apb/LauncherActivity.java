@@ -19,7 +19,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 
-// Import the player's extracted revision 7 ROM set and build APB on the device.
+// Import the player's extracted APB ROM set and build APB on the device.
 public final class LauncherActivity extends Activity {
     private static final int IMPORT = 1, EXPORT_LOG = 2;
     private Button play, choose, log;
@@ -58,7 +58,7 @@ public final class LauncherActivity extends Activity {
         status = new TextView(this); status.setTextSize(18);
         status.setTypeface(null, android.graphics.Typeface.BOLD); view.addView(status);
         TextView instruction = new TextView(this);
-        instruction.setText("Select the folder containing your own extracted APB revision 7 ROMs. "
+        instruction.setText("Select the folder containing all 36 extracted files from your APB ROM set. "
             + "APB Arcade copies that folder and builds the game on this device.");
         instruction.setPadding(0, 8, 0, 12); view.addView(instruction);
         choose = new Button(this); choose.setAllCaps(false); view.addView(choose);
@@ -72,7 +72,7 @@ public final class LauncherActivity extends Activity {
         help.setText("Setup help");
         view.addView(help);
         help.setOnClickListener(v -> message("APB Arcade",
-            "Import your own extracted APB revision 7 ROM set. Connect a game controller to play."));
+            "Import your own extracted APB ROM set. Connect a game controller to play."));
         log = new Button(this); log.setText("Save troubleshooting log"); log.setAllCaps(false); view.addView(log);
         log.setOnClickListener(v -> {
             if (!logFile().isFile()) { message("No log yet", "Start the game first."); return; }
@@ -174,7 +174,7 @@ public final class LauncherActivity extends Activity {
                     DeviceBuild.importImage(this, importDestination(this), "disc.importing", temporary -> {
                         copyTree(uri, DocumentsContract.getTreeDocumentId(uri), temporary, 0);
                         if (!complete(temporary))
-                            throw new IOException("Choose the folder containing the extracted APB revision 7 ROM files.");
+                            throw new IOException("Choose the folder containing all 36 extracted APB ROM files.");
                         DeviceBuild.checkDisc(this, temporary);
                     });
                 } else if (request == EXPORT_LOG) {

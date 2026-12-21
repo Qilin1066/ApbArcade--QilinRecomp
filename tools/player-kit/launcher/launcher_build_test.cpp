@@ -974,6 +974,51 @@ int main(int argc, char** argv) {
         CHECK(check_input(kit, sheet).ok);
     }
 
+    // A split ROM set's shared chips take part in its build fingerprint.
+    {
+        const fs::path split = top / "split ROMs";
+        const fs::path clone = split / "apb6", parent = split / "apb";
+        fs::create_directories(clone);
+        fs::create_directories(parent);
+        put(clone / "identity.txt", "right");
+        put(parent / "shared.rom", "shared ROM");
+        const auto original = build_input_identity(clone);
+        const auto original_parent = build_input_identity(parent);
+        Kit apb = kit;
+        apb.input = InputKind::Folder;
+        const fs::path cache = apb.work / "logs" / "identify-cache.txt";
+        std::this_thread::sleep_for(std::chrono::milliseconds(3100));
+        CHECK(check_input(apb, clone).ok);
+        const auto cached = read_file(cache).value_or("");
+        const auto message = cached.rfind("This is Fixture");
+        CHECK(message != std::string::npos);
+        if (message != std::string::npos) {
+            CHECK(write_file(cache, cached.substr(0, message) + "Kept from before.").has_value());
+            CHECK(check_input(apb, clone).message == "Kept from before.");
+        }
+        put(parent / "shared.rom", "changed shared ROM");
+        CHECK(check_input(apb, clone).message.starts_with("This is Fixture"));
+        const auto changed = build_input_identity(clone);
+        CHECK(original && changed && original != changed);
+        CHECK(original_parent && build_input_identity(parent) != original_parent);
+        fs::remove(parent / "shared.rom");
+        const auto removed = build_input_identity(clone);
+        CHECK(removed && removed != changed);
+
+        const auto merged = parent / "apb6", other = parent / "apb5";
+        fs::rename(clone, merged);
+        fs::create_directories(other);
+        put(parent / "shared.rom", "shared ROM");
+        put(other / "unique.rom", "revision 5");
+        const auto nested = build_input_identity(merged);
+        CHECK(nested.has_value());
+        put(other / "unique.rom", "edited revision 5");
+        CHECK(build_input_identity(merged) == nested);
+        put(parent / "shared.rom", "edited shared ROM");
+        const auto changed_nested = build_input_identity(merged);
+        CHECK(nested && changed_nested && changed_nested != nested);
+    }
+
     // A second kit: everything game.txt can say beyond the defaults.
     {
         const fs::path top2 = scratch / fs::path(u8"folder kit \u00fc 'x'");

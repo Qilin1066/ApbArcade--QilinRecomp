@@ -1698,13 +1698,13 @@ void test_identify() {
         return std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(text.data()), text.size());
     };
     const std::string sha_a = rom::sha1(bytes("alpha")), sha_b = rom::sha1(bytes("bravo")), sha_c = rom::sha1(bytes("charlie"));
-    const std::string sha_b2 = rom::sha1(bytes("bravo2"));
+    const std::string sha_b2 = rom::sha1(bytes("delta"));
     const std::array<rom::File, 3> files{{
         {"a.rom", 5, sha_a, rom::Region::chars, false, {{{0, 5}, {}}}},
         {"b.rom", 5, sha_b, rom::Region::chars, false, {{{8, 5}, {}}}},
         {"c.rom", 7, sha_c, rom::Region::chars, false, {{{16, 7}, {}}}},
     }};
-    const std::array<rom::Known, 1> other_files{{{"b2.rom", 6, sha_b2}}};
+    const std::array<rom::Known, 1> other_files{{{"b2.rom", 5, sha_b2}}};
     const std::array<std::string_view, 1> other_instead{"b.rom"};
     const std::array<rom::OtherSet, 1> others{{{"apbx", "APB - All Points Bulletin (rev X)", "X", other_files, other_instead}}};
 
@@ -1732,17 +1732,48 @@ void test_identify() {
     // The set: right; with another set's files beside it (MAME's merged set), still right.
     auto i = ask(folder({{"a.rom", "alpha"}, {"b.rom", "bravo"}, {"c.rom", "charlie"}}));
     CHECK(i.code == 0 && i.ok && i.id == "apb" && i.version == "7" && i.title == rom::rev7_title && says(i, "the right ROM set"));
-    i = ask(folder({{"a.rom", "alpha"}, {"b.rom", "bravo"}, {"c.rom", "charlie"}, {"b2.rom", "bravo2"}}));
+    i = ask(folder({{"a.rom", "alpha"}, {"b.rom", "bravo"}, {"c.rom", "charlie"}, {"b2.rom", "delta"}}));
     CHECK(i.code == 0);
-    // The other set: named, exit 3.
-    i = ask(folder({{"a.rom", "alpha"}, {"b2.rom", "bravo2"}, {"c.rom", "charlie"}}));
-    CHECK(i.code == 3 && !i.ok && i.id == "apbx" && i.version == "X" && says(i, "rev X") && says(i, "MAME's apbx"));
+    const auto alternate = rom::set_files(files, others.front());
+    CHECK(alternate.size() == 3 && alternate[1].name == "b2.rom" && alternate[1].sha1 == sha_b2 &&
+          alternate[1].pieces[0].offset == files[1].pieces[0].offset);
+
+    // The other set is usable only with its shared files.
+    i = ask(folder({{"a.rom", "alpha"}, {"b2.rom", "delta"}, {"c.rom", "charlie"}}));
+    CHECK(i.code == 0 && i.ok && i.id == "apbx" && i.version == "X" && says(i, "rev X") && says(i, "MAME's apbx"));
     // ... with its names in upper case, as some tools unpack them (Linux tells the cases apart): still named.
-    i = ask(folder({{"A.ROM", "alpha"}, {"B2.ROM", "bravo2"}, {"C.ROM", "charlie"}}));
-    CHECK(i.code == 3 && i.id == "apbx");
+    i = ask(folder({{"A.ROM", "alpha"}, {"B2.ROM", "delta"}, {"C.ROM", "charlie"}}));
+    CHECK(i.code == 0 && i.id == "apbx");
     // A merged set missing a shared file is the set, incomplete: the file is named.
-    i = ask(folder({{"b.rom", "bravo"}, {"b2.rom", "bravo2"}, {"c.rom", "charlie"}}));
-    CHECK(i.code == 2 && says(i, "1 of its 3 files is missing (a.rom)"));
+    i = ask(folder({{"b.rom", "bravo"}, {"b2.rom", "delta"}, {"c.rom", "charlie"}}));
+    CHECK(i.code == 2 && i.id == "apbx" && says(i, "shared ROMs") && says(i, "a.rom"));
+    // Split clones read shared chips beside the selected folder and keep their own program chips.
+    const fs::path split = folder({});
+    fs::create_directories(split / "apb");
+    fs::create_directories(split / "apbx");
+    std::ofstream(split / "apb" / "a.rom") << "alpha";
+    std::ofstream(split / "apb" / "b.rom") << "bravo";
+    std::ofstream(split / "apb" / "c.rom") << "charlie";
+    std::ofstream(split / "apbx" / "b2.rom") << "delta";
+    i = ask(split / "apbx" / "");
+    CHECK(i.ok && i.id == "apbx");
+    CHECK(ask(split / "apb").id == "apb");
+    std::ofstream(split / "apbx" / "a.rom") << "wrong";
+    i = ask(split / "apbx");
+    CHECK(!i.ok && i.id == "apbx" && says(i, "a.rom"));
+    fs::remove(split / "apbx" / "a.rom");
+    fs::rename(split / "apbx" / "b2.rom", split / "apb" / "b2.rom");
+    CHECK(!ask(split / "apbx").ok);
+    const auto merged = split / "apb" / "apbx";
+    fs::create_directories(merged);
+    CHECK(!ask(merged).ok);
+    fs::rename(split / "apb" / "b2.rom", merged / "b2.rom");
+    i = ask(merged);
+    CHECK(i.ok && i.id == "apbx");
+    CHECK(ask(split / "apb").id == "apb");
+    fs::remove(split / "apb" / "c.rom");
+    i = ask(merged);
+    CHECK(!i.ok && i.id == "apbx" && says(i, "c.rom"));
     // Missing files, named; a damaged one.
     i = ask(folder({{"a.rom", "alpha"}}));
     CHECK(i.code == 2 && says(i, "2 of its 3 files are missing (b.rom and c.rom)"));
@@ -1751,7 +1782,8 @@ void test_identify() {
     // No APB files: empty, MAME's zip, a folder called apb, another game's ROMs.
     i = ask(folder({}));
     CHECK(i.code == 2 && says(i, "empty"));
-    i = ask(folder({{"apb.zip", "PK"}}));
+    const fs::path zipped = folder({{"apb.zip", "PK"}});
+    i = ask(zipped);
     CHECK(i.code == 2 && says(i, "apb.zip") && says(i, "Unzip"));
     i = ask(folder({{"pacman.zip", "PK"}}));
     CHECK(i.code == 2 && says(i, ".zip files"));
@@ -1764,7 +1796,7 @@ void test_identify() {
     // Not a folder; not there.
     i = ask(top / "0" / "a.rom");
     CHECK(i.code == 2 && says(i, "a.rom is a file, not a folder"));
-    i = ask(top / "8" / "apb.zip");   // (the folder made with apb.zip in it above)
+    i = ask(zipped / "apb.zip");
     CHECK(i.code == 2 && says(i, "apb.zip is a .zip file"));
     i = ask(top / "nowhere");
     CHECK(i.code == 2 && says(i, "Can't find"));
@@ -1795,7 +1827,7 @@ void test_identify() {
     }
     CHECK(rom::other_sets().size() == 8);
     i = rom::identify(folder({}));
-    CHECK(i.code == 2 && says(i, "MAME's apb: its 36 files"));
+    CHECK(i.code == 2 && says(i, "all 36 files unzipped together"));
     i = rom::identify(folder({{"136051-1101.5t", "not really"}}));
     CHECK(i.code == 2 && says(i, "35 of its 36 files are missing") && says(i, "and 30 more") && says(i, "136051-1101.5t"));
     fs::remove_all(top);
