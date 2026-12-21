@@ -11,6 +11,12 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 ## [Unreleased]
 
+## [0.27.4] - 2026-12-21
+
+- Recognize additional APB ROM layouts and launcher inputs.
+- Improve the memory use of sanitizer builds.
+- Redact local profile paths in crash reports and GPU captures.
+
 ## [0.27.3] - 2026-12-18
 
 - Treat a directory at apb.ini as unreadable on macOS and preserve it, including when reached through a symlink.
