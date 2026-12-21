@@ -560,11 +560,11 @@ void Menu::finish_capture(bool exiting) {
     for (std::size_t i = 0; i < frames_.size(); ++i)
         tar.add(name + "/frame_" + std::to_string(i + 1) + ".png", frames_[i].data(), frames_[i].size());
     const std::string settings = input_.settings.text();
-    tar.add(name + "/apb.ini", settings.data(), settings.size());
+    tar.add_text(name + "/apb.ini", settings);
 #if defined(QILIN_IOS)
-    tar.add_file(name + "/log.txt", folder / "log.txt");   // (stderr, there: ios.cpp)
+    tar.add_text_file(name + "/log.txt", folder / "log.txt");   // (stderr, there: ios.cpp)
 #else
-    tar.add_file(name + "/apb.log", folder / "apb.log");   // (crash.hpp's open_log)
+    tar.add_text_file(name + "/apb.log", folder / "apb.log");   // (crash.hpp's open_log)
 #endif
     std::string info = std::string(build_line()) + "\n";
     info += "graphics device: " + renderer_.device_name() + "\n";
@@ -579,7 +579,7 @@ void Menu::finish_capture(bool exiting) {
              : capture_stuck_ ? " (the game stopped drawing before capture completed)\n"
                               : "\n");
     info += "frames shown so far: " + std::to_string(frames_shown_) + "\n";
-    tar.add(name + "/info.txt", info.data(), info.size());
+    tar.add_text(name + "/info.txt", info);
     const bool ok = tar.close();
     frames_.clear();
     banner_ = ok ? "Captured for a report: " + qilin::utf8_path(file) : "The capture couldn't be written to " + qilin::utf8_path(file);

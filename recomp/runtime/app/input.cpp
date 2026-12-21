@@ -24,6 +24,8 @@
 #include <set>
 #include <sstream>
 
+#include "../../../tools/player-kit/launcher/profile_redaction.hpp"
+
 namespace qilin::app {
 
 namespace {
@@ -1021,7 +1023,10 @@ std::string Input::diagnostics() const {
                 << " observed_min=" << d.axis_min[axis] << " observed_max=" << d.axis_max[axis]
                 << " reached_endpoint=" << (d.axis_min[axis] <= -32760 || d.axis_max[axis] >= 32760) << "\n";
     }
-    return out.str();
+    auto report = out.str();
+    const qilin::ProfileRedaction privacy;
+    privacy.redact(report);
+    return report;
 }
 
 }  // namespace qilin::app
