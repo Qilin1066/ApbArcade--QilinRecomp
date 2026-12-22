@@ -8,6 +8,8 @@ A static recompilation of **APB — All Points Bulletin** (Atari Games, Atari Sy
 
 ## Your ROM set
 
+**Expanded ROM support.** Revision 7 (`apb`) is verified. Complete sets for revisions 1–6 (`apb1`–`apb6`), Germany (`apbg`), and France (`apbf`) can be built experimentally. Choose the set you want to play.
+
 **Supported release:** APB — All Points Bulletin **rev 7** (Atari Games, 1987), MAME's `apb` set: 36 files, `136051-1101.5t` and the rest.
 
 **Experimental sets:** the recompiler also accepts complete sets for revisions 1?6 (`apb1` through `apb6`), German (`apbg`) and French (`apbf`). Build from the set you want to play. The runtime checks both CPU programs against that build and stores each alternate set's EEPROM and backups in a subfolder named for the set.
