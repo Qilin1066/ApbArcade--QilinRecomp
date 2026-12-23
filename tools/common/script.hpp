@@ -41,6 +41,14 @@ public:
             int signed_value = 0;
             if (!parse_integer(value, signed_value) || signed_value < -128 || signed_value > 127) invalid();
             else steer_ = signed_value;
+        } else if (flag == "--dsw0" || flag == "--dsw1") {
+            // A bank of the cabinet's DIP switches, as a byte (hex with 0x, else decimal): MAME's DSW0 and DSW1.
+            auto text = value;
+            int base = 10;
+            if (text.starts_with("0x") || text.starts_with("0X")) { text.remove_prefix(2); base = 16; }
+            unsigned bank = 0;
+            if (!parse_integer(text, bank, base) || bank > 0xff) invalid();
+            else (flag == "--dsw0" ? dsw0_ : dsw1_) = static_cast<std::uint8_t>(bank);
         } else if (flag == "--press") {
             const auto colon = value.find(':');
             unsigned mask = 0;
@@ -95,6 +103,8 @@ public:
             in.adc[1] = chosen.adc[1];
             in.leta[0] = chosen.leta[0];
         }
+        if (dsw0_) in.dsw0 = *dsw0_;
+        if (dsw1_) in.dsw1 = *dsw1_;
         // The self-test switch (IN0 bit 15, active low): held from power-on, the game runs its tests and menus.
         if (test_switch_) in.in0 = static_cast<std::uint16_t>(in.in0 & 0x7fff);
     }
@@ -107,6 +117,7 @@ private:
     int pedal_ = -1, steer_ = 0;
     std::optional<Monkey> monkey_;
     bool test_switch_ = false;
+    std::optional<std::uint8_t> dsw0_, dsw1_;
 };
 
 } // namespace qilin::tools

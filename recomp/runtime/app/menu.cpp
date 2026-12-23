@@ -561,6 +561,9 @@ void Menu::finish_capture(bool exiting) {
         tar.add(name + "/frame_" + std::to_string(i + 1) + ".png", frames_[i].data(), frames_[i].size());
     const std::string settings = input_.settings.text();
     tar.add_text(name + "/apb.ini", settings);
+    // The controllers as they are now (each axis's travel, the wheel's and pedal's setup, force feedback): a
+    // report about steering or the pedal had only the settings, and needed a second round for these.
+    tar.add_text(name + "/controllers.txt", input_.diagnostics());
 #if defined(QILIN_IOS)
     tar.add_text_file(name + "/log.txt", folder / "log.txt");   // (stderr, there: ios.cpp)
 #else
@@ -858,7 +861,15 @@ void Menu::buttons_section() {
     const std::string defaults[] = {key(SDL_SCANCODE_LCTRL) + ", " + key(SDL_SCANCODE_Z) + ", gamepad A or Start",
                                     key(SDL_SCANCODE_LALT) + ", " + key(SDL_SCANCODE_X) + ", gamepad B",
                                     key(SDL_SCANCODE_SPACE) + ", " + key(SDL_SCANCODE_C) + ", gamepad X",
-                                    key(SDL_SCANCODE_5) + ", gamepad Back", key(SDL_SCANCODE_6), key(SDL_SCANCODE_9)};
+                                    key(SDL_SCANCODE_5) + ", gamepad Back", key(SDL_SCANCODE_6), key(SDL_SCANCODE_9),
+                                    key(SDL_SCANCODE_LEFT) + ", gamepad stick or d-pad left",
+                                    key(SDL_SCANCODE_RIGHT) + ", gamepad stick or d-pad right",
+                                    key(SDL_SCANCODE_UP) + ", gamepad right trigger or d-pad up"};
+    constexpr int buttons = static_cast<int>(Button::count), rows = buttons + static_cast<int>(Drive::count);
+    // A row's binding: the buttons and coins, then the driving controls (a raw joystick's stick or buttons).
+    const auto row = [&](int i) -> Binding& {
+        return i < buttons ? s.buttons[static_cast<std::size_t>(i)] : s.drive[static_cast<std::size_t>(i - buttons)];
+    };
     if (ImGui::BeginTable("buttons", 4, ImGuiTableFlags_RowBg)) {
         // Set widths: with the page's text wrapping, a column sized by what's
         // in it would shrink to a letter's width.
@@ -868,16 +879,16 @@ void Menu::buttons_section() {
         ImGui::TableSetupColumn("yours", ImGuiTableColumnFlags_WidthStretch, 1.0f);
         ImGui::TableSetupColumn("set", ImGuiTableColumnFlags_WidthFixed,
                                 ImGui::CalcTextSize("Set").x + ImGui::CalcTextSize("Clear").x + 4 * st.FramePadding.x + st.ItemSpacing.x);
-        for (int i = 0; i < static_cast<int>(Button::count); ++i) {
+        for (int i = 0; i < rows; ++i) {
             ImGui::PushID(i);
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
-            ImGui::TextUnformatted(button_names[i]);
+            ImGui::TextUnformatted(i < buttons ? button_names[static_cast<std::size_t>(i)] : drive_names[static_cast<std::size_t>(i - buttons)]);
             ImGui::TableNextColumn();
             ImGui::TextDisabled("%s", defaults[i].c_str());
             ImGui::TableNextColumn();
             if (listening_button_ == i) ImGui::TextColored(ImVec4(1, 0.8f, 0.2f, 1), "Press it... (Esc: cancel)");
-            else ImGui::TextUnformatted(s.buttons[i].empty() ? "" : s.buttons[i].describe().c_str());
+            else ImGui::TextUnformatted(row(i).empty() ? "" : row(i).describe().c_str());
             ImGui::TableNextColumn();
             if (ImGui::SmallButton("Set")) {
                 listening_button_ = i;
@@ -885,13 +896,13 @@ void Menu::buttons_section() {
                 input_.listen(Input::Listen::button);
             }
             ImGui::SameLine();
-            if (ImGui::SmallButton("Clear")) s.buttons[i] = {};
+            if (ImGui::SmallButton("Clear")) row(i) = {};
             ImGui::PopID();
         }
         ImGui::EndTable();
     }
     if (listening_button_ >= 0 && input_.listening() == Input::Listen::none) {
-        if (auto heard = input_.heard()) s.buttons[listening_button_] = *heard;
+        if (auto heard = input_.heard(); heard && listening_button_ < rows) row(listening_button_) = *heard;
         listening_button_ = -1;
     }
 }
@@ -1093,6 +1104,27 @@ void Menu::game_tab() {
     ImGui::SeparatorText("The cabinet");
     ImGui::Checkbox("Self-test switch (F2)", &input_.test_switch);
     ImGui::TextDisabled("The cabinet's test mode: its own checks and settings. Off again to play.");
+    if (ImGui::CollapsingHeader("DIP switches (the operator's coin and game settings)")) {
+        // The board's two banks of switches, as an operator set them inside the cabinet. Some are read
+        // only as a game starts: they apply from the next game.
+        for (const DipSetting& dip : dip_settings) {
+            std::uint8_t& bank = dip.bank == 0 ? input_.settings.dsw0 : input_.settings.dsw1;
+            const std::uint8_t now = bank & dip.mask;
+            const DipChoice* current = nullptr;
+            for (int c = 0; c < dip.count; ++c)
+                if (dip.choices[static_cast<std::size_t>(c)].value == now) current = &dip.choices[static_cast<std::size_t>(c)];
+            if (ImGui::BeginCombo(labelled(dip.name), current ? current->name : strf("0x%02x", static_cast<unsigned>(now)).c_str())) {
+                for (int c = 0; c < dip.count; ++c) {
+                    const DipChoice& choice = dip.choices[static_cast<std::size_t>(c)];
+                    if (ImGui::Selectable(choice.name, &choice == current))
+                        bank = static_cast<std::uint8_t>((bank & ~dip.mask) | choice.value);
+                }
+                ImGui::EndCombo();
+            }
+        }
+        if (ImGui::Button("DIP switches back to the defaults")) input_.settings.dsw0 = input_.settings.dsw1 = 0;
+        ImGui::TextDisabled("Some switches are read only as a game starts: a change applies from the next game.");
+    }
 
     if (!eeprom_path.empty()) {
         // The EEPROM as earlier runs found it (persistence.hpp): one chosen

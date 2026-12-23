@@ -35,7 +35,7 @@ A static recompilation of **APB — All Points Bulletin** (Atari Games, Atari Sy
 - **Any controls** — keyboard and gamepads with no setting up; pedals, spinners, mice, and any button, key or axis on any device
 - **Settings menu in the game** — F1, Esc or Back + Start, with Controls, Display and Game pages; the game pauses when you switch away (or goes on behind other windows, a Game page setting)
 - **High scores kept safe** — the cabinet's EEPROM saved atomically with a backup, and the last five starts' copies kept for the menu to put one back
-- **The cabinet's own switches** — coins and the self-test switch, for the game's audits and settings
+- **The cabinet's own switches** — coins, the self-test switch for the game's audits and settings, and the operator's DIP switches (coinage, difficulty, continues) on the Game page
 - **Windows, Linux and macOS** — on x86-64 and ARM64 (a Raspberry Pi 4 or 5 included), with a launcher that builds the game from your ROMs; Android phones and tablets (ARM64), with an app that builds it there; and the iPad or iPhone, built and installed from the Mac
 - **Bug reports in one key** — F9 captures the next pictures, the log and the settings into one file
 

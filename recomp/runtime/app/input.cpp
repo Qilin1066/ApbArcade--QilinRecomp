@@ -314,6 +314,7 @@ bool Settings::load(const std::string& path) {
     };
     auto controls = [&](ControlSettings& c) {
         for (std::size_t i = 0; i < c.buttons.size(); ++i) c.buttons[i] = binding(button_keys[i]);
+        for (std::size_t i = 0; i < c.drive.size(); ++i) c.drive[i] = binding(drive_keys[i]);
         const auto steer = word("steering");
         c.steering = steer == "wheel" ? Steering::wheel : steer == "mouse" ? Steering::mouse : Steering::keys_and_pad;
         c.wheel_axis = binding("wheel_axis");
@@ -364,6 +365,13 @@ bool Settings::load(const std::string& path) {
     sound.device = std::string(get("sound_device"));
     rom_dir = std::string(get("rom_dir"));
     pause_unfocused = flag("pause_unfocused", true);
+    // The DIP switches as the bank's byte (0x2c, or 44); anything else is MAME's default, 0.
+    const auto bank = [&](std::string_view key) {
+        const double v = num(key, 0);
+        return static_cast<std::uint8_t>(v >= 0 && v <= 255 && v == std::floor(v) ? v : 0);
+    };
+    dsw0 = bank("dsw0");
+    dsw1 = bank("dsw1");
     profiles.clear();
     for (const auto& [key, value] : kv) {
         (void)value;
@@ -399,6 +407,7 @@ void write_controls(std::ostream& destination, const ControlSettings& c, const s
         if (!b.name.empty()) out << key << "_name = " << b.name << '\n';
     };
     for (std::size_t i = 0; i < c.buttons.size(); ++i) binding(button_keys[i], c.buttons[i]);
+    for (std::size_t i = 0; i < c.drive.size(); ++i) binding(drive_keys[i], c.drive[i]);
     out << "steering = " << (c.steering == Steering::wheel ? "wheel" : c.steering == Steering::mouse ? "mouse" : "keys") << '\n';
     binding("wheel_axis", c.wheel_axis);
     out << "wheel_rotation = " << c.wheel.rotation << "\nwheel_counts_per_turn = " << c.wheel.counts_per_turn
@@ -439,6 +448,9 @@ std::string key_label(int scancode) {
 bool built_in_key(const ControlSettings& c, int scancode, int button) {
     for (std::size_t i = 0; i < c.buttons.size(); ++i)
         if (static_cast<int>(i) != button && c.buttons[i].kind == Binding::Kind::key && c.buttons[i].index == scancode) return false;
+    // A key bound to steer or accelerate is that control's alone too (Z bound to steer left no longer sounds the siren).
+    for (const Binding& b : c.drive)
+        if (b.kind == Binding::Kind::key && b.index == scancode) return false;
     return true;
 }
 
@@ -466,6 +478,7 @@ std::string Settings::text() const {
     out << "volume = " << sound.volume << "\nsound_device = " << sound.device << '\n';
     out << "rom_dir = " << rom_dir << '\n';
     out << "pause_unfocused = " << (pause_unfocused ? 1 : 0) << '\n';
+    out << strf("dsw0 = 0x%02x\ndsw1 = 0x%02x\n", static_cast<unsigned>(dsw0), static_cast<unsigned>(dsw1));
     auto saved_profiles = profiles;
     if (steering == Steering::wheel && is_guid(wheel_axis.device))
         saved_profiles[wheel_axis.device] = static_cast<const ControlSettings&>(*this);
@@ -942,6 +955,12 @@ void Input::apply(sys2::Inputs& in) {
     double travel = 0;
     if (pedal_device) travel = controls::pedal_travel(axis_of(pedal_device->joystick, settings.pedal_axis.index), settings.pedal);
     int target = key_down(SDL_SCANCODE_UP) || pad(SDL_GAMEPAD_BUTTON_DPAD_UP) ? 0x3f : 0;
+    // A bound gas control: an axis gives its travel as it is, a key or button floors the pedal as Up does.
+    if (const Binding& gas = settings.drive[static_cast<std::size_t>(Drive::gas)]; playing && !gas.empty()) {
+        const double v = read(gas);
+        if (gas.kind == Binding::Kind::axis) travel = std::max(travel, std::clamp(v, 0.0, 1.0));
+        else if (v > 0.5) target = 0x3f;
+    }
     for (const auto& d : devices_)
         if (trigger_from(d)) target = std::max(target, SDL_GetGamepadAxis(d.gamepad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) * 0x3f / 32767);
     pedal_ = target > pedal_ ? std::min(target, pedal_ + 8) : std::max(target, pedal_ - 8);
@@ -952,9 +971,20 @@ void Input::apply(sys2::Inputs& in) {
 
     // The steering wheel: a free-spinning dial on LETA0, counts a frame.
     // The arrow keys and a d-pad ask for 60% of the full speed; else the stick pushed furthest.
-    const double keys = (key_down(SDL_SCANCODE_RIGHT) || pad(SDL_GAMEPAD_BUTTON_DPAD_RIGHT) ? 0.6 : 0) -
-                        (key_down(SDL_SCANCODE_LEFT) || pad(SDL_GAMEPAD_BUTTON_DPAD_LEFT) ? 0.6 : 0);
-    double stick = 0;
+    // Bound steering: keys, buttons and hats as the arrow keys; an axis (a stick's half, say) as a stick.
+    bool bound_left = false, bound_right = false;
+    double bound_axis = 0;
+    for (const Drive side : {Drive::steer_left, Drive::steer_right}) {
+        const Binding& b = settings.drive[static_cast<std::size_t>(side)];
+        if (!playing || b.empty()) continue;
+        const double v = read(b);
+        const double sign = side == Drive::steer_right ? 1.0 : -1.0;
+        if (b.kind == Binding::Kind::axis) bound_axis += sign * std::clamp(v, 0.0, 1.0);
+        else if (v > 0.5) (side == Drive::steer_right ? bound_right : bound_left) = true;
+    }
+    const double keys = (key_down(SDL_SCANCODE_RIGHT) || pad(SDL_GAMEPAD_BUTTON_DPAD_RIGHT) || bound_right ? 0.6 : 0) -
+                        (key_down(SDL_SCANCODE_LEFT) || pad(SDL_GAMEPAD_BUTTON_DPAD_LEFT) || bound_left ? 0.6 : 0);
+    double stick = std::clamp(bound_axis, -1.0, 1.0);
     for (const auto& d : devices_)
         if (stick_from(d)) {
             const double x = SDL_GetGamepadAxis(d.gamepad, SDL_GAMEPAD_AXIS_LEFTX) / 32767.0;
@@ -990,7 +1020,10 @@ void Input::apply(sys2::Inputs& in) {
         mouse_carry_ = 0;
         pedal_ = 0;
     }
-    in.leta[0] = static_cast<std::uint8_t>(in.leta[0] + counts);
+    in.leta[0] = static_cast<std::uint8_t>(in.leta[0] + controls::dial_step(counts));
+    // The cabinet's DIP switches, as the Game page sets them (read by the game through the POKEYs).
+    in.dsw0 = settings.dsw0;
+    in.dsw1 = settings.dsw1;
 }
 
 std::string Input::diagnostics() const {
@@ -1004,6 +1037,8 @@ std::string Input::diagnostics() const {
         << "\nInvert: " << settings.wheel.invert << "  Friction percent: " << settings.friction
         << "\nPedal binding: " << settings.pedal_axis.describe()
         << "\nPedal calibration released/floored/deadzone: " << settings.pedal.released << " / " << settings.pedal.floored << " / " << settings.pedal.deadzone
+        << "\nSteer left / steer right / gas bindings: " << settings.drive[0].describe() << " / " << settings.drive[1].describe()
+        << " / " << settings.drive[2].describe()
         << "\nMOZA status: " << moza_.status() << "\n";
     if (moza_degrees_) out << "Last physical angle: " << *moza_degrees_ << " degrees\n";
     if (moza_min_ && moza_max_) out << "Observed SDK angle min/max: " << *moza_min_ << " / " << *moza_max_ << " degrees\n";

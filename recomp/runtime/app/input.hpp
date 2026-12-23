@@ -16,6 +16,7 @@
 #include <SDL3/SDL.h>
 
 #include <array>
+#include <cstdint>
 #include <optional>
 #include <map>
 #include <string>
@@ -48,7 +49,42 @@ inline constexpr std::array<const char*, 6> button_names{"Siren / start", "Fire"
                                                          "Coin, left slot", "Coin, right slot", "Service coin"};
 inline constexpr std::array<const char*, 6> button_keys{"button1", "button2", "button3", "coin_left", "coin_right", "service"};
 
+// The driving controls a binding can add to the built-in keys, stick and
+// trigger: a raw joystick (an arcade stick, a button box, a pedal box SDL
+// doesn't know as a gamepad) can steer and accelerate with them.
+enum class Drive { steer_left, steer_right, gas, count };
+inline constexpr std::array<const char*, 3> drive_names{"Steer left", "Steer right", "Gas"};
+inline constexpr std::array<const char*, 3> drive_keys{"steer_left", "steer_right", "gas_button"};
+
 enum class Steering { keys_and_pad, wheel, mouse };
+
+// The cabinet's two banks of DIP switches (MAME's DSW0 and DSW1, read
+// through the POKEYs' pot inputs). Each setting is a field of one bank:
+// its mask and the values it takes, as MAME's apb input ports give them.
+struct DipChoice {
+    std::uint8_t value;
+    const char* name;
+};
+struct DipSetting {
+    int bank;              // 0: DSW0, 1: DSW1
+    std::uint8_t mask;
+    const char* name;
+    std::array<DipChoice, 8> choices;
+    int count;
+};
+inline constexpr std::array<DipSetting, 8> dip_settings{{
+    {0, 0x03, "Coinage", {{{0x00, "1 coin 1 credit"}, {0x01, "2 coins 1 credit"}, {0x02, "3 coins 1 credit"}, {0x03, "4 coins 1 credit"}}}, 4},
+    {0, 0x0c, "Right coin", {{{0x00, "x1"}, {0x04, "x4"}, {0x08, "x5"}, {0x0c, "x6"}}}, 4},
+    {0, 0x10, "Left coin", {{{0x00, "x1"}, {0x10, "x2"}}}, 2},
+    {0, 0xe0, "Bonus coins", {{{0x00, "None"}, {0x20, "1 each 1"}, {0x40, "1 each 2"}, {0x60, "1 each 3"}, {0x80, "1 each 4"},
+                               {0xa0, "1 each 5"}, {0xc0, "1 each 6 (undocumented)"}, {0xe0, "Free play"}}}, 8},
+    {1, 0x01, "Attract lights", {{{0x00, "On"}, {0x01, "Off"}}}, 2},
+    {1, 0x06, "Most continues", {{{0x02, "3"}, {0x04, "10"}, {0x00, "25"}, {0x06, "199"}}}, 4},
+    {1, 0x38, "Difficulty", {{{0x38, "Easiest (11 demerits)"}, {0x30, "Very easy (10)"}, {0x28, "Easy (9)"}, {0x00, "Medium easy (8)"},
+                              {0x20, "Medium hard (7)"}, {0x10, "Hard (6)"}, {0x08, "Very hard (5)"}, {0x18, "Hardest (4)"}}}, 8},
+    {1, 0xc0, "Coins needed", {{{0x40, "1 to start, 1 to continue"}, {0x00, "2 to start, 1 to continue"},
+                                {0xc0, "3 to start, 1 to continue"}, {0x80, "3 to start, 2 to continue"}}}, 4},
+}};
 
 // How the game is shown (the menu's Display tab).
 struct DisplaySettings {
@@ -77,6 +113,7 @@ struct SoundSettings {
 
 struct ControlSettings {
     std::array<Binding, 6> buttons;    // each besides the built-in keys and gamepad buttons
+    std::array<Binding, 3> drive;      // steer left, steer right, gas (Drive), besides the built-in ones
     Steering steering = Steering::keys_and_pad;
     Binding wheel_axis;
     controls::WheelSettings wheel;
@@ -113,6 +150,7 @@ struct Settings : ControlSettings {
     SoundSettings sound;
     std::string rom_dir;               // where the ROMs were last found (apb with no folder given uses it)
     bool pause_unfocused = true;       // the game pauses while another window is in front (off: it goes on, its controls resting)
+    std::uint8_t dsw0 = 0x00, dsw1 = 0x00;   // the cabinet's DIP switches (dip_settings); 0: MAME's defaults
     // load found the file there but couldn't read it: save leaves it alone
     // (returns false), so this run's defaults never replace the player's settings.
     bool keep_file = false;

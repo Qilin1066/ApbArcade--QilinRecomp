@@ -29,6 +29,16 @@ inline int dial_counts(double& carry) {
                                        static_cast<double>(std::numeric_limits<int>::max())));
 }
 
+// A frame's dial counts as the LETA counter can carry them. The game takes
+// the turn from the 8-bit counter's change since the last frame, read as
+// signed: a move of more than 127 counts in one frame (a mouse flicked fast,
+// a spinner or a MOZA base spun hard) wrapped and steered the other way.
+// Held at 127 either way instead: the fastest turn the counter can show.
+constexpr int max_dial_step = 127;
+inline int dial_step(std::int64_t counts) {
+    return static_cast<int>(std::clamp<std::int64_t>(counts, -max_dial_step, max_dial_step));
+}
+
 struct WheelSettings {
     double rotation = 360;          // degrees the wheel turns in one full cycle of its wrapping axis (-1 to 1)
     double counts_per_turn = 160;   // dial counts for one full turn of the wheel

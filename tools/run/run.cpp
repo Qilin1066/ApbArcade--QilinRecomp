@@ -66,7 +66,7 @@ int main(int argc, char** argv) {
                            "                 [--profile FILE] [--draw 1] [--wav FILE] [--audio-threaded 1]\n"
                            "                 [--frame-hashes FILE] [--frame-out FRAME:FILE]... [--look EFFECT:WxH]\n"
                            "                 [--coin FRAME]... [--press MASK:FRAME]... [--pedal V] [--steer V] [--monkey SEED]\n"
-                           "                 [--test-switch 1] [--log FILE] [--io-trace FILE] [--input-trace FILE] [--quantum CYCLES]\n"
+                           "                 [--test-switch 1] [--dsw0 BYTE] [--dsw1 BYTE] [--log FILE] [--io-trace FILE] [--input-trace FILE] [--quantum CYCLES]\n"
                            "                 [--mame-scheduling 1 [--mame-log FILE] [--mame-log-until SECONDS] [--mame-pixels 1]]\n"
                            "exit: 0 the frames run, 3 the game stopped first (watchdog, unlifted code), 1 an error, 2 a usage error\n");
     };

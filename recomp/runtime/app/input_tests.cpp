@@ -353,6 +353,24 @@ int main(int argc, char** argv) {
         frame(input, in);
         CHECK((in.in0 & 0x0008) != 0);
         input.settings.buttons[2] = {};
+        // A raw arcade stick's button bound to steer right turns the dial right, as the Right key does;
+        // to steer left, left; and the DIP switches set in the Game page reach the board's inputs.
+        input.settings.drive[static_cast<std::size_t>(app::Drive::steer_right)] = app::Binding{app::Binding::Kind::button, twin_guid, "Twin pad", 2, 0};
+        input.settings.drive[static_cast<std::size_t>(app::Drive::steer_left)] = app::Binding{app::Binding::Kind::button, twin_guid, "Twin pad", 1, 0};
+        input.settings.dsw1 = 0x2c;
+        const std::uint8_t dial_before = in.leta[0];
+        SDL_SetJoystickVirtualButton(twin_a, 2, true);
+        for (int i = 0; i < 4; ++i) frame(input, in);
+        CHECK(static_cast<std::int8_t>(in.leta[0] - dial_before) > 0 && in.dsw1 == 0x2c);
+        SDL_SetJoystickVirtualButton(twin_a, 2, false);
+        frame(input, in);
+        const std::uint8_t dial_right = in.leta[0];
+        SDL_SetJoystickVirtualButton(twin_a, 1, true);
+        for (int i = 0; i < 4; ++i) frame(input, in);
+        CHECK(static_cast<std::int8_t>(in.leta[0] - dial_right) < 0);
+        SDL_SetJoystickVirtualButton(twin_a, 1, false);
+        input.settings.drive = {};
+        input.settings.dsw1 = 0;
         const SDL_JoystickID ids[2] = {SDL_GetJoystickID(twin_a), SDL_GetJoystickID(twin_b)};
         SDL_CloseJoystick(twin_a);
         SDL_CloseJoystick(twin_b);
@@ -386,6 +404,9 @@ int main(int argc, char** argv) {
     input.settings.sound.device = "Speakers (Some Device)";
     input.settings.rom_dir = "D:\\APB Arcade Project";
     input.settings.pause_unfocused = false;   // (the Game page's "Pause while another window is in front")
+    input.settings.dsw0 = 0xe0;   // free play
+    input.settings.dsw1 = 0x38;   // easiest
+    input.settings.drive[static_cast<std::size_t>(app::Drive::gas)] = app::Binding{app::Binding::Kind::key, {}, {}, SDL_SCANCODE_W, 0};
     input.settings.moza_angle = true;
     input.settings.moza_sdk = "D:\\Wheel tools\\MOZA_SDK.dll";
     CHECK(input.settings.save(path));
@@ -407,6 +428,8 @@ int main(int argc, char** argv) {
     CHECK(app::Settings{}.display.smooth && app::Settings{}.display.low_latency && !app::Settings{}.display.variable_refresh);
     CHECK(loaded.rom_dir == "D:\\APB Arcade Project");
     CHECK(!loaded.pause_unfocused && app::Settings{}.pause_unfocused);
+    CHECK(loaded.dsw0 == 0xe0 && loaded.dsw1 == 0x38 && app::Settings{}.dsw0 == 0 && app::Settings{}.dsw1 == 0);
+    CHECK(loaded.drive[static_cast<std::size_t>(app::Drive::gas)].text() == "key:" + std::to_string(static_cast<int>(SDL_SCANCODE_W)));
     // The stick's settings; a file from before them, with the old stick_counts = 6, gets the new defaults.
     CHECK(loaded.stick_speed == input.settings.stick_speed && loaded.stick_curve == input.settings.stick_curve);
     {

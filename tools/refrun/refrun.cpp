@@ -127,7 +127,7 @@ int main(int argc, char** argv) {
         std::print(to, "usage: qilin_refrun <rom-dir> [--frames N] [--quantum CYCLES] [--seeds FILE]... [--seeds-out FILE]\n"
                            "                    [--executed-out FILE] [--reads-out FILE] [--log FILE] [--frame-hashes FILE]\n"
                            "                    [--frame-out FRAME:FILE]... [--coin FRAME]... [--press MASK:FRAME]... [--pedal V]\n"
-                           "                    [--steer V] [--monkey SEED] [--test-switch 1]\n"
+                           "                    [--steer V] [--monkey SEED] [--test-switch 1] [--dsw0 BYTE] [--dsw1 BYTE]\n"
                            "exit: 0 the analysis covers everything run, 3 it misses some, 1 an error, 2 a usage error\n");
     };
     if (argc >= 2 && (std::string_view(argv[1]) == "--help" || std::string_view(argv[1]) == "-h")) {
