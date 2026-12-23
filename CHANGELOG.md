@@ -11,6 +11,16 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 ## [Unreleased]
 
+- Game page: the cabinet's DIP switches (coinage, the left and right coin multipliers, bonus coins, attract lights, the most continues, the difficulty, the coins to start and continue), as MAME's apb ports give them, kept in apb.ini as `dsw0`/`dsw1` and set from power-on. They were held at the defaults with no way to change them. `qilin_run`, `qilin_refrun` and `qilin_handoff` take `--dsw0` and `--dsw1`.
+- Controls page: Steer left, Steer right and Gas can be bound to any key, button, hat or axis, so a raw joystick (an arcade stick, a button box) can drive; only gamepads and wheels could steer before.
+- Steering: a mouse, spinner or MOZA base moved more than 127 dial counts in one frame steered the other way (the cabinet's 8-bit counter wrapped); the turn is held at the fastest the counter can show.
+- Saves: apb.ini or eeprom.bin kept as a symbolic link is saved through the link, not replaced by a plain file. With both the EEPROM and its backup damaged, the newest copy in the high scores' history is put back (the damaged files are kept as `.damaged`), where saving had stopped until the files were repaired by hand.
+- An F9 capture cut short by a crash or power cut is removed at the next start (its staging file was missed), and each capture holds the controller report too.
+- Sound fades in over 5 ms when it starts again (the menu closed, a device opened, a refill after running dry), instead of clicking.
+- Graphics: a window whose surface lists an sRGB format before a plain one gets the plain one: the picture was washed out.
+- Linux and macOS: an abort (a library's own check failing) leaves its line in apb.log, as a crash does.
+- Android: a folder far bigger than a ROM set (Downloads, a whole collection) is refused at 256 MB instead of copied until the phone is full; a file a cloud provider sends short is caught at the copy; a full phone, a ROM folder that doesn't check out and a log that can't be saved are each said in plain words.
+
 ## [0.27.4] - 2026-12-21
 
 - Recognize additional APB ROM layouts and launcher inputs.
