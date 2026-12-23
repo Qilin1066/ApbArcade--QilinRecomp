@@ -137,5 +137,10 @@ private:
     bool started_ = false;
     float ratio_ = 1;
     AudioPacer pacer_;
+    // Playback that starts again (a new device, the menu closed, a refill after the queue ran
+    // dry) fades in over its first frames: begun mid-waveform, it clicked.
+    static constexpr int fade_frames = 256;   // 4.6 ms at the board's rate
+    int fade_left_ = 0;
+    std::vector<std::int16_t> faded_;
 };
 } // namespace qilin::app

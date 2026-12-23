@@ -51,6 +51,7 @@ void AudioOutput::open() {
     started_ = false; ratio_ = chip_ratio; frequency_ppm_ = static_cast<int>(ratio_ * 1000000);
     last_queued_ = 0;
     period_frames_ = target_frames_ = extra_frames_ = 0;
+    fade_left_ = fade_frames;
     state_.store(stream_ ? State::buffering : State::unavailable);
     if (!stream_) retry_delay_ = std::min<Uint64>(retry_delay_ * 2, 16000);
     retry_at_ = SDL_GetTicks() + retry_delay_;
@@ -118,11 +119,21 @@ bool AudioOutput::queue(std::span<const std::int16_t> samples) {
         if (!SDL_PauseAudioStreamDevice(stream_)) return false;
         pacer_.starved(stalled);
         started_ = false;
+        fade_left_ = fade_frames;
         state_.store(State::buffering);
     }
     // A disconnected/stalled device must not accumulate unlimited memory.
     // Report failure to the player instead of silently dropping game audio.
     if (queued > sample_rate * frame_size * 2) { SDL_SetError("Audio device stopped consuming samples"); return false; }
+    if (fade_left_ > 0) {
+        faded_.assign(samples.begin(), samples.end());
+        for (std::size_t i = 0; i + 1 < faded_.size() && fade_left_ > 0; i += 2, --fade_left_) {
+            const float gain = static_cast<float>(fade_frames - fade_left_) / fade_frames;
+            faded_[i] = static_cast<std::int16_t>(faded_[i] * gain);
+            faded_[i + 1] = static_cast<std::int16_t>(faded_[i + 1] * gain);
+        }
+        samples = faded_;
+    }
     if (!SDL_PutAudioStreamData(stream_, samples.data(), static_cast<int>(samples.size_bytes()))) return false;
     submitted_frames_ += samples.size() / 2;
     if (!started_) {
@@ -161,6 +172,7 @@ bool AudioOutput::pause() {
         unavailable(); return false;
     }
     last_queued_ = 0;
+    fade_left_ = fade_frames;
     state_.store(State::buffering);
     return true;
 }
