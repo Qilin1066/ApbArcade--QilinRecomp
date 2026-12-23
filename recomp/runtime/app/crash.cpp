@@ -132,6 +132,9 @@ void crashed(int sig, siginfo_t* info, void*) {
         log("apb: std::terminate was called");
     }
     std::fflush(nullptr);
+#if !defined(_WIN32)
+    signal(SIGABRT, SIG_DFL);   // (said already: not again as a crash by the abort below)
+#endif
     std::abort();
 }
 
@@ -209,7 +212,9 @@ void report_crashes() {
     action.sa_sigaction = crashed;
     action.sa_flags = SA_SIGINFO | SA_RESETHAND | SA_ONSTACK;   // (the thread's own stack where it has no other)
     sigemptyset(&action.sa_mask);
-    for (const int sig : {SIGSEGV, SIGBUS, SIGILL, SIGFPE}) sigaction(sig, &action, nullptr);
+    // SIGABRT too: abort() from a library's own check (a hardened standard library's assertion, say)
+    // ended the game with nothing in apb.log. (Returning lets abort end the program as before.)
+    for (const int sig : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT}) sigaction(sig, &action, nullptr);
 #endif
     report_crashes_on_this_thread();
 }
