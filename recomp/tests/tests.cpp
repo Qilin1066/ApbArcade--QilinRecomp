@@ -1833,10 +1833,60 @@ void test_identify() {
     fs::remove_all(top);
 }
 
+// This wave's saves, dial and script changes.
+void test_saves_and_dial() {
+    namespace fs = std::filesystem;
+    using qilin::persist::Eeprom;
+    // A frame's dial counts never wrap the 8-bit LETA counter the other way round.
+    CHECK(qilin::controls::dial_step(300) == 127 && qilin::controls::dial_step(-300) == -127 && qilin::controls::dial_step(-5) == -5);
+    const auto dir = fs::temp_directory_path() / "qilin-wave-saves-tests";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const auto path = (dir / "eeprom.bin").string();
+    // The primary and its backup both damaged, a good copy in the history: that copy comes back,
+    // the damaged files are kept aside, and saving goes on.
+    Eeprom::Bytes good{}, later{}, loaded{};
+    good.fill(0x31);
+    later.fill(0x42);
+    CHECK(qilin::persist::keep_eeprom_copy(path, good));
+    { std::ofstream out(path, std::ios::binary | std::ios::trunc); out << "bad"; }
+    { std::ofstream out(path + ".bak", std::ios::binary | std::ios::trunc); out << "worse"; }
+    Eeprom store(path);
+    CHECK(store.load(loaded) == Eeprom::Loaded::history && loaded == good);
+    CHECK(fs::file_size(path + ".damaged") == 3 && fs::file_size(path + ".bak.damaged") == 5);
+    CHECK(store.save(later));
+    CHECK(Eeprom(path).load(loaded) == Eeprom::Loaded::primary && loaded == later);
+    // An F9 capture's staging file left by a crash goes at the next start; other files stay.
+    fs::create_directories(dir / "captures");
+    { std::ofstream(dir / "captures" / ".qilin-capture-123-4.part") << "x"; }
+    { std::ofstream(dir / "captures" / ".qilin-capture-x-4.part") << "x"; }
+    CHECK(qilin::persist::remove_stale_temporaries(dir.string()) == 1);
+    CHECK(!fs::exists(dir / "captures" / ".qilin-capture-123-4.part") && fs::exists(dir / "captures" / ".qilin-capture-x-4.part"));
+#if !defined(_WIN32)
+    // A save over a symbolic link replaces the file it points at, and the link stays a link.
+    const auto real = dir / "real.ini", link = dir / "link.ini";
+    { std::ofstream(real) << "old"; }
+    fs::create_symlink(real, link);
+    CHECK(qilin::persist::replace(link.string(), std::string_view("new")));
+    CHECK(fs::is_symlink(link) && fs::file_size(real) == 3);
+    { std::ifstream in(real); std::string text; in >> text; CHECK(text == "new"); }
+#endif
+    // The scripted runners' DIP switches: hex or decimal bytes, applied every frame.
+    qilin::tools::Script script;
+    CHECK(script.option("--dsw0", "0x2c") && script.option("--dsw1", "24") && script.error().empty());
+    qilin::sys2::Inputs in;
+    script.apply(0, in);
+    CHECK(in.dsw0 == 0x2c && in.dsw1 == 24);
+    qilin::tools::Script bad;
+    CHECK(bad.option("--dsw1", "0x100") && !bad.error().empty());
+    fs::remove_all(dir);
+}
+
 int main() {
     test_sha1();
     test_identify();
     test_persistence();
+    test_saves_and_dial();
     test_script();
     test_wav_clock();
     test_movies_and_profiles();

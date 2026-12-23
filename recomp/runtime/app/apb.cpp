@@ -517,6 +517,9 @@ int main(int argc, char** argv) {
         std::string history_error;
         if (!persist::keep_eeprom_copy(nv, machine.eeprom(), &history_error)) app::log("apb: %s", history_error.c_str());
     }
+    // The DIP switches from power-on: the game reads some of them as it starts, before the first vblank's inputs.
+    machine.inputs.dsw0 = saved.dsw0;
+    machine.inputs.dsw1 = saved.dsw1;
     movie::Reader replay;
     movie::Writer recording;
     if (!options.replay.empty()) {
@@ -596,7 +599,7 @@ int main(int argc, char** argv) {
     if (sound && !sound->ok()) menu.notify(audio_unavailable());
     if (files_moved) menu.notify("Settings and high scores moved to the qilin/apb folder (Game page)");
     if (loaded_eeprom == persist::Eeprom::Loaded::backup) menu.notify("Recovered high scores and audits from the EEPROM backup");
-    if (loaded_eeprom == persist::Eeprom::Loaded::invalid) menu.notify(eeprom.error());
+    if (loaded_eeprom == persist::Eeprom::Loaded::invalid || loaded_eeprom == persist::Eeprom::Loaded::history) menu.notify(eeprom.error());
     if (restored == persist::Restore::done) menu.notify("The earlier high scores were put back (the ones they replaced are in the Game page's list)");
     if (restored == persist::Restore::failed || (restored == persist::Restore::done && !restore_error.empty())) menu.notify(restore_error);
     if (!options.replay.empty()) menu.notify(replay.interrupted() ? "Replaying validated inputs from an interrupted recording" : "Playing recorded inputs; controller input is ignored");

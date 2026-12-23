@@ -48,7 +48,7 @@ void unlock_folder();
 class Eeprom {
 public:
     using Bytes = std::array<std::uint8_t, 512>;
-    enum class Loaded { fresh, primary, backup, invalid };
+    enum class Loaded { fresh, primary, backup, invalid, history };   // history: both damaged, the newest history copy put back
     explicit Eeprom(std::string path) : path_(std::move(path)) {}
     Loaded load(Bytes& bytes);
     // At most one write attempt per five seconds, and only if changed.

@@ -202,10 +202,24 @@ Publication publish_file(const std::filesystem::path& requested, const std::func
     const int pid = static_cast<int>(getpid());
 #endif
     std::error_code status_error;
-    const auto destination = std::filesystem::absolute(requested, status_error);
+    auto destination = std::filesystem::absolute(requested, status_error);
     if (status_error) {
         if (error) *error = "Cannot resolve output path: " + status_error.message();
         return Publication::failed;
+    }
+    // A save over a symbolic link (apb.ini linked from a dotfiles folder, say) replaces what the link
+    // points at, as an editor saves it: the rename put a plain file in the link's place, and the
+    // linked file stopped changing.
+    if (overwrite) {
+        std::error_code link_error;
+        if (std::filesystem::is_symlink(std::filesystem::symlink_status(destination, link_error))) {
+            const auto target = std::filesystem::weakly_canonical(destination, link_error);
+            if (link_error) {
+                if (error) *error = "Cannot follow the link " + utf8_path(destination) + ": " + link_error.message();
+                return Publication::failed;
+            }
+            destination = target;
+        }
     }
     const auto status = overwrite ? std::filesystem::status(destination, status_error) : std::filesystem::symlink_status(destination, status_error);
     if (!overwrite && !status_error && std::filesystem::exists(status)) return Publication::exists;
@@ -291,6 +305,25 @@ Publication publish_file(const std::filesystem::path& requested, const std::func
 }
 } // namespace
 
+namespace {
+std::vector<std::string> copy_names(const std::string& eeprom_path);
+std::string history_folder(const std::string& eeprom_path);
+std::string join(const std::string& folder, const std::string& name);
+
+// Moves a damaged save aside as <file>.damaged (the one before it replaced): kept for recovery,
+// out of the way of the saves to come. True if it isn't there any more.
+bool set_aside(const std::string& path) {
+    std::error_code ec;
+    const auto file = native_path(path);
+    if (!std::filesystem::exists(std::filesystem::symlink_status(file, ec))) return !ec;
+    const auto aside = native_path(path + ".damaged");
+    std::filesystem::remove(aside, ec);
+    ec.clear();
+    std::filesystem::rename(file, aside, ec);
+    return !ec;
+}
+}  // namespace
+
 Eeprom::Loaded Eeprom::load(Bytes& bytes) {
     error_.clear();
     have_saved_ = repair_ = false;
@@ -306,6 +339,24 @@ Eeprom::Loaded Eeprom::load(Bytes& bytes) {
             ec.clear();
             const bool backup = std::filesystem::exists(native_path(path_ + ".bak"), ec);
             const bool exists = primary || backup || primary_error || static_cast<bool>(ec);
+            // Both damaged, but the history keeps the EEPROM as earlier starts found it: the newest
+            // whole copy comes back, and the damaged files go aside (.damaged), where saving stopped
+            // for good until the player repaired them by hand.
+            if (exists && !primary_error && !ec) {
+                const auto names = copy_names(path_);
+                for (auto name = names.rbegin(); name != names.rend(); ++name) {
+                    Bytes copy{};
+                    if (!read_eeprom(join(history_folder(path_), *name), copy)) continue;
+                    if (!set_aside(path_) || !set_aside(path_ + ".bak")) break;
+                    bytes = copy;
+                    saved_ = copy;
+                    have_saved_ = true;
+                    repair_ = true;
+                    error_ = "The EEPROM and its backup were damaged: the high scores of the last good start were put back "
+                             "(the damaged files are kept as eeprom.bin.damaged)";
+                    return Loaded::history;
+                }
+            }
             writable_ = !exists;
             if (exists) error_ = "EEPROM files are incomplete or unreadable; saves disabled to preserve them. Repair or move them aside, then restart";
             return exists ? Loaded::invalid : Loaded::fresh;
@@ -547,6 +598,17 @@ int remove_stale_temporaries(const std::string& folder) {
         };
         return dot != std::string_view::npos && digits(rest.substr(0, dot)) && digits(rest.substr(dot + 1));
     };
+    // An F9 capture's own staging file (capture.cpp: ".qilin-capture-<tick>-<n>.part" in captures),
+    // megabytes each, was never matched: one cut short by a crash stayed for good.
+    const auto capture_part = [](const std::string& name) {
+        constexpr std::string_view prefix = ".qilin-capture-", suffix = ".part";
+        if (!name.starts_with(prefix) || !name.ends_with(suffix) || name.size() <= prefix.size() + suffix.size()) return false;
+        const auto rest = std::string_view(name).substr(prefix.size(), name.size() - prefix.size() - suffix.size());
+        const auto dash = rest.find('-');
+        return dash != std::string_view::npos && dash > 0 && dash + 1 < rest.size() &&
+               rest.substr(0, dash).find_first_not_of("0123456789") == std::string_view::npos &&
+               rest.substr(dash + 1).find_first_not_of("0123456789") == std::string_view::npos;
+    };
     int removed = 0;
     std::vector<std::filesystem::path> folders{native_path(folder)};
     for (std::size_t i = 0; i < folders.size(); ++i) {
@@ -557,7 +619,8 @@ int remove_stale_temporaries(const std::string& folder) {
             if (type_error) continue;
             if (type == std::filesystem::file_type::directory && i == 0) {
                 folders.push_back(it->path());   // (one level down: captures, the history)
-            } else if (type == std::filesystem::file_type::regular && temporary(utf8_path(it->path().filename()))) {
+            } else if (type == std::filesystem::file_type::regular &&
+                       (temporary(utf8_path(it->path().filename())) || capture_part(utf8_path(it->path().filename())))) {
                 std::error_code removing;
                 if (std::filesystem::remove(it->path(), removing)) ++removed;
             }
