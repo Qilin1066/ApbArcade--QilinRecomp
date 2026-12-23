@@ -665,12 +665,18 @@ void VulkanRenderer::create_swapchain() {
     formats.resize(n);
     // The frame's own format where offered (a straight copy of its values),
     // else the first format a blit can write.
+    // An sRGB format encodes what is written to it again: the frame's colours, already the
+    // display's, came out washed out. Taken only where the surface offers nothing else.
+    const auto srgb = [](VkFormat f) {
+        return f == VK_FORMAT_B8G8R8A8_SRGB || f == VK_FORMAT_R8G8B8A8_SRGB || f == VK_FORMAT_A8B8G8R8_SRGB_PACK32;
+    };
     VkSurfaceFormatKHR chosen{VK_FORMAT_UNDEFINED, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR};
     for (const auto& f : formats) {
         VkFormatProperties props{};
         vkGetPhysicalDeviceFormatProperties(gpu_, f.format, &props);
         if (!(props.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT) || f.colorSpace != VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) continue;
-        if (chosen.format == VK_FORMAT_UNDEFINED || f.format == VK_FORMAT_B8G8R8A8_UNORM || f.format == VK_FORMAT_R8G8B8A8_UNORM) chosen = f;
+        if (chosen.format == VK_FORMAT_UNDEFINED || (srgb(chosen.format) && !srgb(f.format)) ||
+            f.format == VK_FORMAT_B8G8R8A8_UNORM || f.format == VK_FORMAT_R8G8B8A8_UNORM) chosen = f;
         if (f.format == VK_FORMAT_B8G8R8A8_UNORM) break;
     }
     if (chosen.format == VK_FORMAT_UNDEFINED) fatal("finding a window format a blit can write", VK_ERROR_FORMAT_NOT_SUPPORTED);
