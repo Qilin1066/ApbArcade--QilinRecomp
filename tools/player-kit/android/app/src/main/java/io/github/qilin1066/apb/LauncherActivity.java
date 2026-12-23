@@ -22,6 +22,19 @@ import java.io.OutputStream;
 // Import the player's extracted APB ROM set and build APB on the device.
 public final class LauncherActivity extends Activity {
     private static final int IMPORT = 1, EXPORT_LOG = 2;
+    private static final long COPY_LIMIT = 256L << 20;
+    // What a failure says to the player: a full device in plain words, not the system's errno text.
+    static String explain(Exception e) {
+        String text = e.getMessage() != null ? e.getMessage() : e.toString();
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            String m = t.getMessage();
+            if (m != null && (m.contains("ENOSPC") || m.contains("No space left")))
+                return "This device ran out of storage space. Free some space (the build needs a few hundred MB) and try again.";
+        }
+        if (e instanceof DocumentTree.TooLarge)
+            return text + " Choose the folder holding the 36 files of your APB ROM set, not a folder of many games.";
+        return text;
+    }
     private Button play, choose, log;
     private boolean copying, building;
     private TextView status;
@@ -145,7 +158,7 @@ public final class LauncherActivity extends Activity {
                 runOnUiThread(() -> {
                     building = false;
                     update();
-                    message("Could not build the game", e.getMessage());
+                    message("Could not build the game", explain(e));
                 });
             }
         }, "game-build").start();
@@ -158,7 +171,8 @@ public final class LauncherActivity extends Activity {
         new AlertDialog.Builder(this).setTitle(title).setMessage(text).setPositiveButton("OK", null).show();
     }
     private long copyTree(Uri tree, String id, File into, long copied) throws IOException {
-        return DocumentTree.copy(getContentResolver(), tree, id, into, copied, true, 64L << 20,
+        // An APB ROM set is under 2 MB; every revision side by side, well under 64.
+        return DocumentTree.copy(getContentResolver(), tree, id, into, copied, true, 64L << 20, COPY_LIMIT,
             total -> runOnUiThread(() -> status.setText("Preparing your game… " + (total >> 20) + " MB copied")));
     }
     @Override protected void onActivityResult(int request, int result, Intent data) {
@@ -187,7 +201,8 @@ public final class LauncherActivity extends Activity {
                 }
                 runOnUiThread(() -> { copying = false; update(); });
             } catch (Exception e) {
-                runOnUiThread(() -> { copying = false; update(); message("Could not complete the copy", e.toString()); });
+                String title = request == IMPORT ? "Could not copy the ROM folder" : "Could not save the log";
+                runOnUiThread(() -> { copying = false; update(); message(title, explain(e)); });
             }
         }, "disc-copy").start();
     }

@@ -171,6 +171,36 @@ final class DeviceBuild {
         }
     }
 
+    // The "message" of the last JSON answer `qilin identify --json` wrote to the build log, or null.
+    static String lastIdentifyMessage(Context context) {
+        try {
+            return identifyMessage(readText(log(context).toPath()));
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    // The "message" string of the last identify answer in a log's text, unescaped as JSON; null if none.
+    static String identifyMessage(String text) {
+        final String key = "\"message\": \"";
+        int at = text.lastIndexOf(key);
+        if (at < 0) return null;
+        StringBuilder out = new StringBuilder();
+        for (int i = at + key.length(); i < text.length(); ++i) {
+            char c = text.charAt(i);
+            if (c == '"') return out.toString();
+            if (c != '\\' || i + 1 >= text.length()) { out.append(c); continue; }
+            char e = text.charAt(++i);
+            if (e == 'n') out.append('\n');
+            else if (e == 't') out.append('\t');
+            else if (e == 'u' && i + 4 < text.length()) {
+                try { out.append((char) Integer.parseInt(text.substring(i + 1, i + 5), 16)); } catch (NumberFormatException x) { return null; }
+                i += 4;
+            } else out.append(e);
+        }
+        return null;
+    }
+
     static void checkDisc(Context context, File disc) throws IOException, InterruptedException {
         DeviceRecipe.checkDisc(context, work(context), disc);
     }

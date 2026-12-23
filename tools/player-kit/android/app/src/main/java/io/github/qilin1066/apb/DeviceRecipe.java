@@ -14,8 +14,16 @@ final class DeviceRecipe {
     static List<String> compilerFlags() { return List.of(); }
 
     static void checkDisc(Context context, Path work, File roms) throws IOException, InterruptedException {
-        DeviceBuild.run(context, work, "ROM check", List.of(DeviceBuild.tool(context, "qilin_lift").getPath(),
-            "identify", roms.getPath(), "--json"));
+        try {
+            DeviceBuild.run(context, work, "ROM check", List.of(DeviceBuild.tool(context, "qilin_lift").getPath(),
+                "identify", roms.getPath(), "--json"));
+        } catch (IOException e) {
+            // What is wrong with the folder, in identify's words (a file missing, another revision, a
+            // zip still to unpack), where the message was only "ROM check failed (2). See the build log."
+            String reason = DeviceBuild.lastIdentifyMessage(context);
+            if (reason != null && !reason.isEmpty()) throw new IOException(reason, e);
+            throw e;
+        }
     }
 
     static void generate(Context context, File roms, Path kit, Path stage, Path output)
