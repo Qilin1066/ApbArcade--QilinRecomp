@@ -11,6 +11,7 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 ## [Unreleased]
 
+- High scores and audits are written to the disk on a thread of their own while the game plays: the game no longer stops for the two synced writes (10 to 150 ms on a hard disk, up to half a second while a virus scanner holds the file) every five seconds that its EEPROM changes.
 - Game page: the cabinet's DIP switches (coinage, the left and right coin multipliers, bonus coins, attract lights, the most continues, the difficulty, the coins to start and continue), as MAME's apb ports give them, kept in apb.ini as `dsw0`/`dsw1` and set from power-on. They were held at the defaults with no way to change them. `qilin_run`, `qilin_refrun` and `qilin_handoff` take `--dsw0` and `--dsw1`.
 - Controls page: Steer left, Steer right and Gas can be bound to any key, button, hat or axis, so a raw joystick (an arcade stick, a button box) can drive; only gamepads and wheels could steer before.
 - Steering: a mouse, spinner or MOZA base moved more than 127 dial counts in one frame steered the other way (the cabinet's 8-bit counter wrapped); the turn is held at the fastest the counter can show.

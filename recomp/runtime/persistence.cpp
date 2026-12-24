@@ -325,6 +325,8 @@ bool set_aside(const std::string& path) {
 }  // namespace
 
 Eeprom::Loaded Eeprom::load(Bytes& bytes) {
+    wait_written();
+    const std::lock_guard io(io_);   // (error_ too: the writer sets it only under io_)
     error_.clear();
     have_saved_ = repair_ = false;
     writable_ = true;
@@ -374,17 +376,89 @@ bool Eeprom::poll(const Bytes& bytes, std::uint64_t milliseconds) {
 }
 
 bool Eeprom::save(const Bytes& bytes) {
+    wait_written();
+    return write(bytes);
+}
+
+bool Eeprom::write(const Bytes& bytes) {
+    const std::lock_guard io(io_);
     if (!writable_) return false;
     if (have_saved_ && bytes == saved_ && !repair_) return true;
     // Back up only a complete primary. A damaged primary must never
     // overwrite the backup we just recovered from.
     Bytes previous;
-    if (read_eeprom(path_, previous) && !replace(path_ + ".bak", previous, &error_)) return false;
-    if (!replace(path_, bytes, &error_)) return false;
+    std::string why;
+    if (read_eeprom(path_, previous) && !replace(path_ + ".bak", previous, &why)) {
+        set_error(std::move(why));
+        return false;
+    }
+    if (!replace(path_, bytes, &why)) {
+        set_error(std::move(why));
+        return false;
+    }
     saved_ = bytes;
     have_saved_ = true;
     repair_ = false;
     return true;
+}
+
+void Eeprom::set_error(std::string why) {
+    const std::lock_guard hold(error_lock_);
+    error_ = std::move(why);
+}
+
+std::string Eeprom::error() const {
+    const std::lock_guard hold(error_lock_);
+    return error_;
+}
+
+// The game's frame used to make poll's write itself: two files each synced to the disk (and on Windows written
+// through, retried for up to half a second while a scanner holds one), every five seconds while the board's EEPROM
+// changes, which is in play (its audits and high scores). The frame now hands the bytes over and goes on.
+bool Eeprom::poll_in_background(const Bytes& bytes, std::uint64_t milliseconds) {
+    if (milliseconds - last_attempt_ < 5000) return background_ok_.load();
+    last_attempt_ = milliseconds;
+    {
+        const std::lock_guard queue(queue_);
+        if (!thread_.joinable()) thread_ = std::thread([this] { writer(); });
+        pending_ = bytes;   // (newer bytes replace ones not yet taken: only the latest state matters)
+    }
+    wake_.notify_one();
+    return background_ok_.load();
+}
+
+void Eeprom::writer() {
+    for (;;) {
+        Bytes bytes;
+        {
+            std::unique_lock queue(queue_);
+            wake_.wait(queue, [this] { return pending_.has_value() || stop_; });
+            if (!pending_) return;   // stopping, with nothing left to write
+            bytes = *pending_;
+            pending_.reset();
+            busy_ = true;
+        }
+        background_ok_.store(write(bytes));
+        {
+            const std::lock_guard queue(queue_);
+            busy_ = false;
+        }
+        idle_.notify_all();
+    }
+}
+
+void Eeprom::wait_written() {
+    std::unique_lock queue(queue_);
+    idle_.wait(queue, [this] { return !pending_ && !busy_; });
+}
+
+Eeprom::~Eeprom() {
+    {
+        const std::lock_guard queue(queue_);
+        stop_ = true;
+    }
+    wake_.notify_one();
+    if (thread_.joinable()) thread_.join();
 }
 
 // ---- The EEPROM's history ----------------------------------------------------

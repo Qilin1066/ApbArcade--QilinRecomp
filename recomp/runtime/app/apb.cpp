@@ -763,7 +763,7 @@ int main(int argc, char** argv) {
     scheduler.on_frame = [&](std::uint64_t frame) {
         profile::FrameMark frame_profile(profiler.get(), frame);
         events();
-        if (options.replay.empty() && !eeprom.poll(machine.eeprom(), SDL_GetTicks())) report_save_failure();
+        if (options.replay.empty() && !eeprom.poll_in_background(machine.eeprom(), SDL_GetTicks())) report_save_failure();
         if (quit) throw game::Stop{game::Stop::frames, "closed"};
         if (audio && machine.sound_sink) {
             profile::Scope measured(profiler.get(), profile::Stage::audio_submit);

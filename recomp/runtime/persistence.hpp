@@ -1,11 +1,16 @@
 #pragma once
 #include <array>
+#include <atomic>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdint>
 #include <functional>
+#include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -50,18 +55,40 @@ public:
     using Bytes = std::array<std::uint8_t, 512>;
     enum class Loaded { fresh, primary, backup, invalid, history };   // history: both damaged, the newest history copy put back
     explicit Eeprom(std::string path) : path_(std::move(path)) {}
+    Eeprom(const Eeprom&) = delete;
+    Eeprom& operator=(const Eeprom&) = delete;
+    ~Eeprom();   // a write handed to the background is finished first
     Loaded load(Bytes& bytes);
     // At most one write attempt per five seconds, and only if changed.
     bool poll(const Bytes& bytes, std::uint64_t milliseconds);
-    bool save(const Bytes& bytes);
-    [[nodiscard]] const std::string& error() const { return error_; }
+    // poll for the game's frame: the write (a backup and the save, each synced to the disk, 10 to 150 ms on a hard
+    // disk) is made on a thread of its own, so the frame doesn't wait for it. False once a write handed over has
+    // failed (error() says why), until one succeeds.
+    bool poll_in_background(const Bytes& bytes, std::uint64_t milliseconds);
+    // Waits for a write handed to the background (save and the destructor do).
+    void wait_written();
+    bool save(const Bytes& bytes);   // at once (after any background write, so the newest bytes are the last written)
+    [[nodiscard]] std::string error() const;
 private:
-    std::string path_, error_;
+    bool write(const Bytes& bytes);   // under io_
+    void set_error(std::string why);
+    void writer();
+
+    std::string path_, error_;   // error_ under error_lock_ once the writer has started
+    mutable std::mutex error_lock_;
+    std::mutex io_;              // a write's files and the state below
     Bytes saved_{};
     bool have_saved_ = false;
     bool repair_ = false;
     bool writable_ = true;
     std::uint64_t last_attempt_ = 0;
+    // The background writer (poll_in_background): the newest bytes asked for, under queue_.
+    std::mutex queue_;
+    std::condition_variable wake_, idle_;
+    std::optional<Bytes> pending_;
+    bool busy_ = false, stop_ = false;
+    std::atomic<bool> background_ok_{true};
+    std::thread thread_;
 };
 
 // The EEPROM's history: its five latest earlier states, in the folder

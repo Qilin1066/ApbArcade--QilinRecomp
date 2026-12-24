@@ -1481,6 +1481,34 @@ void test_persistence() {
     Eeprom unchanged(path);
     CHECK(unchanged.load(loaded) == Eeprom::Loaded::primary && loaded == next);
     fs::remove(path + ".bak");
+    // The frame's poll hands its write to a thread: written once waited for, at most once in five seconds, a save
+    // after it the last word, and a failed write said by the next poll (with its reason).
+    {
+        const auto background = (dir / "background.bin").string();
+        Eeprom::Bytes first{}, second{}, got{};
+        first.fill(0x11); second.fill(0x22);
+        Eeprom writer(background);
+        CHECK(writer.load(got) == Eeprom::Loaded::fresh);
+        CHECK(writer.poll_in_background(first, 5000));
+        writer.wait_written();
+        CHECK(Eeprom(background).load(got) == Eeprom::Loaded::primary && got == first);
+        CHECK(writer.poll_in_background(second, 9999));
+        writer.wait_written();
+        CHECK(Eeprom(background).load(got) == Eeprom::Loaded::primary && got == first);
+        CHECK(writer.poll_in_background(second, 10000));
+        CHECK(writer.save(first));
+        CHECK(Eeprom(background).load(got) == Eeprom::Loaded::primary && got == first);
+        fs::remove(background + ".bak");
+        fs::create_directory(background + ".bak");
+        CHECK(writer.poll_in_background(second, 15000));
+        writer.wait_written();
+        CHECK(!writer.poll_in_background(second, 15001) && !writer.error().empty());
+        CHECK(Eeprom(background).load(got) == Eeprom::Loaded::primary && got == first);
+        fs::remove(background + ".bak");
+        (void)writer.poll_in_background(second, 20001);   // (the failed write's answer, or this one's if it was quick)
+        writer.wait_written();
+        CHECK(writer.poll_in_background(second, 20002) && Eeprom(background).load(got) == Eeprom::Loaded::primary && got == second);
+    }
     // Rename failure: do not damage the destination and remove the temp.
     const auto blocked = dir / "directory";
     fs::create_directory(blocked);
