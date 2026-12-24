@@ -103,6 +103,8 @@ struct DisplaySettings {
     bool variable_refresh = false;  // a G-Sync/FreeSync display: each frame presented as the game makes it, at its exact 60.1 Hz
     int window_width = 0;       // the window's size when last closed (not full screen), in the display's units;
     int window_height = 0;      // 0: the largest whole multiple of the picture that fits
+    std::optional<std::pair<int, int>> window_place{};   // its top left corner then; none: centred on its display
+    bool window_maximized = false;
 };
 
 // The sound (the menu's Game page).
@@ -150,10 +152,13 @@ struct Settings : ControlSettings {
     SoundSettings sound;
     std::string rom_dir;               // where the ROMs were last found (apb with no folder given uses it)
     bool pause_unfocused = true;       // the game pauses while another window is in front (off: it goes on, its controls resting)
+    bool pause_asleep = false;         // the menu opens over the paused game after the computer slept
+    bool pause_controller_lost = false;   // and when a controller that was playing is disconnected
     std::uint8_t dsw0 = 0x00, dsw1 = 0x00;   // the cabinet's DIP switches (dip_settings); 0: MAME's defaults
     // load found the file there but couldn't read it: save leaves it alone
     // (returns false), so this run's defaults never replace the player's settings.
     bool keep_file = false;
+    bool first_start = false;          // load found no file: a new player (the menu's hint shows)
     // The file's settings this version doesn't read (a newer version's), as name and value:
     // written back after its own, so they aren't lost.
     std::vector<std::pair<std::string, std::string>> other_lines;
@@ -161,7 +166,15 @@ struct Settings : ControlSettings {
     bool load(const std::string& path);
     bool save(const std::string& path) const;
     [[nodiscard]] std::string text() const;   // the file's contents, as save writes them (F9's capture has them too)
+    // The lines of the file that aren't the defaults', for the log and a report: no folder and no
+    // device's name or GUID in them, only that one is set. "none" when there are none.
+    [[nodiscard]] std::string changed_from_defaults(std::string_view between = ", ") const;
 };
+
+// Writes the settings' text to their file: not when it holds just that already (a synced folder sent
+// it anew each time the menu closed), and one changed by someone else since it was last read or
+// written here (edited with the game open) is kept beside it as <file>.edited. Any thread's.
+bool save_settings_text(const std::string& path, const std::string& text, std::string* error = nullptr);
 
 class Input {
 public:
@@ -199,6 +212,11 @@ public:
     };
     [[nodiscard]] const std::vector<Device>& devices() const noexcept { return devices_; }
     [[nodiscard]] static const char* type_name(SDL_JoystickType type);
+    // Whether a control of this device was used since play last began or went on.
+    [[nodiscard]] bool was_playing(SDL_JoystickID id) const;
+    // Linux: controllers that are connected and that this account may not read, by name (SDL never
+    // mentions them). Looked for again at most every three seconds.
+    const std::vector<std::string>& refused_pads();
 
     // A binding's current reading: an axis -1..1, a button or key 0 or 1.
     [[nodiscard]] double read(const Binding& b) const;
@@ -258,6 +276,18 @@ private:
     bool held_from_menu_ = false;   // play resumed: take note of what is held
     unsigned held_mask_ = 0;        // buttons held since play resumed, ignored until released
     unsigned bound_held_ = 0;       // the bound buttons down last frame (an axis's hysteresis), bit per Button
+    // Presses since the last frame's look (apply): one let go again before it, within a frame, went
+    // unseen, as the look asks what is down now. Only while playing.
+    std::vector<int> quick_keys_;
+    std::vector<std::pair<SDL_JoystickID, int>> quick_pad_;       // SDL_GamepadButton
+    std::vector<std::pair<SDL_JoystickID, int>> quick_buttons_;   // a joystick's raw button
+    struct QuickHat { SDL_JoystickID id; int hat, value; };
+    std::vector<QuickHat> quick_hats_;
+    void clear_quick() { quick_keys_.clear(), quick_pad_.clear(), quick_buttons_.clear(), quick_hats_.clear(); }
+    std::vector<SDL_JoystickID> played_;   // was_playing
+    void note_played(SDL_JoystickID id);
+    std::vector<std::string> refused_;
+    [[maybe_unused]] Uint64 refused_at_ = 0;   // (Linux only)
     double mouse_dx_ = 0, mouse_carry_ = 0;
     int pedal_ = 0;   // the keys' and trigger's pedal, 0..0x3f, moved 8 a frame
 

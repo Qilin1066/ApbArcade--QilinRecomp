@@ -82,6 +82,8 @@ write_game_txt() {
         printf 'build=%s\nproduct=%s\ndisc_version=\nrelease=%s\n' "$BUILD_TITLE" "$PRODUCT" "$RELEASE"
         printf 'package=%s\nrepo=%s\nrelease_tag_prefix=v\nrelease_asset_prefix=%s-\n' "$PACKAGE" "$REPO" "$PACKAGE"
         printf 'input=folder\ninput_noun=ROM set\n'
+        # A clone set takes the files it lacks from the parent set's folder, apb, beside or around it.
+        printf 'input_parent=apb\n'
         printf "input_hint=Choose your extracted APB ROM set. For an alternate set, select its folder beside or inside the extracted apb folder.\n"
         printf 'identify={qilin} identify {input} --json\n'
         printf 'step.1={qilin} lift {input} --out {gen}\n'
@@ -95,7 +97,7 @@ write_game_txt() {
 
 # Copies the licences of what every download holds into <dir>, by component:
 #   copy_licences <dir> <build dir> [crlf]
-# this project's (GPL-3.0); SDL3 (zlib), fetched by the build; and everything
+# this project's (LICENSE); SDL3 (zlib), fetched by the build; and everything
 # vendored in third_party/, each with its own licence files: Dear ImGui and
 # volk (MIT), the Vulkan headers (Apache-2.0 or MIT), ymfm and MAME's
 # TMS5220 (BSD-3-Clause), which the game links, and MAME's 6502 and T-11

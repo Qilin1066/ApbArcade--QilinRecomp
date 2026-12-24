@@ -66,12 +66,27 @@ if [ ! -d "$roms" ]; then
     exit 1
 fi
 
+# How many files to compile at once: one for each processor, and no more than
+# the memory holds at a gigabyte each. (`cmake --build --parallel` alone has
+# make start all the files at once.)
+jobs=${CMAKE_BUILD_PARALLEL_LEVEL:-}
+if [ -z "$jobs" ]; then
+    jobs=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)
+    if [ -r /proc/meminfo ]; then
+        room=$(awk '/^MemAvailable:/ { print int($2 / 1048576) }' /proc/meminfo)
+    else
+        room=$(sysctl -n hw.memsize 2>/dev/null | awk '{ print int($1 / 1073741824) - 2 }')
+    fi
+    if [ -n "$room" ] && [ "$room" -lt "$jobs" ]; then jobs=$room; fi
+    [ "$jobs" -ge 1 ] || jobs=1
+fi
+
 step() { printf '\n== %s\n' "$1"; }
 build="$root/build-apb"
 step "Configuring"
 cmake -S "$root" -B "$build" -DCMAKE_BUILD_TYPE=Release
 step "Building the recompiler"
-cmake --build "$build" --target qilin --parallel
+cmake --build "$build" --target qilin --parallel "$jobs"
 step "Checking the ROMs"
 if ! "$build/qilin" verify "$roms"; then
     echo "$roms isn't a complete APB ROM set. For a split set, keep the extracted apb folder beside it." >&2
@@ -85,7 +100,7 @@ step "Lifting the sound CPU (6502)"
 step "Configuring with the lifted code"
 cmake -S "$root" -B "$build" -DQILIN_GEN_DIR="$root/gen" -DQILIN_SOUND_GEN_DIR="$root/gen-sound"
 step "Building apb (the first time takes a while)"
-cmake --build "$build" --target apb --parallel
+cmake --build "$build" --target apb --parallel "$jobs"
 
 printf '\nBuilt: %s\nRun it with: "%s"   (it remembers the ROM folder)\n' "$build/apb" "$build/apb"
 if [ "$run" = 1 ]; then exec "$build/apb" "$roms"; fi

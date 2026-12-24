@@ -32,7 +32,7 @@ struct Config {
     uint32_t width = 512, height = 384;  // the frame buffers' size in pixels: System 2's visible area
     uint32_t back_buffers = 1;           // with the front buffer, one more image
     int gpu = -1;                        // index among the Vulkan devices; -1 picks the best one
-    std::string gpu_name;                // or the device with this name, if it's there (else the best one)
+    std::string gpu_name;                // or the device with this name (of two alike, the second is "<name> (2)"), if it's there (else the best one)
     bool validation = false;             // Vulkan validation layers, if installed (also QILIN_VK_VALIDATION=1)
 
     // A window to present to (optional). The windowing library gives the
@@ -91,11 +91,21 @@ struct Image {  // 8-bit RGBA, rows top to bottom
 };
 
 // A Vulkan failure the renderer can't go on from (the device lost: a driver
-// reset, a GPU removed; or the window's surface lost five times in a row: once,
-// the renderer asks Config::create_surface for a new one) ends the program. The
+// reset, a GPU removed; one that hasn't finished a frame in half a minute; or the
+// window's surface lost, and Config::create_surface asked for a new one in vain,
+// for half a minute) ends the program. The
 // handler, if set, runs first, on the thread that was presenting: to save what
 // must be kept and tell the player why.
 void set_fatal_handler(std::function<void(const std::string& message)> handler);
+
+// The renderer's lines for the log (the devices, layers, a lost surface): to this, if set, else to stderr.
+void set_log_handler(std::function<void(const std::string& line)> handler);
+
+// Other programs' Vulkan overlays and recorders (Steam's, OBS's, RivaTuner's), which load into every
+// Vulkan program: whether a layer's name is one's, and keeping them out of this program (before
+// Renderer::create, while no other thread runs: it sets environment variables the Vulkan loader reads).
+bool overlay_layer(const std::string& name);
+void leave_out_overlays();
 
 class Renderer {
 public:
@@ -136,6 +146,11 @@ public:
     virtual bool present_again() = 0;
     // Whether the device can scale smoothly (sharp bilinear, in a shader: always).
     virtual bool smooth_supported() const = 0;
+    // The device's name as devices() lists it ("<name> (2)" for the second of two alike), its
+    // driver's name and version, and the devices that can't be used, each with why ("" if none).
+    virtual const std::string& device_label() const = 0;
+    virtual const std::string& driver() const = 0;
+    virtual const std::string& refused_devices() const = 0;
     // The names of the Vulkan devices that can run the renderer, best first.
     virtual const std::vector<std::string>& devices() const = 0;
     virtual uint64_t frames_presented() const = 0;

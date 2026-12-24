@@ -17,6 +17,9 @@ namespace qilin::sys2 {
 class AudioWorker final : public Machine::SoundSink {
 public:
     using Output = std::function<bool(std::span<const std::int16_t>)>;
+    // With no thread to be had from the system, submit mixes on the caller's (the game went down
+    // with an exception nobody caught). refuse_thread: as if there were none (tests).
+    static inline std::atomic<bool> refuse_thread{false};
     explicit AudioWorker(Output output, profile::Profiler* profiler = nullptr);
     ~AudioWorker() override;
     bool submit(std::int64_t sound_time);
@@ -34,6 +37,9 @@ private:
     struct Batch { std::vector<Event> events; std::int64_t until; };
     void record(Kind kind, int a, int b, std::int64_t time);
     void run();
+    void mix(const Batch& batch);
+    void publish();
+    void failed(const char* why);   // under no lock
     Audio audio_;
     Output output_;
     std::vector<Event> pending_;
@@ -43,6 +49,8 @@ private:
     std::vector<std::vector<Event>> reusable_;
     std::atomic<bool> failed_{false};
     bool closing_ = false, busy_ = false;
+    bool inline_ = false;           // no worker: mixed by submit
+    std::int64_t last_until_ = 0;   // the mixer's thread's
     std::string error_;
     profile::Profiler* profiler_ = nullptr;
     std::thread worker_;

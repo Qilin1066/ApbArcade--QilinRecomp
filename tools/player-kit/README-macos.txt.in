@@ -88,10 +88,17 @@ direct-drive (free-turning) wheel, a mouse or a spinner; see the Controls
 page.
 F9 (fn+F9): captures the next pictures for a bug report, with the log and
 the settings, in one file in captures (in the folder below). Send it.
+F12 (fn+F12): saves a screenshot in screenshots (in the same folder).
 
 Settings and high scores are kept in ~/Library/Application
 Support/qilin/@GAME@, with the ROM folder you chose, the build (work) and
 its cache of compiled files (build-cache). The game's log is there too:
+
+The big files can go to another folder or drive: More, Room on the disk,
+"Keep them in another folder..." (another drive's, say).
+That moves build-cache, now and from then on, into a
+"QilinRecomp files" folder there, copied and checked before the old ones go.
+Your saves and settings stay where they are. So does the built game (work).
 @GAME@.log, and @GAME@.old.log the run before.
 
 Checking a wheel and performance: once the game is built, start it in

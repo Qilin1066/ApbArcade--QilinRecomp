@@ -57,8 +57,10 @@
 #include "gfx.hpp"
 #include "input.hpp"
 #include "text.hpp"
+#include "host_quit.hpp"
 #include "menu.hpp"
 #include "persistence.hpp"
+#include "sleep_watch.hpp"
 #include "identify.hpp"
 #include "input_movie.hpp"
 #include "romset.hpp"
@@ -81,10 +83,12 @@
 #include <atomic>
 #include <charconv>
 #include <cmath>
+#include <csignal>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <mutex>
 #include <optional>
 #include <sstream>
 #include <filesystem>
@@ -147,7 +151,52 @@ bool parse(int argc, char** argv, Options& o) {
     return true;
 }
 
-[[noreturn]] void fail(const std::string& message) {
+// A start that hasn't shown the game's first picture yet leaves this file in the data folder. The
+// start after one that never did leaves other programs' Vulkan overlays out of the game (as
+// QILIN_VULKAN_LAYERS=off always does; =on: never): one that misbehaves can end the game or keep
+// its window black with nothing said. Taken away at the first picture, and by an end that had
+// nothing to do with graphics.
+std::filesystem::path starting_file;   // empty: none is there
+void start_over() {
+    if (starting_file.empty()) return;
+    std::error_code ec;
+    std::filesystem::remove(starting_file, ec);
+    starting_file.clear();
+}
+void mark_start(const std::filesystem::path& folder) {
+    const char* asked = SDL_getenv("QILIN_VULKAN_LAYERS");
+    const std::string_view word = asked ? asked : "";
+    const auto file = folder / "apb.starting";
+    std::error_code ec;
+    if (word == "off") {
+        gfx::leave_out_overlays();
+        app::log("apb: other programs' Vulkan overlays are left out (QILIN_VULKAN_LAYERS=off)");
+    } else if (word != "on" && std::filesystem::exists(file, ec)) {
+        gfx::leave_out_overlays();
+        app::log("apb: the last start didn't get as far as the first picture: other programs' Vulkan overlays are left out this time");
+    }
+    std::string error;
+    if (persist::replace(qilin::utf8_path(file), "APB started and hasn't shown its first picture yet (or it never did: then the next start leaves other "
+                                                 "programs' Vulkan overlays out of the game). The game deletes this file at its first picture.\n", &error))
+        starting_file = file;
+}
+
+// The community's gamecontrollerdb.txt, in the data folder or beside the program: layouts for
+// controllers SDL doesn't know. Before the controllers are opened.
+void add_controller_layouts(const std::string& folder) {
+    std::vector<std::string> places{folder};
+    if (const char* base = SDL_GetBasePath()) places.emplace_back(base);
+    for (const std::string& place : places) {
+        const std::string file = place + "gamecontrollerdb.txt";
+        if (place.empty() || !SDL_GetPathInfo(file.c_str(), nullptr)) continue;
+        const int count = SDL_AddGamepadMappingsFromFile(file.c_str());
+        if (count < 0) app::log("apb: %s can't be read (SDL: %s)", file.c_str(), SDL_GetError());
+        else app::log("apb: %s: %d controller layouts for this system", file.c_str(), count);
+    }
+}
+
+[[noreturn]] void fail(const std::string& message, bool graphics = false) {
+    if (!graphics) start_over();   // (the next start is as usual)
     app::log("%s\napb: %s", app::build_line(), message.c_str());
     const std::string text = message + "\n\n" + app::build_line();   // (a report pasted on its own says which build)
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "APB", text.c_str(), nullptr);
@@ -319,6 +368,11 @@ int main(int argc, char** argv) {
 #endif
     const CommandLine command_line(argc, argv);
     argc = command_line.count(); argv = command_line.values();
+#if !defined(_WIN32) && !defined(QILIN_IOS)
+    // A log or a sound server's connection whose other end is gone (the launcher closed) is an
+    // error to its writer, not the end of the game.
+    std::signal(SIGPIPE, SIG_IGN);
+#endif
     app::report_crashes();   // a fault or an uncaught exception says what it was (crash.hpp)
     Options options;
     const bool parsed = parse(argc, argv, options);
@@ -351,6 +405,8 @@ int main(int argc, char** argv) {
     if (const int stale = persist::remove_stale_temporaries(data_folder()))
         app::log("apb: removed %d unfinished save file%s left by an earlier run", stale, stale == 1 ? "" : "s");
 #endif
+    app::watch_host_quit();   // Ctrl+C, the console or the session closing: ended as at the window's close
+    gfx::set_log_handler([](const std::string& line) { app::log("%s", line.c_str()); });
     run_above_background();
     if (!parsed) {
         if (!options.bad.empty()) app::log("apb: %s", options.bad.c_str());
@@ -372,6 +428,10 @@ int main(int argc, char** argv) {
     if (!saved.load(settings_path) && saved.keep_file)
         app::log("apb: can't read the settings in %s: the defaults are used, and the file is left as it is "
                  "(changes made in the menu last until APB closes)", settings_path.c_str());
+    // What a report needs of the run, without its having to ask (no folder's or device's name).
+    app::log("apb: %s, %d threads, %d MB of memory", SDL_GetPlatform(), SDL_GetNumLogicalCPUCores(), SDL_GetSystemRAM());
+    app::log("apb: settings changed from the defaults: %s", saved.changed_from_defaults().c_str());
+    add_controller_layouts(data_folder());
 
     // The ROMs: the folder given, else the one used last time, else ask (and
     // ask again while the folder chosen doesn't hold a verified set).
@@ -409,6 +469,7 @@ int main(int argc, char** argv) {
         if (!saved.save(settings_path)) app::log("apb: couldn't write the settings to %s", settings_path.c_str());
     }
 
+    mark_start(qilin::native_path(data_folder()));   // (before anything of Vulkan is loaded)
     // The window: the cabinet's monitor turned upright, scaled by a whole
     // number, on the display it was last on; or full screen there.
     constexpr int width = sys2::Frame::height, height = sys2::Frame::width;   // 384 x 512 after ROT270
@@ -443,11 +504,25 @@ int main(int argc, char** argv) {
     if (!window) fail(std::string("can't open a window: ") + SDL_GetError());
     // No smaller than half the picture: the settings menu stays usable.
     SDL_SetWindowMinimumSize(window, width / 2, height / 2);
-    SDL_SetWindowPosition(window, static_cast<int>(SDL_WINDOWPOS_CENTERED_DISPLAY(display)), static_cast<int>(SDL_WINDOWPOS_CENTERED_DISPLAY(display)));
+    // Where it was last left, if a display still shows that corner (and its title bar) and the
+    // window's middle, and it is the display chosen; else centred there.
+    bool placed = false;
+    if (const auto& place = saved.display.window_place; options.scale <= 0 && place) {
+        const SDL_Point corner{place->first, place->second};
+        const SDL_Point middle{place->first + window_width / 2, place->second + window_height / 2};
+        const SDL_DisplayID at = SDL_GetDisplayForPoint(&corner);
+        SDL_Rect room{}, whole{};
+        placed = at != 0 && at == SDL_GetDisplayForPoint(&middle) && (saved.display.monitor.empty() || at == display) &&
+                 SDL_GetDisplayBounds(at, &whole) && SDL_PointInRect(&corner, &whole) && SDL_PointInRect(&middle, &whole) &&
+                 SDL_GetDisplayUsableBounds(at, &room) && corner.y >= room.y;
+    }
+    if (placed) SDL_SetWindowPosition(window, saved.display.window_place->first, saved.display.window_place->second);
+    else SDL_SetWindowPosition(window, static_cast<int>(SDL_WINDOWPOS_CENTERED_DISPLAY(display)), static_cast<int>(SDL_WINDOWPOS_CENTERED_DISPLAY(display)));
     if (saved.display.fullscreen && !SDL_SetWindowFullscreen(window, true)) {
         app::log("apb: full screen: %s", SDL_GetError());
         saved.display.fullscreen = false;   // (as the window is: the menu's box and the next start say so)
     }
+    if (saved.display.window_maximized && !saved.display.fullscreen && options.scale <= 0) SDL_MaximizeWindow(window);
     SDL_ShowWindow(window);
     SDL_SyncWindow(window);
     // Started minimised (a shortcut set to Run: Minimized): the renderer and the menu need a window with a size.
@@ -491,7 +566,7 @@ int main(int argc, char** argv) {
     config.window_height = static_cast<std::uint32_t>(ph);
     std::string error;
     auto renderer = gfx::Renderer::create(config, &error);
-    if (!renderer) fail(error);
+    if (!renderer) fail(error, true);
 
     auto profiler = options.profile.empty() ? nullptr : std::make_unique<profile::Profiler>();
 
@@ -573,7 +648,7 @@ int main(int argc, char** argv) {
     app::Menu& menu = *menu_owner;
     menu.no_vsync = !options.vsync;
     if (options.replay.empty()) menu.eeprom_path = nv;
-    if (!menu.ok()) fail("the settings menu couldn't start on this window's Vulkan device");
+    if (!menu.ok()) fail("the settings menu couldn't start on this window's Vulkan device", true);
     // F9's pictures: the frame as it was given to the renderer, upright as
     // shown (before the window's scaling and effect), B, G, R, A to RGBA.
     menu.set_frame_source([&](std::vector<std::uint8_t>& rgba, std::uint32_t& w, std::uint32_t& h) {
@@ -594,6 +669,8 @@ int main(int argc, char** argv) {
     if (input.devices().empty()) menu.notify("Connect a controller to play (a keyboard works too)");
 #else
     if (input.devices().empty()) menu.notify("No controller found yet (the keyboard works)");
+    for (const std::string& name : input.refused_pads())
+        menu.notify(name + " is connected, but this account may not read it: the steam-devices package has the rules that allow it");
 #endif
     // (The reason can already be cleared again by a device opening on the
     // worker as the notice is made: then none.)
@@ -665,6 +742,7 @@ int main(int argc, char** argv) {
     // on the game's thread, and it can take a good part of a frame or more, so after a second, then twice
     // as long after each failure, to a minute; it was every second for the whole run.
     Uint64 audio_retry_at = 0, audio_retry_ms = 1000;
+    app::SleepWatch sleep_watch;
     auto audio_state = sound ? sound->state() : app::AudioOutput::State::unavailable;
     // The window's events, a frame at a time: the controls', the menu's, apb's own.
     auto events = [&] {
@@ -672,12 +750,15 @@ int main(int argc, char** argv) {
         while (SDL_PollEvent(&e)) {
             // Controllers coming and going, shown in the window for a few seconds.
             std::string leaving;
+            bool was_playing = false;
             if (e.type == SDL_EVENT_JOYSTICK_REMOVED)
                 for (const auto& d : input.devices())
-                    if (d.id == e.jdevice.which) leaving = d.name;
+                    if (d.id == e.jdevice.which) leaving = d.name, was_playing = input.was_playing(d.id);
             input.handle(e);
             menu.handle(e);
             if (!leaving.empty()) menu.notify("Controller disconnected: " + leaving);
+            if (was_playing && input.settings.pause_controller_lost && options.replay.empty())
+                menu.pause_for("Paused: a controller was disconnected.");
             if (e.type == SDL_EVENT_JOYSTICK_ADDED) {
                 bool opened = false;
                 for (const auto& d : input.devices())
@@ -695,8 +776,8 @@ int main(int argc, char** argv) {
             case SDL_EVENT_AUDIO_DEVICE_ADDED:
             case SDL_EVENT_AUDIO_DEVICE_REMOVED: {
                 // (Added: also the chosen device back, while the default stands in for it.)
-                const char* added = e.type == SDL_EVENT_AUDIO_DEVICE_ADDED ? SDL_GetAudioDeviceName(e.adevice.which) : nullptr;
-                const bool chosen_back = added && sound && sound->standing_in() && input.settings.sound.device == added;
+                const bool chosen_back = e.type == SDL_EVENT_AUDIO_DEVICE_ADDED && !e.adevice.recording && sound && sound->standing_in() &&
+                                         app::AudioOutput::find_device(input.settings.sound.device) == e.adevice.which;
                 if (sound && !e.adevice.recording && (e.type == SDL_EVENT_AUDIO_DEVICE_REMOVED || !sound->ok() || chosen_back))
                     sound->request_reopen();
                 break;
@@ -749,7 +830,9 @@ int main(int argc, char** argv) {
             sound->set_device(input.settings.sound.device);   // and its device (reopened with the next sound)
             if (SDL_GetTicks() >= audio_retry_at && !(SDL_WasInit(SDL_INIT_AUDIO) & SDL_INIT_AUDIO)) {
                 if (audio) audio->drain();
-                if (SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+                // (Not while a device is being opened aside; then a second later.)
+                const std::unique_lock opening(app::AudioOutput::subsystem_mutex(), std::try_to_lock);
+                if (opening && SDL_InitSubSystem(SDL_INIT_AUDIO)) {
                     sound->request_reopen();
                     audio_retry_ms = 1000;
                 } else {
@@ -765,7 +848,13 @@ int main(int argc, char** argv) {
                 audio_state = state;
             }
         }
+        if (sleep_watch.slept(app::asleep_ms()) && input.settings.pause_asleep && options.replay.empty())
+            menu.pause_for("Paused: the computer slept.");
         if (menu.quit_requested()) quit = true;
+        if (!quit && app::host_quit_asked()) {
+            app::log("apb: the system asks the game to end: the high scores and settings are saved");
+            quit = true;
+        }
     };
     // The controls change at vblank, live or replayed, and are recorded
     // there: a replay then gives every event of the frame (the ADC's
@@ -831,7 +920,7 @@ int main(int argc, char** argv) {
 #endif
                 renderer->write_back_buffer(pixels.data());
                 menu.frame(away());
-                renderer->present();
+                if (renderer->present()) start_over();
             }
             if (away()) SDL_Delay(50);
             else if (!renderer->config().lock_to_display || !renderer->config().vsync) SDL_Delay(16);   // only a locked FIFO waits by itself
@@ -867,7 +956,7 @@ int main(int argc, char** argv) {
                 for (int i = 1; i < repeats; ++i)
                     if (renderer->present_again() && !presented_at) presented_at = SDL_GetTicksNS();
             }
-            if (presented_at) menu.frame_shown(presented_at);
+            if (presented_at) start_over(), menu.frame_shown(presented_at);
             const auto now = SDL_GetTicksNS();
             start = now;   // so the clock takes over smoothly if the lock ends
             paced_from = frame + 1;
@@ -915,11 +1004,12 @@ int main(int argc, char** argv) {
             profile::Scope measured(profiler.get(), profile::Stage::present);
             shown = renderer->present();
         }
-        if (shown) menu.frame_shown(SDL_GetTicksNS());
+        if (shown) start_over(), menu.frame_shown(SDL_GetTicksNS());
     };
     const auto limit = options.frames ? options.frames : ~0ull;
     const auto frames_to_run = options.replay.empty() ? limit : std::min<std::uint64_t>(limit, replay.duration());
     auto stop = scheduler.run(frames_to_run);
+    if (quit) start_over();   // (closed before a picture, minimised say: nothing was wrong)
     // The watchdog ran out (the game stuck): the board resets, as the
     // cabinet's does, and the game starts again; the EEPROM is kept.
     while (stop.reason == game::Stop::watchdog && !quit) {
@@ -949,7 +1039,7 @@ int main(int argc, char** argv) {
     int final_width = 0, final_height = 0;
     SDL_GetWindowSizeInPixels(window, &final_width, &final_height);
     const auto& actual = renderer->config();
-    context << "GPU: " << renderer->device_name() << "\nPlatform: " << SDL_GetPlatform()
+    context << "GPU: " << renderer->device_name() << "\nGPU driver: " << renderer->driver() << "\nPlatform: " << SDL_GetPlatform()
             << "\nLogical CPUs / RAM MiB: " << SDL_GetNumLogicalCPUCores() << " / " << SDL_GetSystemRAM()
             << "\nDisplay: " << (monitor ? monitor : "unknown") << "\nRefresh Hz: " << (mode ? mode->refresh_rate : 0)
             << "\nWindow pixels: " << final_width << 'x' << final_height
@@ -983,6 +1073,14 @@ int main(int argc, char** argv) {
             input.settings.display.window_width = window_w;
             input.settings.display.window_height = window_h;
         }
+        // Its place too. (Wayland doesn't tell programs where their windows are.)
+        const char* driver = SDL_GetCurrentVideoDriver();
+        int window_x = 0, window_y = 0;
+        if (!(driver && std::string_view(driver) == "wayland") && SDL_GetWindowPosition(window, &window_x, &window_y))
+            input.settings.display.window_place = {window_x, window_y};
+        input.settings.display.window_maximized = false;
+    } else if (!(SDL_GetWindowFlags(window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MINIMIZED))) {
+        input.settings.display.window_maximized = true;   // (the size and place kept are the window's from before)
     }
 #endif
     if (!input.settings.save(settings_path)) app::log("apb: couldn't write the settings to %s", settings_path.c_str());

@@ -21,7 +21,7 @@ import java.io.OutputStream;
 
 // Import the player's extracted APB ROM set and build APB on the device.
 public final class LauncherActivity extends Activity {
-    private static final int IMPORT = 1, EXPORT_LOG = 2;
+    private static final int IMPORT = 1, EXPORT_LOG = 2, BACK_UP = 3, RESTORE = 4, NOTIFY = 5;
     private static final long COPY_LIMIT = 256L << 20;
     // What a failure says to the player: a full device in plain words, not the system's errno text.
     static String explain(Exception e) {
@@ -35,8 +35,11 @@ public final class LauncherActivity extends Activity {
             return text + " Choose the folder holding the 36 files of your APB ROM set, not a folder of many games.";
         return text;
     }
-    private Button play, choose, log;
+    private Button play, choose, log, backUp, restore, stop;
     private boolean copying, building;
+    private Thread work;                  // the copy or build going on, for Stop
+    private volatile boolean stopping;
+    private boolean shown, resumed;
     private TextView status;
     static File gameFolder(Context context) {
         return DeviceBuild.importedImage(context, importDestination(context));
@@ -50,10 +53,17 @@ public final class LauncherActivity extends Activity {
         File[] parts = folder.listFiles(File::isFile);
         return parts != null && parts.length > 0;
     }
-    private boolean hasVulkan13() {
+    private int vulkanVersion() {
         for (FeatureInfo f : getPackageManager().getSystemAvailableFeatures())
-            if (PackageManager.FEATURE_VULKAN_HARDWARE_VERSION.equals(f.name) && f.version >= 0x00403000) return true;
-        return false;
+            if (PackageManager.FEATURE_VULKAN_HARDWARE_VERSION.equals(f.name)) return f.version;
+        return 0;
+    }
+    private void pick(Intent intent, int request) {
+        try {
+            startActivityForResult(intent, request);
+        } catch (android.content.ActivityNotFoundException e) {
+            message("No file picker", "This device has no app to choose files with. Install a file manager that can, then try again.");
+        }
     }
     private String title() { return getString(R.string.app_name); }
     @Override public void onCreate(Bundle state) {
@@ -75,11 +85,19 @@ public final class LauncherActivity extends Activity {
             + "APB Arcade copies that folder and builds the game on this device.");
         instruction.setPadding(0, 8, 0, 12); view.addView(instruction);
         choose = new Button(this); choose.setAllCaps(false); view.addView(choose);
-        choose.setOnClickListener(v -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), IMPORT));
+        choose.setOnClickListener(v -> pick(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), IMPORT));
         play = new Button(this); play.setText("Play"); play.setAllCaps(false); view.addView(play);
         play.setOnClickListener(v -> {
             if (DeviceBuild.ready(this)) startActivity(new Intent(this, GameActivity.class));
             else buildGame();
+        });
+        stop = new Button(this); stop.setText("Stop"); stop.setAllCaps(false); view.addView(stop);
+        stop.setOnClickListener(v -> {
+            if (work == null) return;
+            stopping = true;
+            stop.setEnabled(false);
+            status.setText("Stopping…");
+            work.interrupt();
         });
         Button help = new Button(this);
         help.setText("Setup help");
@@ -89,11 +107,35 @@ public final class LauncherActivity extends Activity {
         log = new Button(this); log.setText("Save troubleshooting log"); log.setAllCaps(false); view.addView(log);
         log.setOnClickListener(v -> {
             if (!logFile().isFile()) { message("No log yet", "Start the game first."); return; }
-            startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain")
+            pick(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain")
                 .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE, logFile().getName()), EXPORT_LOG);
         });
+        backUp = new Button(this); backUp.setText("Back up saves"); backUp.setAllCaps(false); view.addView(backUp);
+        backUp.setOnClickListener(v -> {
+            if (SaveBackup.saved(getFilesDir()) == null) { message("No saves yet", "No high scores have been saved on this device."); return; }
+            pick(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/zip")
+                .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE, "APB saves.zip"), BACK_UP);
+        });
+        restore = new Button(this); restore.setText("Restore saves"); restore.setAllCaps(false); view.addView(restore);
+        restore.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("Restore saves")
+            .setMessage("Choose a zip made with \"Back up saves\". Its high scores take the place of the ones on this device, which are kept beside them.")
+            .setPositiveButton("Choose", (d, w) -> pick(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
+                .addCategory(Intent.CATEGORY_OPENABLE), RESTORE))
+            .setNegativeButton("Cancel", null).show());
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
         scroll.addView(view); setContentView(scroll);
+        // Android 15 draws apps under the status bar, the navigation bar and a camera's cut-out.
+        scroll.setOnApplyWindowInsetsListener((v, insets) -> {
+            android.graphics.Insets bars = insets.getInsets(
+                android.view.WindowInsets.Type.systemBars() | android.view.WindowInsets.Type.displayCutout());
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            return android.view.WindowInsets.CONSUMED;
+        });
+        if (android.os.Build.VERSION.SDK_INT >= 35) {  // the bars' own icons, white on this light screen
+            int dark = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            getWindow().getInsetsController().setSystemBarsAppearance(dark, dark);
+        }
         update();
         // CI's check of the toolchain in an emulator (a debug APK only): see DeviceBuild.selfTest.
         // Once per launch: not again when the activity is recreated (a rotation, say).
@@ -102,7 +144,64 @@ public final class LauncherActivity extends Activity {
     // Back from the game or another app: the build may have been removed, the folder changed.
     @Override protected void onResume() {
         super.onResume();
+        resumed = true;
         update();
+        status.postDelayed(this::tellGameExit, 1000);  // (Android notes a process's end a moment after it)
+    }
+    @Override protected void onPause() {
+        resumed = false;
+        super.onPause();
+    }
+    @Override protected void onStart() {
+        super.onStart();
+        shown = true;
+        WorkService.seen(this);
+    }
+    @Override protected void onStop() {
+        shown = false;
+        super.onStop();
+    }
+    // A game that has just stopped by itself, said once.
+    private void tellGameExit() {
+        if (!resumed) return;
+        java.util.List<android.app.ApplicationExitInfo> runs = GameExit.last(this);
+        if (runs.isEmpty()) return;
+        android.app.ApplicationExitInfo run = runs.get(0);
+        android.content.SharedPreferences told = getSharedPreferences("launcher", MODE_PRIVATE);
+        if (run.getTimestamp() <= told.getLong("exit", 0)) return;
+        told.edit().putLong("exit", run.getTimestamp()).apply();
+        String text = GameExit.text(run.getReason(), run.getStatus(), run.getImportance());
+        if (!text.isEmpty() && System.currentTimeMillis() - run.getTimestamp() < 10 * 60 * 1000) message("The game stopped", text);
+    }
+    // A copy or a build goes on while the player is in another app (WorkService), and can be stopped.
+    private void begin(String what, Runnable job, String thread) {
+        stopping = false;
+        if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(new String[] { android.Manifest.permission.POST_NOTIFICATIONS }, NOTIFY);
+        WorkService.begin(getApplicationContext(), what);
+        work = new Thread(job, thread);
+        update();
+        status.setText(what);
+        work.start();
+    }
+    private void say(String what) {
+        runOnUiThread(() -> {
+            if (work == null || stopping) return;
+            status.setText(what);
+            WorkService.say(what);
+        });
+    }
+    // `failed`: null when all went well. On the main thread.
+    private void finished(String failure, String done, Exception failed) {
+        boolean stopped = stopping;
+        copying = building = stopping = false;
+        work = null;
+        WorkService.end();
+        update();
+        if (stopped && failed != null) return;
+        String title = failed == null ? title() : failure, text = failed == null ? done : explain(failed);
+        if (!shown) WorkService.done(getApplicationContext(), title, text);
+        if (failed != null) message(title, text);
     }
     private void selfTest() {
         building = true; update();
@@ -135,12 +234,15 @@ public final class LauncherActivity extends Activity {
     }
     private void update() {
         choose.setEnabled(!copying && !building);
-        log.setEnabled(!copying && !building);
-        if (copying || building) { play.setEnabled(false); return; }
-        boolean supported = hasVulkan13();
+        stop.setVisibility(work != null ? android.view.View.VISIBLE : android.view.View.GONE);
+        stop.setEnabled(!stopping);
+        for (Button button : new Button[] { log, backUp, restore }) button.setEnabled(!copying && !building);
+        if (copying || building) { play.setEnabled(false); return; }  // (its progress stays shown)
+        int vulkan = vulkanVersion();
+        boolean supported = VulkanSupport.enough(vulkan);
         boolean imported = complete(gameFolder(this));
         boolean ready = imported && DeviceBuild.ready(this);
-        status.setText(!supported ? "This device needs a Vulkan 1.3 driver to play."
+        status.setText(!supported ? VulkanSupport.status(vulkan)
             : ready ? "Ready to play" : imported ? "Ready to build on this device" : "Choose your ROM folder to get started");
         choose.setText(imported ? "Change game folder" : "Choose game folder");
         play.setText(ready ? "Play" : "Build game");
@@ -149,21 +251,24 @@ public final class LauncherActivity extends Activity {
     private void buildGame() {
         if (building || copying) return;
         building = true;
-        update();
-        new Thread(() -> {
+        begin("Preparing the build…", () -> {
+            Exception failed = null;
             try {
-                DeviceBuild.build(this, value -> runOnUiThread(() -> status.setText(value)));
-                runOnUiThread(() -> { building = false; update(); });
+                DeviceBuild.build(this, this::say);
             } catch (Exception e) {
-                runOnUiThread(() -> {
-                    building = false;
-                    update();
-                    message("Could not build the game", explain(e));
-                });
+                failed = e;
             }
-        }, "game-build").start();
+            Exception result = failed;
+            runOnUiThread(() -> finished("Could not build the game", "The game is built: ready to play.", result));
+        }, "game-build");
     }
 
+    // The game writes its high scores as it ends: put back under it, they would be lost again.
+    private boolean gameRunning() {
+        android.app.ActivityManager manager = getSystemService(android.app.ActivityManager.class);
+        java.util.List<android.app.ActivityManager.RunningAppProcessInfo> all = manager.getRunningAppProcesses();
+        return all != null && all.stream().anyMatch(p -> p.processName.endsWith(":game"));
+    }
     private void message(String title, String text) {
         // (A build or copy that ends after the player left this screen: there's no window to show
         // it in, and show() would throw and end the whole app.)
@@ -173,37 +278,69 @@ public final class LauncherActivity extends Activity {
     private long copyTree(Uri tree, String id, File into, long copied) throws IOException {
         // An APB ROM set is under 2 MB; every revision side by side, well under 64.
         return DocumentTree.copy(getContentResolver(), tree, id, into, copied, true, 64L << 20, COPY_LIMIT,
-            total -> runOnUiThread(() -> status.setText("Preparing your game… " + (total >> 20) + " MB copied")));
+            total -> say("Preparing your game… " + (total >> 20) + " MB copied"));
     }
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
         if (result != RESULT_OK || data == null || data.getData() == null) return;
         if (copying) return;
         Uri uri = data.getData();
-        copying = true; update();
-        status.setText(request == IMPORT ? "Copying the game…" : "Exporting log…");
-        new Thread(() -> {
-            try {
-                if (request == IMPORT) {
+        if (request == RESTORE && gameRunning()) { message("The game is running", "Leave the game first, then restore your saves."); return; }
+        copying = true;
+        if (request == IMPORT) {
+            begin("Copying the game…", () -> {
+                Exception failed = null;
+                try {
                     DeviceBuild.importImage(this, importDestination(this), "disc.importing", temporary -> {
                         copyTree(uri, DocumentsContract.getTreeDocumentId(uri), temporary, 0);
                         if (!complete(temporary))
                             throw new IOException("Choose the folder containing all 36 extracted APB ROM files.");
                         DeviceBuild.checkDisc(this, temporary);
                     });
-                } else if (request == EXPORT_LOG) {
+                } catch (Exception e) {
+                    failed = e;
+                }
+                Exception outcome = failed;
+                runOnUiThread(() -> finished("Could not copy the ROM folder", "The ROM set is copied: ready to build.", outcome));
+            }, "disc-copy");
+            return;
+        }
+        update();
+        status.setText(request == EXPORT_LOG ? "Exporting log…"
+            : request == BACK_UP ? "Backing up your saves…" : "Restoring your saves…");
+        new Thread(() -> {
+            try {
+                if (request == EXPORT_LOG) {
                     try (InputStream in = new FileInputStream(logFile());
                          OutputStream out = getContentResolver().openOutputStream(uri)) {
                         if (out == null) throw new IOException("Cannot write the log.");
                         byte[] buffer = new byte[65536]; int n;
                         while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
                     }
+                } else if (request == BACK_UP) {
+                    // Made whole first: a save that can't be read mustn't empty the file chosen, often the last backup.
+                    java.io.ByteArrayOutputStream made = new java.io.ByteArrayOutputStream();
+                    SaveBackup.write(getFilesDir(), made);
+                    try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+                        if (out == null) throw new IOException("Cannot write the backup.");
+                        made.writeTo(out);
+                    }
+                } else if (request == RESTORE) {
+                    try (InputStream in = getContentResolver().openInputStream(uri)) {
+                        if (in == null) throw new IOException("Cannot read the file.");
+                        SaveBackup.restore(getFilesDir(), SaveBackup.read(in));
+                    }
                 }
-                runOnUiThread(() -> { copying = false; update(); });
+                runOnUiThread(() -> {
+                    copying = false; update();
+                    if (request == BACK_UP) message("Saves backed up", "Keep a copy of the file somewhere other than this device.");
+                    if (request == RESTORE) message("Saves restored", "The next start of the game has them.");
+                });
             } catch (Exception e) {
-                String title = request == IMPORT ? "Could not copy the ROM folder" : "Could not save the log";
+                String title = request == EXPORT_LOG ? "Could not save the log"
+                    : request == BACK_UP ? "Could not back up the saves" : "Could not restore the saves";
                 runOnUiThread(() -> { copying = false; update(); message(title, explain(e)); });
             }
-        }, "disc-copy").start();
+        }, "files").start();
     }
 }

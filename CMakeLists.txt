@@ -472,13 +472,13 @@ if(SDL3_FOUND)
     qilin_launcher_program(IMGUI_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui
                            LIBRARIES qilin_imgui qilin_volk SDL3::SDL3 Threads::Threads)
     # The controls (any wheel, pedals, gamepads, mice) and the settings menu.
-    add_library(qilin_app STATIC recomp/runtime/app/audio_output.cpp recomp/runtime/app/capture.cpp recomp/runtime/app/crash.cpp recomp/runtime/app/input.cpp recomp/runtime/app/menu.cpp recomp/runtime/app/moza.cpp)
+    add_library(qilin_app STATIC recomp/runtime/app/audio_output.cpp recomp/runtime/app/capture.cpp recomp/runtime/app/crash.cpp recomp/runtime/app/host_quit.cpp recomp/runtime/app/input.cpp recomp/runtime/app/sleep_watch.cpp recomp/runtime/app/menu.cpp recomp/runtime/app/moza.cpp)
     if(QILIN_IOS)
         target_sources(qilin_app PRIVATE recomp/runtime/app/ios.cpp)   # iPadOS: start-up, the window, the self test
     endif()
     target_include_directories(qilin_app PUBLIC recomp/runtime/app)
     target_compile_definitions(qilin_app PRIVATE QILIN_APP_VERSION="${PROJECT_VERSION}")
-    target_link_libraries(qilin_app PUBLIC qilin_board qilin_gfx qilin_imgui qilin_persistence qilin_input_movie qilin_profile SDL3::SDL3 PRIVATE qilin_warnings)
+    target_link_libraries(qilin_app PUBLIC qilin_board qilin_gfx qilin_imgui qilin_persistence qilin_input_movie qilin_profile SDL3::SDL3 PRIVATE qilin_warnings ${CMAKE_DL_LIBS})
     # Compile and link the entire player on every platform without ROMs.
     # Empty dispatch tables are link fixtures, never a playable game.
     add_executable(qilin_player_link_check recomp/runtime/app/apb.cpp
@@ -500,6 +500,13 @@ if(SDL3_FOUND)
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/check/crash_report.cmake")
     add_test(NAME qilin_crash_report_fault COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=$<TARGET_FILE:qilin_crash_test>" -DMODE=fault "-DBUILD=APB QilinRecomp ${PROJECT_VERSION} ("
         "-DEXPECT=apb: crashed: (exception C0000005|signal 0B)" "-DLOG_DIR=${CMAKE_CURRENT_BINARY_DIR}/crash_log_fault"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/check/crash_report.cmake")
+    # A check that failed in a library, and memory refused for two seconds.
+    add_test(NAME qilin_crash_report_abort COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=$<TARGET_FILE:qilin_crash_test>" -DMODE=abort "-DBUILD=APB QilinRecomp ${PROJECT_VERSION} ("
+        "-DEXPECT=apb: crashed: .*an abort" "-DLOG_DIR=${CMAKE_CURRENT_BINARY_DIR}/crash_log_abort"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/check/crash_report.cmake")
+    add_test(NAME qilin_crash_report_memory COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=$<TARGET_FILE:qilin_crash_test>" -DMODE=memory "-DBUILD=APB QilinRecomp ${PROJECT_VERSION} ("
+        "-DEXPECT=nobody caught: .*refused memory" "-DLOG_DIR=${CMAKE_CURRENT_BINARY_DIR}/crash_log_memory"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/check/crash_report.cmake")
     # The controls on SDL's virtual joysticks: a wheel and pedals (no window or device needed).
     add_executable(qilin_input_tests recomp/runtime/app/input_tests.cpp)

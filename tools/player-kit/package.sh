@@ -29,11 +29,20 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"; if [ -n "${archive_stage:-}" ]; then rm -rf "$archive_stage"; fi' EXIT
 pkg="$stage/$PACKAGE"
 
+# (CMake fetches SDL3: a refused download is asked for again, a minute apart.)
+retry() {
+    for attempt in 1 2 3; do
+        "$@" && return 0
+        [ $attempt = 3 ] || { echo "That failed: again in a minute" >&2; sleep 60; }
+    done
+    return 1
+}
 # shellcheck disable=SC2086
-cmake -S "$root" -B "$build" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$here/mingw-cross.cmake" \
+retry cmake -S "$root" -B "$build" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$here/mingw-cross.cmake" \
       -DCMAKE_BUILD_TYPE=Release -DQILIN_PLAYER_KIT=ON -DQILIN_WERROR=ON ${CMAKE_EXTRA:-}
 cmake --build "$build" --target qilin qilin_launcher apb_kit apb_kit_link_check --parallel
 cmake --install "$build" --component apb --prefix "$pkg"
+python3 "$here/check-kit-includes.py" "$pkg/kit/include"
 
 "$here/trim-toolchain.sh" "$LLVM_MINGW_WINDOWS" "$pkg/kit/toolchain"
 cp "$build/qilin_launcher.exe" "$pkg/Play $TITLE.exe"

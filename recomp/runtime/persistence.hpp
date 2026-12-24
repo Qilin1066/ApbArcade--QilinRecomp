@@ -75,6 +75,8 @@ private:
 class Eeprom {
 public:
     using Bytes = std::array<std::uint8_t, 512>;
+    // As if the system had no thread for the background writer (tests).
+    static inline std::atomic<bool> refuse_thread{false};
     enum class Loaded { fresh, primary, backup, invalid, history };   // history: both damaged, the newest history copy put back
     explicit Eeprom(std::string path) : path_(std::move(path)) {}
     Eeprom(const Eeprom&) = delete;

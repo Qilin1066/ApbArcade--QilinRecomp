@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <limits>
 #include <sstream>
+#include <system_error>
 #include <utility>
 
 namespace qilin::app {
@@ -15,38 +16,63 @@ constexpr int frame_size = 4;   // bytes: 16-bit stereo
 constexpr int dry_frames = 16;
 }
 AudioOutput::AudioOutput(std::string device) : device_(std::move(device)) { open(); }
-void AudioOutput::open() {
-    ++open_attempts_;
-    if (stream_) SDL_DestroyAudioStream(stream_);
+std::mutex& AudioOutput::subsystem_mutex() {
+    static std::mutex mutex;
+    return mutex;
+}
+AudioOutput::Opened AudioOutput::open_device(std::string wanted, bool try_named) {
+    Opened opened;
+    const std::lock_guard lock(subsystem_mutex());
     // SDL gives a device opened above 48 kHz, as the board's 55,930 Hz is,
     // periods of 2048 frames (37 ms); 1024 is what it gives one at 48 kHz.
     // The player can still choose with SDL_AUDIO_DEVICE_SAMPLE_FRAMES.
     if (!SDL_GetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES)) SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "1024");
     const SDL_AudioSpec spec{SDL_AUDIO_S16, 2, sample_rate};
     // The device the player chose, by its name, if it is there; else the default.
-    SDL_AudioDeviceID device = SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
+    if (const SDL_AudioDeviceID device = !wanted.empty() && try_named ? find_device(wanted) : 0) {
+        opened.stream = SDL_OpenAudioDeviceStream(device, &spec, nullptr, nullptr);
+        opened.named = opened.stream != nullptr;
+    }
+    // (A device by name that refuses: the default rather than silence.)
+    if (!opened.stream) opened.stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
+    if (!opened.stream) opened.error = SDL_GetError();   // (SDL keeps its errors per thread)
+    opened.wanted = std::move(wanted);
+    return opened;
+}
+void AudioOutput::open() {
+    ++open_attempts_;
     std::string wanted;
     { const std::lock_guard lock(device_mutex_); wanted = device_; }
-    if (!wanted.empty() && !fallback_) {
-        int count = 0;
-        if (SDL_AudioDeviceID* ids = SDL_GetAudioPlaybackDevices(&count)) {
-            for (int i = 0; i < count; ++i)
-                if (const char* name = SDL_GetAudioDeviceName(ids[i]); name && wanted == name) device = ids[i];
-            SDL_free(ids);
-        }
+    take(open_device(std::move(wanted), !fallback_));
+}
+void AudioOutput::open_aside() {
+    std::string wanted;
+    { const std::lock_guard lock(device_mutex_); wanted = device_; }
+    auto job = std::make_unique<Opening>();
+    try {
+        job->thread = std::thread([o = job.get(), wanted, named = !fallback_] {
+            static_cast<Opened&>(*o) = open_device(wanted, named);
+            o->done.store(true, std::memory_order_release);
+        });
+    } catch (const std::system_error&) {   // no thread to be had: here, as it was
+        return open();
     }
-    stream_ = SDL_OpenAudioDeviceStream(device, &spec, nullptr, nullptr);
-    using_named_ = stream_ && device != SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
-    // (A device by name that refuses: the default rather than silence.)
-    if (!stream_ && device != SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK) stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
-    standing_in_.store(stream_ && !wanted.empty() && !using_named_);
+    ++open_attempts_;
+    opening_ = std::move(job);
+}
+void AudioOutput::take(Opened opened) {
+    // (The stream there was plays on until its replacement is open.)
+    if (stream_) SDL_DestroyAudioStream(stream_);
+    stream_ = opened.stream;
+    using_named_ = opened.named;
+    standing_in_.store(stream_ && !opened.wanted.empty() && !using_named_);
     if (stream_) {
         const std::lock_guard lock(reason_mutex_);
         reason_.clear();
     } else {
-        set_reason(SDL_GetError());
+        set_reason(opened.error.c_str());
     }
-    applied_volume_ = 100;
+    volume_ramp_.set(static_cast<float>(volume_.load()) / 100.0f);
     pacer_.reset();
     started_ = false; ratio_ = chip_ratio; frequency_ppm_ = static_cast<int>(ratio_ * 1000000);
     last_queued_ = 0;
@@ -82,18 +108,51 @@ std::vector<std::string> AudioOutput::playback_devices() {
             if (const char* name = SDL_GetAudioDeviceName(ids[i]); name && *name) names.emplace_back(name);
         SDL_free(ids);
     }
-    return names;
+    return numbered_names(names);
 }
-AudioOutput::~AudioOutput() { if (stream_) SDL_DestroyAudioStream(stream_); }
+std::vector<std::string> AudioOutput::numbered_names(const std::vector<std::string>& system_names) {
+    std::vector<std::string> listed;
+    for (std::size_t i = 0; i < system_names.size(); ++i) {
+        const auto k = std::count(system_names.begin(), system_names.begin() + static_cast<std::ptrdiff_t>(i) + 1, system_names[i]);
+        listed.push_back(k == 1 ? system_names[i] : system_names[i] + " (" + std::to_string(k) + ")");
+    }
+    return listed;
+}
+SDL_AudioDeviceID AudioOutput::find_device(const std::string& wanted) {
+    int count = 0;
+    SDL_AudioDeviceID* ids = SDL_GetAudioPlaybackDevices(&count);
+    std::vector<std::string> names;
+    std::vector<SDL_AudioDeviceID> devices;
+    for (int i = 0; ids && i < count; ++i)
+        if (const char* name = SDL_GetAudioDeviceName(ids[i]); name && *name) names.emplace_back(name), devices.push_back(ids[i]);
+    SDL_free(ids);
+    const auto listed = numbered_names(names);
+    const auto at = std::ranges::find(listed, wanted);
+    return at == listed.end() ? 0 : devices[static_cast<std::size_t>(at - listed.begin())];
+}
+AudioOutput::~AudioOutput() {
+    if (opening_) {
+        opening_->thread.join();
+        if (opening_->stream) SDL_DestroyAudioStream(opening_->stream);
+    }
+    if (stream_) SDL_DestroyAudioStream(stream_);
+}
 
 bool AudioOutput::push(std::span<const std::int16_t> samples) {
     if (samples.size() % 2 || samples.size() > static_cast<size_t>(std::numeric_limits<int>::max()) / sizeof(std::int16_t))
         return false;
-    if (reopen_.exchange(false)) {
-        fallback_ = false;
-        retry_delay_ = 500;   // (a device came or went: at once, and soon again if it isn't ready; open doubles it)
-        open();
-    } else if (!stream_ && SDL_GetTicks() >= retry_at_) open();
+    if (opening_ && opening_->done.load(std::memory_order_acquire)) {
+        const auto job = std::move(opening_);
+        job->thread.join();
+        take(std::move(static_cast<Opened&>(*job)));
+    }
+    if (!opening_) {   // (asked for again while one is being opened: after it)
+        if (reopen_.exchange(false)) {
+            fallback_ = false;
+            retry_delay_ = 500;   // (a device came or went: at once, and soon again if it isn't ready; take doubles it)
+            open_aside();
+        } else if (!stream_ && SDL_GetTicks() >= retry_at_) open_aside();
+    }
     if (stream_ && !samples.empty() && !queue(samples)) unavailable();
     // Keep advancing the chips during an outage, so restored playback is
     // current gameplay rather than seconds of stale buffered sound.
@@ -101,10 +160,7 @@ bool AudioOutput::push(std::span<const std::int16_t> samples) {
 }
 bool AudioOutput::queue(std::span<const std::int16_t> samples) {
     if (!stream_) return false;
-    if (const int volume = volume_.load(); volume != applied_volume_) {
-        if (!SDL_SetAudioStreamGain(stream_, static_cast<float>(volume) / 100.0f)) return false;
-        applied_volume_ = volume;
-    }
+    volume_ramp_.towards(static_cast<float>(volume_.load()) / 100.0f);
     const int queued = SDL_GetAudioStreamQueued(stream_);
     if (queued < 0) return false;
     last_queued_ = queued;
@@ -125,10 +181,11 @@ bool AudioOutput::queue(std::span<const std::int16_t> samples) {
     // A disconnected/stalled device must not accumulate unlimited memory.
     // Report failure to the player instead of silently dropping game audio.
     if (queued > sample_rate * frame_size * 2) { SDL_SetError("Audio device stopped consuming samples"); return false; }
-    if (fade_left_ > 0) {
+    if (fade_left_ > 0 || !volume_ramp_.plain()) {
         faded_.assign(samples.begin(), samples.end());
-        for (std::size_t i = 0; i + 1 < faded_.size() && fade_left_ > 0; i += 2, --fade_left_) {
-            const float gain = static_cast<float>(fade_frames - fade_left_) / fade_frames;
+        for (std::size_t i = 0; i + 1 < faded_.size(); i += 2) {
+            float gain = volume_ramp_.next();
+            if (fade_left_ > 0) gain *= static_cast<float>(fade_frames - fade_left_--) / fade_frames;
             faded_[i] = static_cast<std::int16_t>(faded_[i] * gain);
             faded_[i + 1] = static_cast<std::int16_t>(faded_[i + 1] * gain);
         }

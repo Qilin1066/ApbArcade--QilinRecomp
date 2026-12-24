@@ -4,12 +4,15 @@
 
 #include "input.hpp"
 #include "audio_output.hpp"
+#include "linux_pads.hpp"
 #include "menu.hpp"
+#include "sleep_watch.hpp"
 
 #include <SDL3/SDL.h>
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -17,6 +20,7 @@
 #include <memory>
 #include <limits>
 #include <locale>
+#include <utility>
 
 namespace {
 
@@ -1022,6 +1026,100 @@ int main(int argc, char** argv) {
     pump(input);
     std::filesystem::remove(path);
 
+    // A key pressed and let go within one frame reaches the game for that frame, once.
+    {
+        const app::Settings kept = std::exchange(input.settings, app::Settings{});
+        sys2::Inputs idle, tapped;
+        input.set_playing(true);
+        frame(input, idle);
+        const auto same = [](const sys2::Inputs& a, const sys2::Inputs& b) { return a.in0 == b.in0 && a.in1 == b.in1; };
+        SDL_Event e{};
+        e.type = SDL_EVENT_KEY_DOWN;
+        e.key.scancode = SDL_SCANCODE_LCTRL;
+        e.key.down = true;
+        input.handle(e);
+        e.type = SDL_EVENT_KEY_UP;
+        e.key.down = false;
+        input.handle(e);
+        tapped = idle;
+        input.apply(tapped);
+        CHECK(!same(tapped, idle));
+        tapped = idle;
+        input.apply(tapped);
+        CHECK(same(tapped, idle));
+        // One in the menu isn't the game's when play goes on.
+        input.set_playing(false);
+        e.type = SDL_EVENT_KEY_DOWN;
+        input.handle(e);
+        input.set_playing(true);
+        tapped = idle;
+        input.apply(tapped);
+        CHECK(same(tapped, idle));
+        input.settings = kept;
+    }
+    // The settings file: the same text isn't written again; one edited meanwhile is kept beside it.
+    {
+        namespace fs = std::filesystem;
+        const fs::path dir = fs::temp_directory_path() / "qilin-settings-text-test";
+        fs::remove_all(dir);
+        fs::create_directories(dir);
+        const std::string file = (dir / "apb.ini").string();
+        app::Settings s;
+        CHECK(!s.load(file) && s.first_start && !s.keep_file);
+        CHECK(s.changed_from_defaults() == "none");
+        s.pause_asleep = s.pause_controller_lost = true;
+        s.sound.device = "A headset of mine";
+        s.display.window_place = {-300, 40};
+        s.display.window_maximized = true;
+        CHECK(s.save(file));
+        const auto stamp = fs::last_write_time(file) - std::chrono::hours(1);
+        fs::last_write_time(file, stamp);
+        CHECK(s.save(file) && fs::last_write_time(file) == stamp);
+        app::Settings back;
+        CHECK(back.load(file) && !back.first_start && back.pause_asleep && back.pause_controller_lost && back.display.window_maximized);
+        CHECK(back.display.window_place == std::pair(-300, 40));
+        const std::string changed = back.changed_from_defaults();
+        CHECK(changed.find("pause_asleep = 1") != std::string::npos && changed.find("sound_device = (set)") != std::string::npos);
+        CHECK(changed.find("headset") == std::string::npos && changed.find("window_x") == std::string::npos);
+        { std::ofstream out(file, std::ios::app); out << "# mine\n"; }
+        back.sound.volume = 40;
+        CHECK(back.save(file) && fs::exists(file + ".edited"));
+        CHECK(!fs::exists(file + ".edited.edited"));
+        fs::remove_all(dir);
+    }
+    // Controllers in Linux's own list of input devices (refused_pads).
+    {
+        const auto pads = app::listed_pads(
+            "I: Bus=0003 Vendor=045e Product=028e Version=0114\nN: Name=\"Microsoft X-Box 360 pad\"\nH: Handlers=event7 js0 \n"
+            "B: EV=20000b\nB: KEY=7cdb000000000000 0 0 0 0\n\n"
+            "I: Bus=0003 Vendor=1b1c Product=1b13 Version=0111\nN: Name=\"A \"gaming\" keyboard\"\nH: Handlers=sysrq kbd event3 js1 \n"
+            "B: KEY=1000000000007 ff9f207ac14057ff febeffdfffefffff fffffffffffffffe\n\n"
+            "I: Bus=0003 Vendor=046d Product=c52b Version=0111\nN: Name=\"A mouse\"\nH: Handlers=mouse0 event5 \nB: KEY=ffff0000 0 0 0 0\n");
+        CHECK(pads.size() == 1 && pads[0].name == "Microsoft X-Box 360 pad" && pads[0].event == "event7");
+        CHECK(app::listed_pads("").empty());
+    }
+    // The computer's sleep, said once for each.
+    {
+        app::SleepWatch watch;
+        CHECK(!watch.slept(500000) && !watch.slept(500100) && watch.slept(503000) && !watch.slept(503001) && watch.slept(900000));
+        CHECK(std::abs(app::asleep_ms() - app::asleep_ms()) < 1000);
+    }
+    // The volume without steps, and two sound devices of one name.
+    {
+        app::VolumeRamp ramp;
+        CHECK(ramp.plain() && ramp.next() == 1.0f);
+        ramp.towards(0.5f);
+        float last = 1.0f, step = 0;
+        int frames = 0;
+        for (; !(last == 0.5f) && frames < 1000; ++frames) { const float now = ramp.next(); step = std::max(step, last - now); last = now; }
+        CHECK(frames > 270 && frames < 290 && step < 0.002f && !ramp.plain());
+        ramp.towards(1.0f);
+        for (int i = 0; i < 300; ++i) (void)ramp.next();
+        CHECK(ramp.plain());
+        using Names = std::vector<std::string>;
+        CHECK(app::AudioOutput::numbered_names({"A", "B", "A", "A"}) == (Names{"A", "B", "A (2)", "A (3)"}));
+    }
+
     owner.reset();
     CHECK((SDL_WasInit(SDL_INIT_HAPTIC) & SDL_INIT_HAPTIC) == 0);
     SDL_CloseJoystick(wheel);
@@ -1035,6 +1133,15 @@ int main(int argc, char** argv) {
         CHECK(!output.unavailable_reason().empty());   // (SDL's words, for the notice and the log)
         CHECK(SDL_InitSubSystem(SDL_INIT_AUDIO));
         output.request_reopen();
+        // (A device is opened on a thread of its own: pushes meanwhile return at once.)
+        const auto opened = [&] {
+            for (int i = 0; i < 5000 && output.opening(); ++i) {
+                CHECK(output.push({}));
+                SDL_Delay(1);
+            }
+            CHECK(!output.opening() && output.ok());
+        };
+        opened();
         const std::array<std::int16_t, 1864> pcm{};
         for (int i = 0; i < 20; ++i) CHECK(output.push(pcm));
         CHECK(output.state() == app::AudioOutput::State::playing);
@@ -1042,6 +1149,7 @@ int main(int argc, char** argv) {
         CHECK(output.pause());
         CHECK(output.state() == app::AudioOutput::State::buffering);
         output.request_reopen();   // the same path as a device reconnect event
+        opened();
         // It plays once the target (a game frame more than the device's
         // 1024-frame period) is queued before a push: the fourth.
         for (int i = 0; i < 3; ++i) CHECK(output.push(pcm));

@@ -5,7 +5,7 @@
 // The recomp's own settings menu, over the game (F1 or Escape, or a
 // controller's Back + Start, as in the other recomps): the controls and the
 // display. F11 or Alt+Enter switches full screen whether it's open or not;
-// F3 shows frame times. F9 captures the next frames shown for a report: the
+// F3 shows frame times. F12 saves a screenshot. F9 captures the next frames shown for a report: the
 // pictures as PNG, the log and the settings, in one tar in the data folder's
 // captures/ (from Mario Kart: Double Dash!!'s and Ridge Racer 7's, as Toy
 // Commander has it).
@@ -74,6 +74,10 @@ public:
     // A line shown in the window's corner for a few seconds (a controller coming or going), and in the log.
     void notify(std::string text);
 
+    // The menu opened over the paused game for the player, saying why: the computer slept, a
+    // controller went (Settings::pause_asleep, pause_controller_lost). Nothing if it is open.
+    void pause_for(std::string why);
+
     // The window to full screen (borderless, on its display) or back.
     void set_fullscreen(bool fullscreen);
 
@@ -108,6 +112,9 @@ private:
     void draw_frame_times();
     void apply_scale();
     bool take_capture_frame();
+    void screenshot();                      // F12: the last picture as a PNG in the data folder's screenshots/
+    [[nodiscard]] bool key_bound(int scancode) const;
+    [[nodiscard]] std::string details() const;   // for a report: the program, the computer, the settings changed
     void finish_capture(bool exiting = false);
     host::FrameTimes frame_times_;
     std::uint64_t last_frame_ns_ = 0;
@@ -138,6 +145,8 @@ private:
     bool copies_loaded_ = false;
     std::vector<std::string> sound_devices_;   // the playback devices, listed when the Game page first shows
     bool sound_devices_loaded_ = false;
+    std::string paused_why_;                // pause_for's, shown until the menu closes
+    std::string about_note_;                // what the About section's buttons did
     std::string restore_note_;              // what choosing a copy did
     std::string pending_restore_;           // the copy a request will put back at the next start, if any
     bool pending_restore_checked_ = false;

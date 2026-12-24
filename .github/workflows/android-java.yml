@@ -1,0 +1,76 @@
+name: Android app
+
+# Compiles the Android app's Java (tools/player-kit/android) when it changes, runs its tests
+# (tools/tests/android), and builds the runtime with the NDK into a library the app can load: the
+# APK itself is only built for a release (android-apk.yml), so a mistake there showed first when a
+# release failed. As The Simpsons: Road Rage's.
+on:
+  push:
+    branches: ['**']
+    paths:
+      - 'tools/player-kit/android/**'
+      - 'tools/player-kit/check-android-libs.py'
+      - 'tools/player-kit/link_check.cpp'
+      - 'tools/tests/android/**'
+      - 'recomp/runtime/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/android-java.yml'
+  pull_request:
+    paths:
+      - 'tools/player-kit/android/**'
+      - 'tools/player-kit/check-android-libs.py'
+      - 'tools/player-kit/link_check.cpp'
+      - 'tools/tests/android/**'
+      - 'recomp/runtime/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/android-java.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Annotate compiler messages
+        run: echo "::add-matcher::.github/matchers/compilers.json"
+      - name: Tools
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q ninja-build
+          ndk="$(sed -nE 's/^ *NDK_VERSION: ([0-9.]+)$/\1/p' .github/workflows/android-apk.yml)"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ndk" 'platforms;android-35' 'build-tools;35.0.0' > /dev/null
+          echo "NDK=$ANDROID_HOME/ndk/$ndk" >> "$GITHUB_ENV"
+      - name: The runtime, as a library the app can load
+        run: |
+          for attempt in 1 2 3; do
+            cmake -S . -B build-android -G Ninja -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+              -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-33 -DANDROID_STL=c++_static \
+              -DQILIN_PLAYER_KIT=ON -DQILIN_WERROR=ON && break
+            [ $attempt != 3 ] || exit 1
+            sleep 60
+          done
+          cmake --build build-android --target apb_kit_link_check qilin --parallel "$(nproc)"
+          python3 tools/player-kit/check-android-libs.py --ndk "$NDK" build-android/libapb_kit_link_check.so
+      - name: Compile and test the app's Java
+        run: |
+          platform="$ANDROID_HOME/platforms/android-35/android.jar"
+          work="$RUNNER_TEMP/java" && mkdir -p "$work/res/values"
+          tools/tests/android/run.sh build-android/_deps/sdl3-src "$platform" "$work/tests"
+          # The manifest: a permission or an attribute Android doesn't know failed only a release's build.
+          printf '<resources><string name="app_name">app</string></resources>\n' > "$work/res/values/strings.xml"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/aapt2" compile --dir "$work/res" -o "$work/res.zip"
+          sed 's/<manifest /<manifest package="io.github.qilin1066.apb" /' tools/player-kit/android/app/src/main/AndroidManifest.xml > "$work/AndroidManifest.xml"
+          "$tools/aapt2" link --manifest "$work/AndroidManifest.xml" -I "$platform" \
+            --min-sdk-version 33 --target-sdk-version 35 -o "$work/app.apk" "$work/res.zip"

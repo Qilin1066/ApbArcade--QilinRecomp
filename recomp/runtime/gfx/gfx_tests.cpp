@@ -27,6 +27,10 @@ bool pixel_is(const gfx::Image& im, uint32_t x, uint32_t y, uint8_t r, uint8_t g
 }  // namespace
 
 int main(int argc, char** argv) {
+    // Other programs' overlays are told from the driver's and the developer's layers, with or without a device.
+    CHECK(gfx::overlay_layer("VK_LAYER_RTSS") && gfx::overlay_layer("VK_LAYER_VALVE_steam_overlay_64") && gfx::overlay_layer("VK_LAYER_OBS_HOOK"));
+    CHECK(!gfx::overlay_layer("VK_LAYER_KHRONOS_validation") && !gfx::overlay_layer("VK_LAYER_NV_optimus") && !gfx::overlay_layer(""));
+    if (failures) return 1;
     gfx::Config cfg;
     cfg.width = 64;
     cfg.height = 48;

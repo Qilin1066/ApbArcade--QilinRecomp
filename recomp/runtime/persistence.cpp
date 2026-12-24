@@ -418,13 +418,28 @@ std::string Eeprom::error() const {
 bool Eeprom::poll_in_background(const Bytes& bytes, std::uint64_t milliseconds) {
     if (milliseconds - last_attempt_ < 5000) return background_ok_.load();
     last_attempt_ = milliseconds;
+    // The answer to give is the writes' before these bytes: a quick failure of this one was answered
+    // here or by the next poll, by chance (and failed the test of it in CI now and then).
+    const bool ok = background_ok_.load();
+    bool here = false;
     {
         const std::lock_guard queue(queue_);
-        if (!thread_.joinable()) thread_ = std::thread([this] { writer(); });
-        pending_ = bytes;   // (newer bytes replace ones not yet taken: only the latest state matters)
+        if (!thread_.joinable()) {
+            try {
+                if (refuse_thread.load()) throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again));
+                thread_ = std::thread([this] { writer(); });
+            } catch (const std::system_error&) {   // no thread to be had: written here, as before there was one
+                here = true;
+            }
+        }
+        if (!here) pending_ = bytes;   // (newer bytes replace ones not yet taken: only the latest state matters)
+    }
+    if (here) {
+        background_ok_.store(write(bytes));
+        return background_ok_.load();
     }
     wake_.notify_one();
-    return background_ok_.load();
+    return ok;
 }
 
 void Eeprom::writer() {

@@ -47,18 +47,27 @@ wrap() {
     printf '#!/bin/sh\nexec %s %s "$@"\n' "'$zig_program'" "$2" > "$tools/$1"
     chmod 755 "$tools/$1"
 }
-wrap zig-cc "cc -mcpu=baseline"
-wrap zig-c++ "c++ -mcpu=baseline"
+wrap zig-cc "cc -mcpu=baseline -g0"      # (-g0: zig writes debug information by default)
+wrap zig-c++ "c++ -mcpu=baseline -g0"
 wrap zig-ar ar
 wrap zig-ranlib ranlib
 
+# (CMake fetches SDL3: a refused download is asked for again, a minute apart.)
+retry() {
+    for attempt in 1 2 3; do
+        "$@" && return 0
+        [ $attempt = 3 ] || { echo "That failed: again in a minute" >&2; sleep 60; }
+    done
+    return 1
+}
 # shellcheck disable=SC2086
-cmake -S "$root" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+retry cmake -S "$root" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
       -DCMAKE_C_COMPILER="$tools/zig-cc" -DCMAKE_CXX_COMPILER="$tools/zig-c++" \
       -DCMAKE_AR="$tools/zig-ar" -DCMAKE_RANLIB="$tools/zig-ranlib" -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
       -DQILIN_PLAYER_KIT=ON -DQILIN_WERROR=ON ${CMAKE_EXTRA:-}
 cmake --build "$build" --target qilin qilin_launcher apb_kit apb_kit_link_check --parallel
 cmake --install "$build" --component apb --prefix "$pkg"
+python3 "$here/check-kit-includes.py" "$pkg/kit/include"
 
 cp "$build/qilin_launcher" "$pkg/Play $TITLE"
 cp "$root/recomplauncher.json" "$pkg/recomplauncher.json"
@@ -67,7 +76,7 @@ chmod 755 "$pkg/Play $TITLE" "$pkg/kit/qilin"
 # zig, without the C libraries and headers of systems it won't compile for
 # here (Windows, macOS, the BSDs, WebAssembly): about 130 MB of 300.
 mkdir -p "$pkg/kit/toolchain"
-cp -R "$zig_dir" "$pkg/kit/toolchain/zig"
+cp -Rp "$zig_dir" "$pkg/kit/toolchain/zig"
 z="$pkg/kit/toolchain/zig"
 rm -rf "$z/doc" "$z/lib/libc/mingw" "$z/lib/libc/darwin" "$z/lib/libc/wasi" \
        "$z/lib/libc/freebsd" "$z/lib/libc/netbsd" "$z/lib/libc/openbsd"

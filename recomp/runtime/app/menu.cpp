@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
@@ -72,6 +73,22 @@ void meter(const char* label, double value, bool centred) {
     const float fraction = centred ? static_cast<float>((std::clamp(value, -1.0, 1.0) + 1) / 2) : static_cast<float>(std::clamp(value, 0.0, 1.0));
     ImGui::ProgressBar(fraction, ImVec2(-1, 0), strf("%s %+.3f", label, value).c_str());
 }
+
+#if !defined(QILIN_IOS) && !defined(__ANDROID__)
+// A folder as the system's file manager is asked for it.
+std::string folder_url(const std::filesystem::path& folder) {
+    std::error_code ec;
+    const std::filesystem::path whole = std::filesystem::absolute(folder, ec);
+    const std::u8string path = (ec ? folder : whole).generic_u8string();
+    std::string url = path.starts_with(u8'/') ? "file://" : "file:///";
+    for (const char8_t ch : path) {
+        const auto c = static_cast<unsigned char>(ch);
+        if ((c < 128 && std::isalnum(c)) || std::string_view("/:._-~").find(static_cast<char>(c)) != std::string_view::npos) url += static_cast<char>(c);
+        else url += strf("%%%02X", static_cast<unsigned>(c));
+    }
+    return url;
+}
+#endif
 
 #if defined(QILIN_IOS)
 // iPadOS: where the menu, the hint and the frame times draw: the window less
@@ -167,7 +184,9 @@ Menu::Menu(SDL_Window* window, gfx::Renderer& renderer, Input& input, std::strin
     info.CheckVkResultFn = check_vk;
     if (!ImGui_ImplVulkan_Init(&info)) return;
     ok_ = true;
-    hint_until_ = SDL_GetTicks() + 8000;
+    // At the first start (no settings yet), and while there is something to look at there: it lay
+    // over the picture for eight seconds at every start.
+    if (input_.settings.first_start || input_.settings.keep_file || input_.devices().empty()) hint_until_ = SDL_GetTicks() + 8000;
     app::log("apb: %s", hint_text);
     // Steering by mouse or spinner: it's captured while playing.
     SDL_SetWindowRelativeMouseMode(window_, input_.settings.steering == Steering::mouse);
@@ -221,12 +240,76 @@ void Menu::set_open(bool open) {
     finding_wheel_ = false;
     measuring_ = false;
     peek_ = close_asked_ = false;
+    paused_why_.clear();
+    about_note_.clear();
     preview_input_.clear();
     SDL_SetWindowRelativeMouseMode(window_, !open && input_.settings.steering == Steering::mouse);
     if (!open) {
         input_.settings.remember_controls();   // the wheel in use keeps its whole setup
         save();                                // closing the menu keeps what was set
     }
+}
+
+void Menu::pause_for(std::string why) {
+    if (!ok_ || open_) return;
+    app::log("apb: %s", why.c_str());
+    set_open(true);
+    paused_why_ = std::move(why);
+}
+
+bool Menu::key_bound(int scancode) const {
+    const auto is = [&](const Binding& b) { return b.kind == Binding::Kind::key && b.index == scancode; };
+    return std::ranges::any_of(input_.settings.buttons, is) || std::ranges::any_of(input_.settings.drive, is);
+}
+
+// "APB 2026-12-24 18-04-05.png", with " (2)" and on for more in one second. The game's own pixels
+// (before the window's scaling and look), upright.
+void Menu::screenshot() {
+    auto rgba = std::make_shared<std::vector<std::uint8_t>>();
+    std::uint32_t w = 0, h = 0;
+    if (!frame_source_ || !frame_source_(*rgba, w, h)) {
+        notify("No picture to take a screenshot of yet.");
+        return;
+    }
+    const std::time_t now = std::time(nullptr);
+    std::tm local{};
+#if defined(_WIN32)
+    const bool converted = localtime_s(&local, &now) == 0;
+#else
+    const bool converted = localtime_r(&now, &local) != nullptr;
+#endif
+    char stamp[32] = "unknown time";
+    if (converted) std::strftime(stamp, sizeof stamp, "%Y-%m-%d %H-%M-%S", &local);
+    files_.post([this, rgba, w, h, dir = qilin::native_path(path_).parent_path() / "screenshots", base = std::string("APB ") + stamp] {
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        std::string said = "The screenshot couldn't be written: too many in one second.";
+        for (int n = 1; n <= 99; ++n) {
+            const auto file = dir / qilin::native_path(base + (n > 1 ? strf(" (%d)", n) : std::string()) + ".png");
+            if (std::filesystem::exists(file, ec)) continue;
+            std::string error;
+            said = persist::replace(qilin::utf8_path(file), host::png_rgb(*rgba, w, h), &error) ? "Screenshot: " + qilin::utf8_path(file)
+                                                                                              : "The screenshot couldn't be written: " + error;
+            break;
+        }
+        const std::lock_guard hold(written_mutex_);
+        written_notices_.push_back(std::move(said));
+    });
+}
+
+std::string Menu::details() const {
+    int w = 0, h = 0;
+    SDL_GetWindowSizeInPixels(window_, &w, &h);
+    double hz = 0;
+    (void)display_repeats(window_, input_.settings.display, &hz, !no_vsync);
+    std::string text = std::string(build_line()) + "\nSystem: " + SDL_GetPlatform() +
+                       strf(", %d threads, %d MB of memory", SDL_GetNumLogicalCPUCores(), SDL_GetSystemRAM()) +
+                       "\nGraphics: " + renderer_.device_name() + (renderer_.driver().empty() ? "" : ", driver " + renderer_.driver());
+    if (!renderer_.refused_devices().empty()) text += "\nNot used: " + renderer_.refused_devices();
+    text += strf("\nWindow: %dx%d%s, %.0f Hz\nControllers: ", w, h, input_.settings.display.fullscreen ? ", full screen" : "", hz);
+    if (input_.devices().empty()) text += "none";
+    for (std::size_t i = 0; i < input_.devices().size(); ++i) text += (i ? ", " : "") + input_.devices()[i].name;
+    return text + "\nSettings not at their defaults:\n  " + input_.settings.changed_from_defaults("\n  ") + "\n";
 }
 
 void Menu::save() {
@@ -241,7 +324,7 @@ void Menu::save() {
     // Windows retried for up to half a second while a scanner holds it) held the game's frame for it. The
     // settings as they are now go; saves are written in turn, so the newest is the last.
     files_.post([this, path = path_, text = input_.settings.text(), failed] {
-        if (persist::replace(path, text)) return;
+        if (save_settings_text(path, text)) return;
         const std::lock_guard hold(written_mutex_);
         written_notices_.push_back(failed);
     });
@@ -330,11 +413,13 @@ void Menu::handle(const SDL_Event& e) {
             frames_wanted_ = capture_frames, frames_.clear();
             capture_last_frame_ms_ = capture_last_picture_ms_ = SDL_GetTicks();
         }
+        // (Unless the player has F12 as a control.)
+        if (e.key.key == SDLK_F12 && ok_ && listening_button_ < 0 && input_.listening() == Input::Listen::none && !key_bound(SDL_SCANCODE_F12)) screenshot();
         if (e.key.key == SDLK_F1) toggle();
         if (open_ && ok_ && (e.key.key == SDLK_PAGEUP || e.key.key == SDLK_PAGEDOWN) && listening_button_ < 0 && !ImGui::GetIO().WantTextInput)
             select_page_ = (page_ + (e.key.key == SDLK_PAGEDOWN ? 1 : 2)) % 3;
 #if !defined(QILIN_IOS)   // iPadOS: the whole screen, always
-        if (e.key.key == SDLK_F11 || (e.key.key == SDLK_RETURN && (e.key.mod & SDL_KMOD_ALT))) {
+        if (e.key.key == SDLK_F11 || ((e.key.key == SDLK_RETURN || e.key.key == SDLK_KP_ENTER) && (e.key.mod & SDL_KMOD_ALT))) {
             set_fullscreen(!input_.settings.display.fullscreen);
             save();
         }
@@ -513,6 +598,11 @@ void Menu::frame(bool away) {
             }
             ImGui::EndPopup();
         }
+        if (!paused_why_.empty()) {
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.2f, 1.0f), "%s", paused_why_.c_str());
+            ImGui::PopTextWrapPos();
+        }
         ImGui::Separator();
         ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.45f);   // sliders take half; their labels the rest
         ImGui::PushTextWrapPos(0.0f);   // APB's window is upright and narrow: text wraps
@@ -601,7 +691,7 @@ void Menu::finish_capture(bool exiting) {
     // report about steering or the pedal had only the settings, and needed a second round for these.
     capture->controllers = input_.diagnostics();
     std::string info = std::string(build_line()) + "\n";
-    info += "graphics device: " + renderer_.device_name() + "\n";
+    info += "graphics device: " + renderer_.device_name() + (renderer_.driver().empty() ? "" : ", driver " + renderer_.driver()) + "\n";
     const gfx::Config& c = renderer_.config();
     info += strf("internal resolution: 1x (%u x %u, the board's own)\n", static_cast<unsigned>(c.width), static_cast<unsigned>(c.height));
     const auto ft = frame_times_.summary();
@@ -675,6 +765,10 @@ void Menu::draw_frame_times() {
 void Menu::controls_tab() {
     ImGui::SeparatorText("Controllers");
     if (input_.devices().empty()) ImGui::TextDisabled("None connected: the keyboard plays the cabinet.");
+    for (const std::string& name : input_.refused_pads())
+        ImGui::TextWrapped("%s is connected, but this account may not read it. Install the steam-devices package (it has the rules that allow it), "
+                           "then connect the controller again.", name.c_str());
+    ImGui::Checkbox("Pause when a controller is disconnected", &input_.settings.pause_controller_lost);
     for (const auto& d : input_.devices()) {
         ImGui::BulletText("%s  (%s; %d axes, %d buttons%s)", d.name.c_str(), Input::type_name(d.type), SDL_GetNumJoystickAxes(d.joystick),
                           SDL_GetNumJoystickButtons(d.joystick), SDL_IsJoystickHaptic(d.joystick) ? "; force feedback" : "");
@@ -1117,7 +1211,8 @@ void Menu::display_tab() {
             if (ImGui::Selectable(name.c_str(), d.gpu == name)) d.gpu = name;
         ImGui::EndCombo();
     }
-    ImGui::TextDisabled("In use: %s. A change takes effect the next time the game starts.", renderer_.device_name().c_str());
+    ImGui::TextDisabled("In use: %s. A change takes effect the next time the game starts.", renderer_.device_label().c_str());
+    if (!renderer_.refused_devices().empty()) ImGui::TextDisabled("Can't be used: %s", renderer_.refused_devices().c_str());
 }
 
 void Menu::game_tab() {
@@ -1138,6 +1233,7 @@ void Menu::game_tab() {
     if (!input_.settings.pause_unfocused)
         ImGui::TextDisabled("The game and its sound go on behind other windows; the controls work when it's in front.");
 #endif
+    ImGui::Checkbox("Pause when the computer sleeps", &input_.settings.pause_asleep);
     // The playback device: the system's default (followed when it changes), or one by name.
     if (!sound_devices_loaded_) sound_devices_ = AudioOutput::playback_devices(), sound_devices_loaded_ = true;
     const bool unplugged = !sound.device.empty() && std::ranges::find(sound_devices_, sound.device) == sound_devices_.end();
@@ -1214,6 +1310,21 @@ void Menu::game_tab() {
     ImGui::TextWrapped("Settings file: %s", path_.c_str());
     const auto folder = qilin::native_path(path_).parent_path().u8string();
     ImGui::TextWrapped("Saves (high scores and audits): %s", std::string(folder.begin(), folder.end()).c_str());
+#if !defined(QILIN_IOS) && !defined(__ANDROID__)
+    if (ImGui::Button("Open the data folder")) {
+        const bool opened = SDL_OpenURL(folder_url(qilin::native_path(path_).parent_path()).c_str());
+        about_note_ = opened ? std::string() : "The system couldn't open the folder.";
+    }
+    beside(ImGui::CalcTextSize("Copy details for a report").x + 2 * ImGui::GetStyle().FramePadding.x);
+#endif
+    if (ImGui::Button("Copy details for a report"))
+        about_note_ = SDL_SetClipboardText(details().c_str()) ? "Copied: paste it into your report." : "The system refused the copy.";
+    beside(ImGui::CalcTextSize("Take a screenshot (F12)").x + 2 * ImGui::GetStyle().FramePadding.x);
+    if (ImGui::Button("Take a screenshot (F12)")) {
+        screenshot();
+        about_note_ = "The picture goes to the screenshots folder in the data folder.";
+    }
+    if (!about_note_.empty()) ImGui::TextWrapped("%s", about_note_.c_str());
 }
 
 }  // namespace qilin::app

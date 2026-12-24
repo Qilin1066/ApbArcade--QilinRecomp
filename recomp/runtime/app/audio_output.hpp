@@ -3,9 +3,11 @@
 #include <algorithm>
 #include <cstdint>
 #include <atomic>
+#include <memory>
 #include <mutex>
 #include <span>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace qilin::app {
@@ -67,6 +69,24 @@ private:
     int extra_ = 0, calm_ = 0;
 };
 
+// The player's volume on the samples: a change takes 10 ms from the old level to the new one. The
+// slider moved by whole steps between two batches of sound, each a click ("zipper noise").
+class VolumeRamp {
+public:
+    static constexpr float per_frame = 1.0f / 559;   // full to silent in 10 ms at the board's rate
+    void set(float level) { now_ = to_ = level; }    // at once (nothing is playing)
+    void towards(float level) { to_ = level; }
+    // At the board's own level, with nothing to do: the samples go out as the chips made them.
+    [[nodiscard]] bool plain() const { return now_ == 1.0f && to_ == 1.0f; }
+    float next() {
+        if (now_ < to_) now_ = std::min(now_ + per_frame, to_);
+        else if (now_ > to_) now_ = std::max(now_ - per_frame, to_);
+        return now_;
+    }
+private:
+    float now_ = 1.0f, to_ = 1.0f;
+};
+
 // Owned by the audio worker during play. Call pause only after draining
 // the worker, and destroy only after joining it.
 class AudioOutput {
@@ -85,6 +105,8 @@ public:
     // worth a reopen. From any thread.
     [[nodiscard]] bool standing_in() const { return standing_in_.load(); }
     bool push(std::span<const std::int16_t> samples);
+    // The worker's: a device is being opened aside, or will be at the next push.
+    [[nodiscard]] bool opening() const { return opening_ || reopen_.load(); }
     bool pause();
     // The player's volume, 0 to 100 percent of the board's own level. From
     // any thread; the worker applies it to the stream with the next sound.
@@ -96,7 +118,14 @@ public:
         { const std::lock_guard lock(device_mutex_); if (device_ == name) return; device_ = name; }
         request_reopen();
     }
-    // The playback devices' names, as SDL lists them now.
+    // Two devices of one name (two of the same headset) are listed apart as "Name", "Name (2)", ...:
+    // the k-th of that name in the system's order.
+    static std::vector<std::string> numbered_names(const std::vector<std::string>& system_names);
+    // The device listed by that name now, or 0.
+    static SDL_AudioDeviceID find_device(const std::string& name);
+    // Held while a device is opened aside, and by whoever starts SDL's audio meanwhile.
+    static std::mutex& subsystem_mutex();
+    // The playback devices' names, as SDL lists them now, numbered.
     static std::vector<std::string> playback_devices();
     // Snapshot counters without touching the worker-owned SDL stream.
     [[nodiscard]] std::string diagnostics() const;
@@ -108,7 +137,24 @@ public:
         return reason_;
     }
 private:
-    void open();
+    // Opening a device can take the system half a second and more (a Bluetooth headset, a driver
+    // waking up): on the worker, the game stood still once four frames of sound waited for it. A
+    // thread of its own opens it; push takes it once it is there, and drops the sound meanwhile
+    // (or plays on with the device it has).
+    struct Opened {
+        SDL_AudioStream* stream = nullptr;
+        bool named = false;      // the device chosen by name, not the default
+        std::string wanted, error;
+    };
+    struct Opening : Opened {
+        std::atomic<bool> done{false};
+        std::thread thread;
+    };
+    static Opened open_device(std::string wanted, bool try_named);
+    void open();                 // here and now (the start)
+    void open_aside();
+    void take(Opened opened);
+    std::unique_ptr<Opening> opening_;
     void unavailable();
     bool queue(std::span<const std::int16_t> samples);
     std::atomic<State> state_{State::unavailable};
@@ -124,7 +170,7 @@ private:
         const std::lock_guard lock(reason_mutex_);
         reason_ = why && *why ? why : "no reason given";
     }
-    int applied_volume_ = 100;   // a new stream starts at full
+    VolumeRamp volume_ramp_;
     Uint64 retry_at_ = 0;
     // Between tries while there's no device (or one that stops taking sound): one second, doubled
     // at each failure to sixteen, so an outage doesn't stall the game for a reopen every second;
@@ -141,6 +187,6 @@ private:
     // dry) fades in over its first frames: begun mid-waveform, it clicked.
     static constexpr int fade_frames = 256;   // 4.6 ms at the board's rate
     int fade_left_ = 0;
-    std::vector<std::int16_t> faded_;
+    std::vector<std::int16_t> faded_;   // the samples with the fade and the volume in them
 };
 } // namespace qilin::app

@@ -22,6 +22,9 @@
 #include "system2_video.hpp"
 #include "t11_decoder.hpp"
 #include "vrange.hpp"
+#include "gfx/card_choice.hpp"
+#include "gfx/show_watch.hpp"
+#include "gfx/surface_tries.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1404,8 +1407,9 @@ void test_pokey_random() {
     CHECK(chip.read(8, 0x37, 10000000000LL) == 0x37);
 }
 
-void test_audio_worker() {
+void test_audio_worker(bool threaded) {
     using namespace qilin::sys2;
+    AudioWorker::refuse_thread = !threaded;   // (none to be had: submit mixes itself, the same samples)
     std::vector<std::int16_t> expected, actual;
     Audio reference;
     AudioWorker worker([&](std::span<const std::int16_t> pcm) {
@@ -1436,10 +1440,53 @@ void test_audio_worker() {
     CHECK(!worker.submit(6000000));
     // A failed output wakes a blocked producer/drainer and shuts down cleanly.
     AudioWorker rejected([](std::span<const std::int16_t>) { return false; });
-    CHECK(rejected.submit(30000));
+    const bool taken = rejected.submit(30000);
+    CHECK(taken || !threaded);
     CHECK(!rejected.drain());
     CHECK(!rejected.error().empty());
     CHECK(!rejected.submit(60000));
+    AudioWorker::refuse_thread = false;
+}
+
+// The renderer's decisions that need no graphics card.
+void test_window_and_card() {
+    using namespace qilin::gfx;
+    const auto id = [](std::uint8_t n) { std::array<std::uint8_t, 16> u{}; u[0] = n; return u; };
+    const auto chosen = [](std::vector<Card> cards, const std::string& wanted) {
+        label_cards(cards);
+        const int at = choose_card(cards, wanted);
+        return at < 0 ? std::string("none") : cards[static_cast<std::size_t>(at)].label + "/" + std::to_string(cards[static_cast<std::size_t>(at)].id[0]);
+    };
+    const Card fast{"Fast", id(1), false, 4}, twin{"Fast", id(2), false, 4}, lesser{"Small", id(3), false, 3}, cpu{"llvmpipe", id(4), true, 1};
+    Card broken = lesser;
+    broken.score = 0;
+    CHECK(chosen({fast, lesser, cpu}, "") == "Fast/1" && chosen({cpu, lesser, fast}, "Small") == "Small/3" && chosen({broken, fast}, "Small") == "Fast/1");
+    CHECK(chosen({fast, lesser, twin}, "Fast (2)") == "Fast (2)/2" && chosen({fast, fast}, "Fast (2)") == "Fast/1");
+    CHECK(chosen({broken, cpu}, "") == "/4" && chosen({broken}, "") == "none");
+
+    // Frames that don't reach the window: said after three seconds, and when they do again.
+    const auto at = [](int ms) { return ShowWatch::Time{} + std::chrono::hours(1) + std::chrono::milliseconds(ms); };
+    ShowWatch w;
+    CHECK(w.shown(at(0)).empty() && w.missed(at(10), "x").empty() && w.shown(at(20)).empty());
+    CHECK(w.missed(at(100), "x").empty() && !w.remake(at(2000)) && w.remake(at(2100)) && !w.remake(at(2200)));
+    CHECK(!w.missed(at(3200), "x").empty() && w.missed(at(3300), "x").empty() && !w.remake(at(6000)) && w.remake(at(6100)));
+    CHECK(w.shown(at(7100)) == "frames reach the window again, after 7.0 s");
+    (void)w.missed(at(8000), "x"), w.idle();
+    CHECK(w.missed(at(20000), "x").empty());   // minimised meanwhile: counted from here
+    int said = 0;
+    for (int i = 0; i < 60; ++i) said += !w.made_again(at(30000 + i * 16), "out of date").empty();
+    for (int i = 0; i < 60; ++i) said += !w.made_again(at(60000 + i * 1000), "ok").empty();
+    CHECK(said == 1);
+
+    // A lost surface: tried ten times a second for half a minute; time asleep isn't trying.
+    SurfaceTries tries;
+    CHECK(tries.due(at(0)) && !tries.losing() && tries.lost(at(0)) && tries.losing() && !tries.due(at(50)) && tries.due(at(100)));
+    bool going = true;
+    for (int ms = 100; ms < 30000; ms += 100) going = going && tries.lost(at(ms));
+    CHECK(going && !tries.lost(at(30000)));
+    CHECK(tries.lost(at(90000)) && tries.lost(at(90100)));   // (a minute with no try between: from the start)
+    tries.shown();
+    CHECK(!tries.losing() && tries.due(at(90101)));
 }
 
 void test_persistence() {
@@ -1503,6 +1550,7 @@ void test_persistence() {
         fs::remove(background + ".bak");
         fs::create_directory(background + ".bak");
         CHECK(writer.poll_in_background(second, 15000));
+        // (Told by the poll after it, not by the one that hands it over, however quick it was.)
         writer.wait_written();
         CHECK(!writer.poll_in_background(second, 15001) && !writer.error().empty());
         CHECK(Eeprom(background).load(got) == Eeprom::Loaded::primary && got == first);
@@ -1510,6 +1558,18 @@ void test_persistence() {
         (void)writer.poll_in_background(second, 20001);   // (the failed write's answer, or this one's if it was quick)
         writer.wait_written();
         CHECK(writer.poll_in_background(second, 20002) && Eeprom(background).load(got) == Eeprom::Loaded::primary && got == second);
+    }
+    // No thread to be had from the system: the poll writes the bytes itself.
+    {
+        const auto alone = (dir / "alone.bin").string();
+        Eeprom::Bytes first{}, got{};
+        first.fill(0x33);
+        Eeprom::refuse_thread = true;
+        Eeprom writer(alone);
+        CHECK(writer.load(got) == Eeprom::Loaded::fresh);
+        CHECK(writer.poll_in_background(first, 5000));
+        CHECK(Eeprom(alone).load(got) == Eeprom::Loaded::primary && got == first);
+        Eeprom::refuse_thread = false;
     }
     // The file thread (the menu's settings saves and F9's captures): jobs run in the order posted, off the
     // poster's thread; wait() returns once all have run; one that throws doesn't stop the next; the destructor
@@ -1954,7 +2014,9 @@ int main() {
     test_wav_clock();
     test_movies_and_profiles();
     test_pokey_random();
-    test_audio_worker();
+    test_audio_worker(true);
+    test_audio_worker(false);
+    test_window_and_card();
     test_controls();
     test_rom_set();
     test_memory_map();

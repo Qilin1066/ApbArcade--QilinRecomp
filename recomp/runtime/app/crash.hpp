@@ -19,8 +19,11 @@
 #include <filesystem>
 
 namespace qilin::app {
-// Once, at the start of main: Windows' unhandled-exception filter; elsewhere
-// one-shot handlers for SIGSEGV, SIGBUS, SIGILL and SIGFPE; and std::terminate's.
+// Once, at the start of main: Windows' unhandled-exception filter and the C library's abort,
+// invalid-argument and pure-call handlers; elsewhere handlers for SIGSEGV, SIGBUS, SIGILL, SIGFPE,
+// SIGABRT and SIGTRAP; std::terminate's; and `new`'s, which asks again for up to two seconds for
+// memory the system refuses. One report at a time: a second thread that fails waits for the first.
+// On Windows a message box shows the reason too when nobody would see stderr (a double-click).
 void report_crashes();
 // The same for another thread (the audio worker): its std::terminate handler, and the
 // room its crash handler needs after a stack overflow. Once on that thread.

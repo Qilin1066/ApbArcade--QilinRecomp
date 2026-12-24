@@ -29,7 +29,7 @@ builds=${QILIN_ANDROID_BUILD:-$root/build-android}
 
 . "$here/games.sh"
 # This project's part: the archive of the runtime and the program the APK carries.
-kit_targets="apb_kit qilin"
+kit_targets="apb_kit apb_kit_link_check qilin"
 case $version in
     *[!0-9.]*|""|*.*.*.*|*.|.*|*..*) code=2 ;;  # a development build (the previews were 2); also 1.2.3.4 or 1.2. (not a number to add up)
     *) IFS=. read -r major minor patch <<< "$version"
@@ -50,6 +50,8 @@ build_apk() {
         -DQILIN_PLAYER_KIT=ON -DQILIN_WERROR=ON
     # shellcheck disable=SC2086
     cmake --build "$build" --target $kit_targets --parallel "$(nproc)"
+    # The runtime with a stand-in for the game's code: a library the app can load.
+    python3 "$here/check-android-libs.py" --ndk "$ANDROID_NDK" --abi "$abi" "$build/libapb_kit_link_check.so"
     rm -rf "$stage/licences-$abi"
     copy_licences "$stage/licences-$abi" "$build"
     project=$stage/project-$abi
@@ -61,6 +63,12 @@ build_apk() {
     fi
     cp "$build/_deps/sdl3-src/android-project/gradlew" "$project/"
     chmod +x "$project/gradlew"
+    # What Gradle downloads is asked for again when a server refuses (Maven Central's 429 has cost a release its APK);
+    # the build itself then runs once.
+    for attempt in 1 2 3; do
+        (cd "$project" && ./gradlew --no-daemon -q -PqilinNdk="$ANDROID_NDK" -PqilinAbi="$abi" :app:dependencies > /dev/null) && break
+        [ $attempt = 3 ] || { echo "Gradle's downloads failed: again in a minute" >&2; sleep 60; }
+    done
     (cd "$project" && ./gradlew --no-daemon --max-workers 2 -PqilinVersion="$version" -PqilinVersionCode="$code" \
         -PqilinNdk="$ANDROID_NDK" -PqilinAbi="$abi" "$@")
 }

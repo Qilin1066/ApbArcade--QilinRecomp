@@ -5,6 +5,7 @@
 #include "profile.hpp"
 
 #include <cstdio>
+#include "linux_pads.hpp"
 #include "text.hpp"
 
 #include <algorithm>
@@ -21,8 +22,13 @@
 #include <limits>
 #include <locale>
 #include <map>
+#include <mutex>
 #include <set>
 #include <sstream>
+#if defined(__linux__) && !defined(__ANDROID__)
+#include <cerrno>
+#include <unistd.h>
+#endif
 
 #include "../../../tools/player-kit/launcher/profile_redaction.hpp"
 
@@ -238,8 +244,15 @@ std::string Binding::describe() const {
 
 // ---- Settings ---------------------------------------------------------------
 
+// Each settings file as it was last read or written here, byte for byte (save_settings_text).
+static std::mutex seen_mutex;
+static std::map<std::string, std::string>& last_seen() {
+    static std::map<std::string, std::string> files;
+    return files;
+}
+
 bool Settings::load(const std::string& path) {
-    keep_file = false;
+    keep_file = first_start = false;
     const auto native = qilin::native_path(path);
     // A file that is there but can't be read (another user's, held open by a
     // sync client, a cloud placeholder not downloaded) is never replaced by
@@ -252,6 +265,7 @@ bool Settings::load(const std::string& path) {
     std::error_code ec;
     if (!std::filesystem::is_regular_file(native, ec)) {
         keep_file = there();
+        first_start = !keep_file;
         return false;
     }
     std::ifstream in(native, std::ios::binary);
@@ -267,6 +281,10 @@ bool Settings::load(const std::string& path) {
         return false;
     }
     text.append(buffer.data(), static_cast<std::size_t>(in.gcount()));
+    {
+        const std::lock_guard lock(seen_mutex);
+        last_seen()[path] = text;
+    }
     // An editor's byte-order mark; a file saved as UTF-16 (Notepad's
     // "Unicode"), read as the UTF-8 it stands for; old Mac line ends (CR
     // alone) as lines, where they were one line with only its first setting.
@@ -361,10 +379,17 @@ bool Settings::load(const std::string& path) {
     display.window_width = static_cast<int>(std::clamp(num("window_width", 0), 0.0, 16384.0));
     display.window_height = static_cast<int>(std::clamp(num("window_height", 0), 0.0, 16384.0));
     if (display.window_width == 0 || display.window_height == 0) display.window_width = display.window_height = 0;
+    display.window_maximized = flag("window_maximized", false);
+    display.window_place.reset();
+    // (Both or none, and within what a desktop of many displays has: anything else is "centred".)
+    if (const double x = num("window_x", 1e9), y = num("window_y", 1e9); std::abs(x) <= 65536 && std::abs(y) <= 65536)
+        display.window_place = {static_cast<int>(x), static_cast<int>(y)};
     sound.volume = static_cast<int>(std::clamp(num("volume", 100), 0.0, 100.0));
     sound.device = std::string(get("sound_device"));
     rom_dir = std::string(get("rom_dir"));
     pause_unfocused = flag("pause_unfocused", true);
+    pause_asleep = flag("pause_asleep", false);
+    pause_controller_lost = flag("pause_controller_lost", false);
     // The DIP switches as the bank's byte (0x2c, or 44); anything else is MAME's default, 0.
     const auto bank = [&](std::string_view key) {
         const double v = num(key, 0);
@@ -456,7 +481,55 @@ bool built_in_key(const ControlSettings& c, int scancode, int button) {
 
 bool Settings::save(const std::string& path) const {
     if (keep_file) return false;   // (load: a file there that couldn't be read is left as it is)
-    return persist::replace(path, text());
+    return save_settings_text(path, text());
+}
+
+bool save_settings_text(const std::string& path, const std::string& text, std::string* error) {
+    const std::lock_guard lock(seen_mutex);   // (saves in turn too)
+    auto& seen = last_seen();
+    std::string there;
+    if (std::ifstream in(qilin::native_path(path), std::ios::binary); in) {
+        there.assign(std::istreambuf_iterator<char>(in), {});
+        if (in.bad()) there.clear();
+    }
+    if (!there.empty()) {
+        if (there == text) {
+            seen[path] = text;
+            return true;
+        }
+        if (const auto at = seen.find(path); at != seen.end() && at->second != there && persist::replace(path + ".edited", there))
+            app::log("apb: %s was changed while the game ran; that copy is kept as %s.edited", path.c_str(), path.c_str());
+    }
+    if (!persist::replace(path, text, error)) return false;
+    seen[path] = text;
+    return true;
+}
+
+std::string Settings::changed_from_defaults(std::string_view between) const {
+    const auto lines = [](const Settings& s) {
+        std::istringstream in(s.text());
+        std::vector<std::pair<std::string, std::string>> out;
+        for (std::string line; std::getline(in, line);)
+            if (const auto eq = line.find(" = "); eq != std::string::npos && line[0] != '#') out.emplace_back(line.substr(0, eq), line.substr(eq + 3));
+        return out;
+    };
+    Settings mine = *this;
+    mine.profiles.clear();      // (the wheel in use is in the lines before them)
+    mine.other_lines.clear();
+    std::map<std::string, std::string, std::less<>> usual;
+    for (auto& [key, value] : lines(Settings{})) usual.emplace(std::move(key), std::move(value));
+    std::string changed;
+    for (const auto& [key, value] : lines(mine)) {
+        if (key.starts_with("profile.") || key.ends_with("_name") || key == "window_x" || key == "window_y") continue;
+        const auto it = usual.find(key);
+        if (it != usual.end() ? it->second == value : value.empty()) continue;
+        // (Names of the player's own things: which kind of binding, and that the rest are set.)
+        const bool named = key == "sound_device" || key == "rom_dir" || key == "moza_sdk" || key == "monitor";
+        const auto colon = value.find(':');
+        const bool device = value.starts_with("button:") || value.starts_with("axis:") || value.starts_with("hat:");
+        changed += (changed.empty() ? "" : std::string(between)) + key + " = " + (named ? "(set)" : device ? value.substr(0, colon) : value);
+    }
+    return changed.empty() ? "none" : changed;
 }
 
 std::string Settings::text() const {
@@ -475,9 +548,12 @@ std::string Settings::text() const {
     out << "performance_overlay = " << (display.performance_overlay ? 1 : 0) << '\n';
     if (display.window_width > 0 && display.window_height > 0)
         out << "window_width = " << display.window_width << "\nwindow_height = " << display.window_height << '\n';
+    if (display.window_place) out << "window_x = " << display.window_place->first << "\nwindow_y = " << display.window_place->second << '\n';
+    if (display.window_maximized) out << "window_maximized = 1\n";
     out << "volume = " << sound.volume << "\nsound_device = " << sound.device << '\n';
     out << "rom_dir = " << rom_dir << '\n';
     out << "pause_unfocused = " << (pause_unfocused ? 1 : 0) << '\n';
+    out << strf("pause_asleep = %d\npause_controller_lost = %d\n", pause_asleep ? 1 : 0, pause_controller_lost ? 1 : 0);
     out << strf("dsw0 = 0x%02x\ndsw1 = 0x%02x\n", static_cast<unsigned>(dsw0), static_cast<unsigned>(dsw1));
     auto saved_profiles = profiles;
     if (steering == Steering::wheel && is_guid(wheel_axis.device))
@@ -695,6 +771,29 @@ void Input::reset_motion() {
         if (const Device* d = axis_device(settings.wheel_axis)) wheel_.observe(axis_of(d->joystick, settings.wheel_axis.index));
 }
 
+bool Input::was_playing(SDL_JoystickID id) const { return std::ranges::find(played_, id) != played_.end(); }
+void Input::note_played(SDL_JoystickID id) {
+    if (playing && !was_playing(id)) played_.push_back(id);
+}
+
+const std::vector<std::string>& Input::refused_pads() {
+#if defined(__linux__) && !defined(__ANDROID__)
+    const Uint64 now = SDL_GetTicks();
+    if (refused_at_ && now - refused_at_ < 3000) return refused_;
+    refused_at_ = std::max<Uint64>(now, 1);
+    refused_.clear();
+    std::ifstream in("/proc/bus/input/devices");
+    std::stringstream list;
+    list << in.rdbuf();
+    for (const ListedPad& pad : listed_pads(list.str()))
+        if (access(("/dev/input/" + pad.event).c_str(), R_OK) != 0 && errno == EACCES && std::ranges::find(refused_, pad.name) == refused_.end())
+            refused_.push_back(pad.name);
+    // (One SDL reads another way, through its hidraw device, is there all the same.)
+    if (!devices_.empty()) refused_.clear();
+#endif
+    return refused_;
+}
+
 void Input::set_playing(bool value) {
     requested_playing_ = value;
     const bool effective = value && focused_;
@@ -702,6 +801,8 @@ void Input::set_playing(bool value) {
     resuming_ = effective && !was_playing_;
     playing = effective;
     was_playing_ = effective;
+    clear_quick();   // (a press in the menu or another window isn't the game's)
+    if (effective) played_.clear();
     reset_motion();
     for (auto& d : devices_) start_force(d);
 }
@@ -723,14 +824,15 @@ double Input::read(const Binding& b) const {
     case Binding::Kind::key: {
         int count = 0;
         const bool* keys = SDL_GetKeyboardState(&count);
-        return keys && b.index >= 0 && b.index < count && keys[b.index] ? 1 : 0;
+        return (keys && b.index >= 0 && b.index < count && keys[b.index]) || std::ranges::find(quick_keys_, b.index) != quick_keys_.end() ? 1 : 0;
     }
     // A button or hat on any controller of the binding's kind: two identical controllers share
     // one GUID, and the second one's press went unread (find gives the first).
     case Binding::Kind::button:
         for (const Device& d : devices_)
             if (d.guid == b.device && b.index >= 0 && b.index < SDL_GetNumJoystickButtons(d.joystick) &&
-                SDL_GetJoystickButton(d.joystick, b.index))
+                (SDL_GetJoystickButton(d.joystick, b.index) ||
+                 std::ranges::find(quick_buttons_, std::pair{d.id, b.index}) != quick_buttons_.end()))
                 return 1;
         return 0;
     case Binding::Kind::axis:
@@ -742,7 +844,9 @@ double Input::read(const Binding& b) const {
     case Binding::Kind::hat:
         for (const Device& d : devices_)
             if (d.guid == b.device && b.index >= 0 && b.index < SDL_GetNumJoystickHats(d.joystick) &&
-                (SDL_GetJoystickHat(d.joystick, b.index) & b.value))
+                ((SDL_GetJoystickHat(d.joystick, b.index) & b.value) || std::ranges::any_of(quick_hats_, [&](const QuickHat& q) {
+                    return q.id == d.id && q.hat == b.index && (q.value & b.value) != 0;
+                })))
                 return 1;
         return 0;
     default: return 0;
@@ -756,7 +860,11 @@ void Input::handle(const SDL_Event& e) {
     case SDL_EVENT_WINDOW_FOCUS_GAINED: set_focused(true); break;
     case SDL_EVENT_JOYSTICK_ADDED: add(e.jdevice.which); break;
     case SDL_EVENT_JOYSTICK_REMOVED: remove(e.jdevice.which); break;
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        if (playing) quick_pad_.emplace_back(e.gbutton.which, e.gbutton.button);
+        break;
     case SDL_EVENT_JOYSTICK_AXIS_MOTION:
+        if (e.jaxis.value > 16384 || e.jaxis.value < -16384) note_played(e.jaxis.which);
         for (auto& d : devices_) if (d.id == e.jaxis.which && e.jaxis.axis < d.axis_min.size()) {
             d.axis_min[e.jaxis.axis] = std::min(d.axis_min[e.jaxis.axis], static_cast<int>(e.jaxis.value));
             d.axis_max[e.jaxis.axis] = std::max(d.axis_max[e.jaxis.axis], static_cast<int>(e.jaxis.value));
@@ -774,6 +882,7 @@ void Input::handle(const SDL_Event& e) {
         if (playing && std::isfinite(e.motion.xrel)) mouse_dx_ += e.motion.xrel;
         break;
     case SDL_EVENT_KEY_DOWN:
+        if (playing && !e.key.repeat) quick_keys_.push_back(static_cast<int>(e.key.scancode));
         // Escape, F1, F2, F3, F9 and F11 are the program's (the menu, the test
         // switch, frame times, a capture for a report, full screen), never a cabinet button.
         if (listen_ == Listen::button && !e.key.repeat && bindable_key(e.key.scancode)) {
@@ -782,6 +891,8 @@ void Input::handle(const SDL_Event& e) {
         }
         break;
     case SDL_EVENT_JOYSTICK_BUTTON_DOWN:
+        note_played(e.jbutton.which);
+        if (playing) quick_buttons_.emplace_back(e.jbutton.which, e.jbutton.button);
         if (const Device* d = find(e.jbutton.which); listen_ == Listen::button && d &&
             e.jbutton.button < SDL_GetNumJoystickButtons(d->joystick)) {
             heard_ = Binding{Binding::Kind::button, d->guid, d->name, e.jbutton.button, 0};
@@ -789,6 +900,8 @@ void Input::handle(const SDL_Event& e) {
         }
         break;
     case SDL_EVENT_JOYSTICK_HAT_MOTION:
+        if (e.jhat.value != SDL_HAT_CENTERED) note_played(e.jhat.which);
+        if (playing && e.jhat.value != SDL_HAT_CENTERED) quick_hats_.push_back({e.jhat.which, e.jhat.hat, e.jhat.value});
         if (const Device* d = find(e.jhat.which); listen_ == Listen::button && d && e.jhat.hat < SDL_GetNumJoystickHats(d->joystick) &&
             (e.jhat.value == SDL_HAT_UP || e.jhat.value == SDL_HAT_DOWN || e.jhat.value == SDL_HAT_LEFT || e.jhat.value == SDL_HAT_RIGHT)) {
             heard_ = Binding{Binding::Kind::hat, d->guid, d->name, e.jhat.hat, e.jhat.value};
@@ -872,7 +985,9 @@ void Input::apply(sys2::Inputs& in) {
 
     const bool* key = SDL_GetKeyboardState(nullptr);
     // A built-in key, unless the menu has bound it to another control (built_in_key).
-    auto key_down = [&](SDL_Scancode k, int button = -1) { return key[k] && built_in_key(settings, k, button); };
+    auto key_down = [&](SDL_Scancode k, int button = -1) {
+        return (key[k] || std::ranges::find(quick_keys_, static_cast<int>(k)) != quick_keys_.end()) && built_in_key(settings, k, button);
+    };
     // The gamepad defaults. Buttons (A/B/X, Start, Back, the d-pad) come
     // from every device SDL knows as a gamepad, a wheel's own buttons too.
     // The stick and the trigger don't come from a device bound as the wheel
@@ -890,7 +1005,10 @@ void Input::apply(sys2::Inputs& in) {
     };
     auto trigger_from = [&](const Device& d) { return d.gamepad && !is_wheel(d) && !is_pedal(d); };
     auto pad = [&](SDL_GamepadButton b) {
-        return std::ranges::any_of(devices_, [&](const Device& d) { return d.gamepad && SDL_GetGamepadButton(d.gamepad, b); });
+        return std::ranges::any_of(devices_, [&](const Device& d) {
+            return d.gamepad && (SDL_GetGamepadButton(d.gamepad, b) ||
+                                 std::ranges::find(quick_pad_, std::pair{d.id, static_cast<int>(b)}) != quick_pad_.end());
+        });
     };
     // The bound buttons, each read every frame: an axis bound as one (a trigger, a pedal) presses
     // past half its travel and lets go only below a third of it, so one resting near half
@@ -1021,6 +1139,7 @@ void Input::apply(sys2::Inputs& in) {
         pedal_ = 0;
     }
     in.leta[0] = static_cast<std::uint8_t>(in.leta[0] + controls::dial_step(counts));
+    clear_quick();   // (each shown to the game once)
     // The cabinet's DIP switches, as the Game page sets them (read by the game through the POKEYs).
     in.dsw0 = settings.dsw0;
     in.dsw1 = settings.dsw1;

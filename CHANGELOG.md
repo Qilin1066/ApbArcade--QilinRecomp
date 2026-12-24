@@ -11,6 +11,44 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 ## [Unreleased]
 
+- F12 saves a screenshot (a PNG of the game's own picture) in `screenshots` in the data folder; on a phone or iPad the Game page has a button for it. A control bound to F12 keeps it.
+- Game page: **Open the data folder** and **Copy details for a report** (version, system, graphics card and driver, the settings you changed; no folder names).
+- Controls page: **Pause when a controller is disconnected**, and Game page: **Pause when the computer sleeps**. Both are off until you turn them on.
+- The window opens where it was last left, maximized if it was, as long as a display still shows that place.
+- A button or key tapped so briefly that it was down and up within one frame reaches the game; it went unseen.
+- `gamecontrollerdb.txt` in the data folder or beside the program adds the layouts of gamepads the game doesn't know.
+- Linux: a controller that is connected but that your account may not read is named, with what to install, at the start and on the Controls page.
+- Alt+Enter works with the number pad's Enter too.
+- The hint about the settings menu shows at the first start, or with no controller connected, no longer over the picture at every start.
+- Sound: opening a playback device (a Bluetooth headset waking up, one just plugged in) no longer stops the game; the sound goes on from the old one until the new one is ready.
+- Sound: moving the volume no longer clicks.
+- Sound: two playback devices of the same name are listed apart, and the one you chose is the one used when it comes back.
+- Graphics: a window whose surface is lost (a display driver restarting, a monitor waking, an Android app coming back) is given a new one for up to half a minute; the game ended before.
+- Graphics: a graphics driver that stops answering ends the game with a message after 30 seconds, not a window frozen for good.
+- Graphics: with a graphics card that can't be started, the next one is tried.
+- Graphics: when a start ended before the first picture, the next one leaves other programs' overlays (Steam, RivaTuner, OBS and the like) out of the game; `QILIN_VULKAN_LAYERS=off` always does, `=on` never.
+- Graphics: two cards of the same make are told apart on the Display page, which also says why one can't be used.
+- Graphics: a phone or tablet turned over no longer makes the window's images again and again.
+- Graphics: a window that shows nothing for three seconds is noted in the log with the reason, and its images are made again.
+- Windows: a game closed within seconds of its start no longer ends as a crash on NVIDIA cards.
+- Closing the console, Ctrl+C, signing out or (Linux and macOS) closing the terminal ends the game as closing its window does: the high scores and settings are saved. The launcher going away no longer ends it.
+- When the computer runs out of memory for a moment the game waits two seconds for some before it gives up, and then says so.
+- A system that has no thread to spare no longer ends the game: sound is mixed and high scores are saved without one.
+- Crash reports say more: the kind of fault and the module and place it happened in, also for a library's own check failing; on Windows a message box says that the game has stopped and where its log is.
+- The log names the computer, the graphics driver and the settings that aren't at their defaults (no folder or device names).
+- Settings: a file that hasn't changed isn't written again, and one you edited while the game ran is kept as `apb.ini.edited`.
+- High scores: a save that failed is reported by the next check every time (which of two checks said it was chance).
+- The launcher is new (40): the big files can go to another folder or drive, the window speaks German, French, Spanish and Italian, and a stopped download goes on where it was. The first start after this update compiles the game once in full; later updates reuse what didn't change.
+- Windows: a game or data folder deeper than 260 characters works where Windows allows long paths.
+- The downloads' READMEs say how to set the game up on a Steam Deck, and what to do about FAT-formatted sticks and Windows 11's Smart App Control.
+- RecompLauncher lists more of the settings: vsync, the picture's look and the three pauses.
+- Android: the game is compiled several files at once, as many as the device has memory for, and a build that was stopped goes on where it was. A **Stop** button ends a copy or a build.
+- Android: a copy or a build goes on with the screen off or another app in front, and a notification says when it is done.
+- Android: a compiler that Android ended for want of memory is started again by itself, then the app says what to do; too little free storage is said before the build.
+- Android: a ROM folder in cloud storage is waited for until its list of files is whole.
+- Android: the app says why the game stopped, which Vulkan version the device has, and that there is no file picker, where it crashed or said nothing; it keeps clear of Android 15's status bar and cut-out.
+- `tools/build-apb.sh` compiles no more files at once than the computer has processors and memory for.
+- Android: **Back up saves** and **Restore saves** keep the high scores in a zip of your own; removing the app or changing phones lost them.
 - The mouse cursor hides after three seconds without the mouse over the game's window, and comes back when it moves, clicks or scrolls, or leaves the window.
 - Settings changed by a key in play (F3's frame times, F11's full screen) and F9's capture archive are written on a thread of their own: the game stopped for the synced write (apb.ini, or a capture of megabytes) each time.
 - Sound: the mixer thread runs at high priority, ahead of the game's own threads, so a busy machine doesn't make it late and run the device dry.

@@ -22,14 +22,22 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
+#include <chrono>
 #include <cmath>
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <span>
+#include <thread>
+#include <utility>
 
+#include "card_choice.hpp"
 #include "gfx.hpp"
+#include "show_watch.hpp"
+#include "surface_tries.hpp"
 #include "volk.h"
 
 // Vulkan structures are zero-initialised by naming only their sType
@@ -71,6 +79,47 @@ std::function<void(const std::string&)>& fatal_handler() {
     return handler;
 }
 
+std::function<void(const std::string&)>& log_handler() {
+    static std::function<void(const std::string&)> handler;
+    return handler;
+}
+// A line for the log: the program's (set_log_handler), else stderr.
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((format(printf, 1, 2)))
+#endif
+void say(const char* format, ...) {
+    va_list args, again;
+    va_start(args, format);
+    va_copy(again, args);
+    const int n = std::vsnprintf(nullptr, 0, format, args);
+    va_end(args);
+    std::string text(size_t(std::max(n, 0)), '\0');
+    std::vsnprintf(text.data(), text.size() + 1, format, again);
+    va_end(again);
+    if (log_handler()) log_handler()(text);
+    else std::fprintf(stderr, "%s\n", text.c_str());
+}
+
+// Other programs' implicit layers: overlays, recorders and shader caches that load into every
+// Vulkan program (by their names' starts, any case), and the switches their makers give to keep
+// them out of one (older loaders don't know VK_LOADER_LAYERS_DISABLE).
+constexpr const char* kOverlayLayers[] = {
+    "VK_LAYER_VALVE_steam_overlay", "VK_LAYER_VALVE_steam_fossilize", "VK_LAYER_OBS_HOOK",        "VK_LAYER_RTSS",
+    "VK_LAYER_OW_OVERLAY",          "VK_LAYER_OW_OBS_HOOK",           "VK_LAYER_bandicam_helper", "VK_LAYER_reshade",
+    "VK_LAYER_EOS_Overlay",         "VK_LAYER_MANGOHUD_overlay",
+};
+constexpr const char* kOverlaySwitches[] = {
+    "DISABLE_VK_LAYER_VALVE_steam_overlay_1", "DISABLE_VK_LAYER_VALVE_steam_fossilize_1", "DISABLE_VULKAN_OBS_CAPTURE",
+    "DISABLE_RTSS_LAYER", "DISABLE_MANGOHUD",
+};
+void set_environment(const char* name, const char* value) {
+#if defined(_WIN32)
+    _putenv_s(name, value);   // (the C library's copy and the process's, which the loader reads)
+#else
+    setenv(name, value, 1);
+#endif
+}
+
 // A result by its name, for the log (Mario Kart: Double Dash!!'s list).
 const char* result_name(VkResult r) {
     switch (r) {
@@ -100,22 +149,50 @@ const char* result_name(VkResult r) {
     }
 }
 
-[[noreturn]] void fatal(const char* what, VkResult r) {
-    std::fflush(stdout);
-    std::fprintf(stderr, "qilin: Vulkan: %s failed with %s (VkResult %d)\n", what, result_name(r), int(r));
+// Ends the program: the handler first (what must be kept, and the player told why).
+[[noreturn]] void stop_with(const std::string& message) {
     static bool ending = false;   // the handler's own Vulkan failure doesn't run it again
     if (!ending && fatal_handler()) {
         ending = true;
+        fatal_handler()(message);
+    }
+    std::exit(3);
+}
+[[noreturn]] void fatal(const char* what, VkResult r) {
+    std::fflush(stdout);
+    std::fprintf(stderr, "qilin: Vulkan: %s failed with %s (VkResult %d)\n", what, result_name(r), int(r));
+    {
         const char* why = r == VK_ERROR_DEVICE_LOST ? "The graphics driver stopped responding (the device was lost)."
                           : r == VK_ERROR_SURFACE_LOST_KHR ? "The window's graphics surface was lost."
                           : r == VK_ERROR_OUT_OF_DEVICE_MEMORY || r == VK_ERROR_OUT_OF_HOST_MEMORY ? "The graphics driver ran out of memory."
                                                                                                     : "A graphics call failed.";
-        fatal_handler()(std::string(why) + " (" + what + ": " + result_name(r) + ", VkResult " + std::to_string(int(r)) + ")");
+        stop_with(std::string(why) + " (" + what + ": " + result_name(r) + ", VkResult " + std::to_string(int(r)) + ")");
     }
-    std::exit(3);
 }
 void check(VkResult r, const char* what) {
     if (r != VK_SUCCESS) fatal(what, r);
+}
+
+// Waits for the GPU in one-second waits, counted (not the clock: a PC asleep part way through isn't
+// the GPU's time). A driver that never answers held the game for good, with no word of why.
+void wait_fence(VkDevice device, VkFence fence) {
+    constexpr unsigned kSaid = 5, kGiveUp = 30;
+    for (unsigned waited = 0;; ++waited) {
+        const VkResult r = vkWaitForFences(device, 1, &fence, VK_TRUE, 1'000'000'000);
+        if (r == VK_SUCCESS) {
+            if (waited >= kSaid) say("qilin: Vulkan: the GPU finished the frame after %u s", waited);
+            return;
+        }
+        if (r != VK_TIMEOUT) check(r, "vkWaitForFences");
+        if (waited + 1 == kSaid) say("qilin: Vulkan: the GPU hasn't finished a frame in %u s (still waiting)", kSaid);
+        if (waited + 1 == kGiveUp) {
+            std::fprintf(stderr, "qilin: Vulkan: the GPU hasn't finished a frame in %u s\n", kGiveUp);
+            stop_with("The graphics card hasn't finished a picture in " + std::to_string(kGiveUp) +
+                      " seconds: its driver has hung, or another program's overlay or recorder (Steam's, OBS's, RivaTuner's: "
+                      "the log lists them) holds it. If it happens again, close those programs, or start the game with "
+                      "QILIN_VULKAN_LAYERS=off.");
+        }
+    }
 }
 
 struct Target {
@@ -207,7 +284,7 @@ public:
     }
     bool present_again() override {
         end_pass();
-        const bool shown = surface_ && frames_ && show(color_[front_]);
+        const bool shown = windowed_ && frames_ && show(color_[front_]);
         submit();
         return shown;
     }
@@ -224,6 +301,9 @@ public:
         config_.mask = std::clamp(mask, 0.0f, 1.0f);
     }
     const std::vector<std::string>& devices() const override { return devices_; }
+    const std::string& device_label() const override { return device_label_; }
+    const std::string& driver() const override { return driver_; }
+    const std::string& refused_devices() const override { return refused_; }
     Image read_front_buffer() override { return read(color_[front_]); }
     Image read_back_buffer() override { return read(color_[back_]); }
     Image read_output() override { return output_.image ? read(output_, config_.output_width, config_.output_height) : Image{}; }
@@ -244,8 +324,8 @@ public:
 
 private:
     bool create_instance(std::string* error);
-    bool pick_device(std::string* error);
-    void create_device();
+    bool pick_device(std::span<const VkPhysicalDevice> broken, std::string* error);
+    VkResult create_device();                        // not VK_SUCCESS: this card's driver doesn't start
     Target create_target(VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect, uint32_t width = 0, uint32_t height = 0);
     uint32_t memory_type(uint32_t allowed, VkMemoryPropertyFlags wanted) const;
     void destroy();
@@ -261,7 +341,9 @@ private:
     VkBuffer host_buffer(VkBufferUsageFlags usage, VkDeviceSize bytes, VkDeviceMemory* memory);
     void create_swapchain();
     void destroy_swapchain();
-    void recreate_surface();                         // the window's surface was lost: a new one, and a swapchain at the next present
+    void lose_surface();                             // the window's surface was lost: a new one, and a swapchain, at a later present
+    bool make_surface();                             // false: none to be had yet
+    void not_shown(const std::string& why);          // a frame that didn't get to the window (show_watch.hpp)
     bool show(Target& frame);                        // draws a frame into the window and presents it
     // Draws a frame as the window's picture into an image of that size
     // (scaled, through the effect if any), leaving it in final_layout.
@@ -272,7 +354,10 @@ private:
 
     Config config_;
     std::string device_name_;
-    std::vector<std::string> devices_;   // usable devices, best first
+    std::string device_label_;           // device_name_, numbered where two are alike (card_choice.hpp)
+    std::string driver_;                 // the driver's name and version, for the log
+    std::string refused_;                // devices that can't be used, and why
+    std::vector<std::string> devices_;   // usable devices' labels, best first
     uint32_t validation_errors_ = 0;
 
     VkInstance instance_ = VK_NULL_HANDLE;
@@ -296,7 +381,8 @@ private:
     VkDeviceMemory upload_memory_ = VK_NULL_HANDLE;
     void* upload_mapped_ = nullptr;
 
-    // The window, if any.
+    // The window, if any (windowed_: its surface can be gone for a while).
+    bool windowed_ = false;
     VkSurfaceKHR surface_ = VK_NULL_HANDLE;
     VkSwapchainKHR swapchain_ = VK_NULL_HANDLE;
     VkFormat swapchain_format_ = VK_FORMAT_UNDEFINED;
@@ -315,7 +401,9 @@ private:
     // few, then it is used as it is (a surface that stays suboptimal would
     // otherwise cost a rebuild, with a wait for the GPU, every frame).
     unsigned suboptimal_rebuilds_ = 0;
-    unsigned surfaces_lost_ = 0;   // in a row, without a present between
+    SurfaceTries surface_tries_;     // the window's surface lost, and asked for again
+    ShowWatch show_watch_;           // frames that don't reach the window, for the log
+    bool acquire_stuck_ = false;     // the last acquire got no image in time: the next doesn't wait
 
     // The effects (Config::effect): one pipeline each, drawing a triangle over the picture's rectangle.
     VkSampler sampler_ = VK_NULL_HANDLE;
@@ -358,6 +446,14 @@ bool VulkanRenderer::create_instance(std::string* error) {
     std::vector<VkLayerProperties> layers(n);
     vkEnumerateInstanceLayerProperties(&n, layers.data());
     layers.resize(n);
+    // The layers the loader offers, for the log: another program's implicit layer comes into the
+    // game unasked, and one that misbehaves can stop it starting with nothing said.
+    if (static std::atomic<bool> told{false}; config_.create_surface && !told.exchange(true)) {
+        std::string list;
+        for (const VkLayerProperties& l : layers)
+            list += (list.empty() ? "" : "; ") + std::string(l.layerName) + (overlay_layer(l.layerName) ? " (another program's overlay or recorder)" : "");
+        say("qilin: Vulkan layers: %s", list.empty() ? "none" : list.c_str());
+    }
 
     std::vector<const char*> extensions, enabled_layers;
     for (const std::string& e : config_.instance_extensions) {
@@ -399,6 +495,7 @@ bool VulkanRenderer::create_instance(std::string* error) {
     }
     volkLoadInstance(instance_);
     if (config_.create_surface) {
+        windowed_ = true;
         surface_ = reinterpret_cast<VkSurfaceKHR>(config_.create_surface(instance_));
         if (surface_ == VK_NULL_HANDLE) {
             *error = "can't make a Vulkan surface for the window";
@@ -420,7 +517,7 @@ bool VulkanRenderer::create_instance(std::string* error) {
 // The best device that has what the renderer needs: Vulkan 1.3 with dynamic
 // rendering and synchronization2 (both required by 1.3) and a graphics queue.
 // A discrete GPU beats an integrated one, which beats a software renderer.
-bool VulkanRenderer::pick_device(std::string* error) {
+bool VulkanRenderer::pick_device(std::span<const VkPhysicalDevice> broken, std::string* error) {
     uint32_t n = 0;
     vkEnumeratePhysicalDevices(instance_, &n, nullptr);
     std::vector<VkPhysicalDevice> devices(n);
@@ -431,14 +528,14 @@ bool VulkanRenderer::pick_device(std::string* error) {
         return false;
     }
     std::string rejected;
-    int best_score = -1;
-    std::vector<std::pair<int, std::string>> usable;
+    std::vector<Card> cards(devices.size());
+    std::vector<uint32_t> families(devices.size(), UINT32_MAX);
+    std::vector<std::string> drivers(devices.size());
     // Every device by its index (what --gpu takes), its kind and Vulkan
     // version, and why it can't be used: said once on stderr, so a log
     // shows what there was to choose from (from GBTGhoulies--QilinRecomp).
     std::string listing;
     bool old_driver = false;
-    uint32_t chosen = 0;
     for (uint32_t i = 0; i < devices.size(); ++i) {
         VkPhysicalDeviceProperties props{};
         vkGetPhysicalDeviceProperties(devices[i], &props);
@@ -447,13 +544,27 @@ bool VulkanRenderer::pick_device(std::string* error) {
                            : props.deviceType == VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU    ? "virtual"
                            : props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU            ? "software"
                                                                                         : "other";
+        cards[i].name = props.deviceName;
+        // Whose driver, and which: "update the driver" says nothing without it. (Vulkan 1.2's structures.)
+        if (props.apiVersion >= VK_API_VERSION_1_2) {
+            VkPhysicalDeviceIDProperties id{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
+            VkPhysicalDeviceDriverProperties dp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
+            dp.pNext = &id;
+            VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+            p2.pNext = &dp;
+            vkGetPhysicalDeviceProperties2(devices[i], &p2);
+            std::copy_n(id.deviceUUID, cards[i].id.size(), cards[i].id.begin());
+            drivers[i] = dp.driverName;
+            if (dp.driverInfo[0]) drivers[i] += (drivers[i].empty() ? "" : " ") + std::string(dp.driverInfo);
+        }
         listing += (listing.empty() ? "" : "; ") + std::to_string(i) + " " + props.deviceName + " (" + kind + ", Vulkan " +
                    std::to_string(VK_API_VERSION_MAJOR(props.apiVersion)) + "." + std::to_string(VK_API_VERSION_MINOR(props.apiVersion)) +
-                   "." + std::to_string(VK_API_VERSION_PATCH(props.apiVersion)) + ")";
-        if (config_.gpu >= 0 && uint32_t(config_.gpu) != i) continue;
+                   "." + std::to_string(VK_API_VERSION_PATCH(props.apiVersion)) + (drivers[i].empty() ? "" : ", driver " + drivers[i]) + ")";
         std::string why;
         uint32_t family = UINT32_MAX;
-        if (props.apiVersion < VK_API_VERSION_1_3) {
+        if (std::ranges::find(broken, devices[i]) != broken.end()) {
+            why = "its driver didn't start";
+        } else if (props.apiVersion < VK_API_VERSION_1_3) {
             old_driver = true;
             why = "its driver has Vulkan " + std::to_string(VK_API_VERSION_MAJOR(props.apiVersion)) + "." +
                   std::to_string(VK_API_VERSION_MINOR(props.apiVersion)) + ", not 1.3";
@@ -466,12 +577,12 @@ bool VulkanRenderer::pick_device(std::string* error) {
             else if (!f13.synchronization2) why = "no synchronization2";
             uint32_t q = 0;
             vkGetPhysicalDeviceQueueFamilyProperties(devices[i], &q, nullptr);
-            std::vector<VkQueueFamilyProperties> families(q);
-            vkGetPhysicalDeviceQueueFamilyProperties(devices[i], &q, families.data());
+            std::vector<VkQueueFamilyProperties> queues(q);
+            vkGetPhysicalDeviceQueueFamilyProperties(devices[i], &q, queues.data());
             for (uint32_t k = 0; k < q && family == UINT32_MAX; ++k) {
                 VkBool32 presents = VK_TRUE;
                 if (surface_) vkGetPhysicalDeviceSurfaceSupportKHR(devices[i], k, surface_, &presents);
-                if ((families[k].queueFlags & VK_QUEUE_GRAPHICS_BIT) && presents) family = k;
+                if ((queues[k].queueFlags & VK_QUEUE_GRAPHICS_BIT) && presents) family = k;
             }
             if (why.empty() && family == UINT32_MAX) why = surface_ ? "no graphics queue that can present to the window" : "no graphics queue";
             if (why.empty() && surface_) {
@@ -488,37 +599,45 @@ bool VulkanRenderer::pick_device(std::string* error) {
             listing += " can't be used: " + why;
             continue;
         }
-        int score = 1;
-        if (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) score = 4;
-        else if (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) score = 3;
-        else if (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU) score = 2;
-        usable.emplace_back(score, props.deviceName);
-        if (!config_.gpu_name.empty() && config_.gpu_name == props.deviceName) score += 100;   // the one asked for
-        if (score > best_score) {
-            best_score = score;
-            gpu_ = devices[i];
-            queue_family_ = family;
-            device_name_ = props.deviceName;
-            chosen = i;
-        }
+        families[i] = family;
+        // (A software renderer can be chosen here, last: a machine with nothing else plays this 2D board well enough.)
+        cards[i].score = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU     ? 4
+                         : props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 3
+                         : props.deviceType == VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU    ? 2
+                                                                                      : 1;
     }
-    if (gpu_ == VK_NULL_HANDLE) {
+    refused_ = rejected;
+    label_cards(cards);   // (by name, as their order changes with a driver or a dock: two alike are "X" and "X (2)")
+    std::vector<Card> best_first;
+    for (const Card& c : cards)
+        if (c.score > 0 && std::ranges::none_of(best_first, [&](const Card& b) { return b.label == c.label; })) best_first.push_back(c);
+    std::ranges::stable_sort(best_first, [](const Card& x, const Card& y) { return x.score > y.score; });
+    devices_.clear();
+    for (Card& c : best_first) devices_.push_back(std::move(c.label));
+    if (config_.gpu >= 0)   // --gpu N: that one, or none
+        for (size_t i = 0; i < cards.size(); ++i)
+            if (i != size_t(config_.gpu)) cards[i].score = 0;
+    const int picked = choose_card(cards, config_.gpu >= 0 ? std::string() : config_.gpu_name);
+    if (picked < 0) {
         *error = config_.gpu >= 0 && uint32_t(config_.gpu) >= devices.size()
                      ? "there is no Vulkan device number " + std::to_string(config_.gpu) + " (there are: " + listing + ")"
                      : "no graphics device can run the renderer (" + rejected + ")" +
                            (old_driver ? ": update the graphics driver to one with Vulkan 1.3" : "");
         return false;
     }
+    const auto chosen = size_t(picked);
+    gpu_ = devices[chosen];
+    queue_family_ = families[chosen];
+    device_name_ = cards[chosen].name;
+    device_label_ = cards[chosen].label;
+    driver_ = drivers[chosen];
     static std::atomic<bool> listed{false};
     if (!listed.exchange(true))
-        std::fprintf(stderr, "qilin: Vulkan devices: %s; drawing with %u%s\n", listing.c_str(), chosen,
-                     devices.size() > 1 && config_.gpu < 0 ? " (--gpu N picks another)" : "");
-    std::ranges::stable_sort(usable, [](const auto& a, const auto& b) { return a.first > b.first; });
-    for (auto& [score, name] : usable) devices_.push_back(std::move(name));
-    if (!config_.gpu_name.empty() && config_.gpu_name != device_name_) {
-        std::fprintf(stderr, "The graphics device \"%s\" isn't there (or can't run the renderer); using %s.\n",
-                     config_.gpu_name.c_str(), device_name_.c_str());
-    }
+        say("qilin: Vulkan devices: %s; drawing with %d%s", listing.c_str(), picked,
+            devices.size() > 1 && config_.gpu < 0 ? " (--gpu N picks another)" : "");
+    if (config_.gpu < 0 && !config_.gpu_name.empty() && config_.gpu_name != device_label_)
+        say("The graphics device \"%s\" isn't there or can't be used%s%s; using %s.", config_.gpu_name.c_str(), rejected.empty() ? "" : ": ",
+            rejected.c_str(), device_label_.c_str());
     vkGetPhysicalDeviceMemoryProperties(gpu_, &memory_);
     uint32_t e = 0;
     vkEnumerateDeviceExtensionProperties(gpu_, nullptr, &e, nullptr);
@@ -529,7 +648,7 @@ bool VulkanRenderer::pick_device(std::string* error) {
     return true;
 }
 
-void VulkanRenderer::create_device() {
+VkResult VulkanRenderer::create_device() {
     const float priority = 1.0f;
     VkDeviceQueueCreateInfo q{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
     q.queueFamilyIndex = queue_family_;
@@ -547,7 +666,10 @@ void VulkanRenderer::create_device() {
     info.pQueueCreateInfos = &q;
     info.enabledExtensionCount = uint32_t(extensions.size());
     info.ppEnabledExtensionNames = extensions.data();
-    check(vkCreateDevice(gpu_, &info, nullptr, &device_), "vkCreateDevice");
+    if (const VkResult made = vkCreateDevice(gpu_, &info, nullptr, &device_); made != VK_SUCCESS) {
+        device_ = VK_NULL_HANDLE;
+        return made;
+    }
     volkLoadDevice(device_);
     vkGetDeviceQueue(device_, queue_family_, 0, &queue_);
 
@@ -562,6 +684,7 @@ void VulkanRenderer::create_device() {
     check(vkAllocateCommandBuffers(device_, &alloc, &cmd_), "vkAllocateCommandBuffers");
     const VkFenceCreateInfo fence{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
     check(vkCreateFence(device_, &fence, nullptr, &fence_), "vkCreateFence");
+    return VK_SUCCESS;
 }
 
 uint32_t VulkanRenderer::memory_type(uint32_t allowed, VkMemoryPropertyFlags wanted) const {
@@ -608,8 +731,23 @@ bool VulkanRenderer::init(const Config& config, std::string* error) {
         *error = "bad frame buffer size or count";
         return false;
     }
-    if (!create_instance(error) || !pick_device(error)) return false;
-    create_device();
+    if (!create_instance(error)) return false;
+    // The best device whose driver starts: with a broken driver for one GPU (often after an update,
+    // or a laptop's sleeping one), the game ended though another could draw it.
+    std::vector<VkPhysicalDevice> broken;
+    std::string failures;
+    for (;;) {
+        std::string none;
+        if (!pick_device(broken, &none)) {
+            *error = failures.empty() ? none : "the graphics driver didn't start (" + failures + "): update or reinstall it";
+            return false;
+        }
+        const VkResult made = create_device();
+        if (made == VK_SUCCESS) break;
+        failures += (failures.empty() ? "" : "; ") + device_name_ + ": vkCreateDevice: " + result_name(made);
+        say("qilin: %s can't be used: vkCreateDevice failed with %s (VkResult %d)", device_name_.c_str(), result_name(made), int(made));
+        broken.push_back(gpu_);
+    }
 
     // B8G8R8A8: the swapchain format every target offers.
     const VkImageUsageFlags color_usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
@@ -633,6 +771,11 @@ bool VulkanRenderer::init(const Config& config, std::string* error) {
         check(vkCreateSemaphore(device_, &info, nullptr, &acquired_), "vkCreateSemaphore");
         create_effects();
         create_swapchain();
+        // (The menu needs a swapchain to start on: a surface lost just now is waited for here.)
+        for (int tries = 0; tries < 50 && surface_tries_.losing() && !swapchain_; ++tries) {
+            std::this_thread::sleep_for(SurfaceTries::kPause);
+            if (make_surface()) create_swapchain();
+        }
     } else if (config_.output_width && config_.output_height) {
         if (config_.output_width > kMaxImageDimension || config_.output_height > kMaxImageDimension) {
             *error = "bad output size";
@@ -650,16 +793,13 @@ bool VulkanRenderer::init(const Config& config, std::string* error) {
 
 void VulkanRenderer::create_swapchain() {
     VkSurfaceCapabilitiesKHR caps{};
-    VkResult asked = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(gpu_, surface_, &caps);
-    if (asked == VK_ERROR_SURFACE_LOST_KHR) {
-        recreate_surface();
-        asked = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(gpu_, surface_, &caps);
-    }
+    const VkResult asked = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(gpu_, surface_, &caps);
+    if (asked == VK_ERROR_SURFACE_LOST_KHR) return lose_surface();   // (a later present asks again)
     check(asked, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
     if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) fatal("a window that can be blitted to", VK_ERROR_FEATURE_NOT_PRESENT);
     // Colour attachment is always supported by a swapchain (the Vulkan spec requires it).
     uint32_t n = 0;
-    vkGetPhysicalDeviceSurfaceFormatsKHR(gpu_, surface_, &n, nullptr);
+    if (vkGetPhysicalDeviceSurfaceFormatsKHR(gpu_, surface_, &n, nullptr) == VK_ERROR_SURFACE_LOST_KHR) return lose_surface();
     std::vector<VkSurfaceFormatKHR> formats(n);
     vkGetPhysicalDeviceSurfaceFormatsKHR(gpu_, surface_, &n, formats.data());
     formats.resize(n);
@@ -717,6 +857,7 @@ void VulkanRenderer::create_swapchain() {
     // refresh. Only where two images are enough (minImageCount 2): with
     // more, a queue would build up, and mailbox is kept.
     never_wait_ = false;
+    acquire_stuck_ = false;
 #if defined(_WIN32)
     if (mode == VK_PRESENT_MODE_MAILBOX_KHR && caps.minImageCount <= 2) {
         mode = VK_PRESENT_MODE_FIFO_KHR;
@@ -748,6 +889,21 @@ void VulkanRenderer::create_swapchain() {
     info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
     info.preTransform = (caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR
                                                                                           : caps.currentTransform;
+    // A pre-transform other than the surface's own makes Android answer every present with
+    // VK_SUBOPTIMAL_KHR: it is what is wanted, so that answer asks for no rebuild.
+    if (info.preTransform != caps.currentTransform) suboptimal_rebuilds_ = 3;
+    // Android can give a turned surface's size as the screen's own (a phone's portrait) way round:
+    // drawn unturned, the images are the window's way round, or the picture was squeezed. Which way
+    // the window is decides, so a system that already gives it turned is left as it is.
+    constexpr VkSurfaceTransformFlagsKHR kTurned = VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR | VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR |
+                                                   VK_SURFACE_TRANSFORM_HORIZONTAL_MIRROR_ROTATE_90_BIT_KHR |
+                                                   VK_SURFACE_TRANSFORM_HORIZONTAL_MIRROR_ROTATE_270_BIT_KHR;
+    if (info.preTransform == VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR && (caps.currentTransform & kTurned) && config_.window_width &&
+        config_.window_height && (config_.window_width > config_.window_height) != (extent.width > extent.height) &&
+        extent.height <= caps.maxImageExtent.width && extent.width <= caps.maxImageExtent.height) {
+        std::swap(extent.width, extent.height);
+        info.imageExtent = extent;
+    }
     // Opaque where offered, else the first mode the surface supports (one always is).
     info.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
     if (!(caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR))
@@ -759,7 +915,8 @@ void VulkanRenderer::create_swapchain() {
     info.oldSwapchain = swapchain_;
     VkSwapchainKHR created = VK_NULL_HANDLE;
     const VkResult made = vkCreateSwapchainKHR(device_, &info, nullptr, &created);
-    if (made == VK_ERROR_SURFACE_LOST_KHR) return recreate_surface();   // (the next present asks again)
+    // (In use: Android still has the window's old surface, on the way back from another app.)
+    if (made == VK_ERROR_SURFACE_LOST_KHR || made == VK_ERROR_NATIVE_WINDOW_IN_USE_KHR) return lose_surface();
     check(made, "vkCreateSwapchainKHR");
     destroy_swapchain();
     swapchain_ = created;
@@ -798,19 +955,38 @@ void VulkanRenderer::destroy_swapchain() {
 }
 
 // The window's surface is gone (the display driver restarted, the window
-// moved to a display another adapter drives): a new one from the windowing
-// library, and a swapchain on it at the next present. As Mario Kart: Double
-// Dash!!'s host does; lost five times in a row, it ends as any lost surface did.
-void VulkanRenderer::recreate_surface() {
-    if (++surfaces_lost_ > 5 || !config_.create_surface) fatal("keeping the window's surface (it was lost again and again)", VK_ERROR_SURFACE_LOST_KHR);
+// moved to a display another adapter drives, an Android app gone to the
+// background): a new one from the windowing library, and a swapchain on it,
+// at a later present. The game goes on meanwhile, its frames not shown, for
+// half a minute of tries (surface_tries.hpp): it ended after five in a row,
+// which a restarting driver uses up in a tenth of a second.
+void VulkanRenderer::lose_surface() {
+    if (!surface_tries_.losing()) say("qilin: Vulkan: the window's surface was lost: making it again");
+    if (!surface_tries_.lost(std::chrono::steady_clock::now()) || !config_.create_surface)
+        fatal("keeping the window's surface (lost again and again for half a minute)", VK_ERROR_SURFACE_LOST_KHR);
     destroy_swapchain();   // waits for the device first
-    vkDestroySurfaceKHR(instance_, surface_, nullptr);
+    if (surface_) vkDestroySurfaceKHR(instance_, surface_, nullptr);
+    surface_ = VK_NULL_HANDLE;
+    swapchain_stale_ = true;
+}
+
+bool VulkanRenderer::make_surface() {
+    const auto now = std::chrono::steady_clock::now();
+    if (surface_) return true;
+    if (!surface_tries_.due(now)) return false;
     surface_ = reinterpret_cast<VkSurfaceKHR>(config_.create_surface(instance_));
     VkBool32 presents = VK_FALSE;
     if (surface_) vkGetPhysicalDeviceSurfaceSupportKHR(gpu_, queue_family_, surface_, &presents);
-    if (!presents) fatal("making the window's surface again", VK_ERROR_SURFACE_LOST_KHR);
+    if (!surface_ || !presents) {
+        lose_surface();
+        return false;
+    }
     swapchain_stale_ = true;
-    std::fprintf(stderr, "qilin: Vulkan: the window's surface was lost: made again\n");
+    return true;
+}
+
+void VulkanRenderer::not_shown(const std::string& why) {
+    if (const std::string said = show_watch_.missed(std::chrono::steady_clock::now(), why); !said.empty()) say("qilin: window: %s", said.c_str());
 }
 
 void VulkanRenderer::draw_picture(Target& frame, VkImage image, VkImageView view, VkExtent2D extent, VkImageLayout final_layout) {
@@ -936,27 +1112,43 @@ void VulkanRenderer::draw_picture(Target& frame, VkImage image, VkImageView view
 }
 
 bool VulkanRenderer::show(Target& frame) {
+    if (!surface_ && !make_surface()) {
+        not_shown("its surface was lost");
+        return false;
+    }
     if (swapchain_stale_) create_swapchain();
-    if (!swapchain_) return false;
+    if (!swapchain_) {
+        if (surface_) show_watch_.idle();   // minimised: nothing to show
+        else not_shown("its surface was lost");
+        return false;
+    }
     uint32_t index = 0;
     // Bounded: a compositor that stops releasing images (a covered window on
     // some Wayland ones, a display asleep) drops this picture instead of
     // stopping the game and the window's events with it.
     // (Mailbox's stand-in doesn't wait at all: no free image drops the frame.)
-    const uint64_t acquire_wait_ns = never_wait_ ? 0 : 250'000'000;
+    // (Once one wait was in vain, the next frames don't wait: each cost the game a quarter of a
+    // second for as long as the window was covered.)
+    const uint64_t acquire_wait_ns = never_wait_ || acquire_stuck_ ? 0 : 250'000'000;
     VkResult r = vkAcquireNextImageKHR(device_, swapchain_, acquire_wait_ns, acquired_, VK_NULL_HANDLE, &index);
     if (r == VK_ERROR_OUT_OF_DATE_KHR) {
         create_swapchain();
         if (!swapchain_) return false;
         r = vkAcquireNextImageKHR(device_, swapchain_, acquire_wait_ns, acquired_, VK_NULL_HANDLE, &index);
     }
-    if (r == VK_ERROR_OUT_OF_DATE_KHR) return false;   // still changing: try again next frame
-    if (r == VK_ERROR_SURFACE_LOST_KHR) {
-        recreate_surface();
+    if (r == VK_ERROR_OUT_OF_DATE_KHR) {   // still changing: try again next frame
+        not_shown("asked for an image, the display answered VK_ERROR_OUT_OF_DATE_KHR");
         return false;
     }
-    if (r == VK_TIMEOUT || r == VK_NOT_READY) {   // (the semaphore wasn't signalled: nothing to undo)
+    if (r == VK_ERROR_SURFACE_LOST_KHR) {
+        lose_surface();
+        return false;
+    }
+    acquire_stuck_ = r == VK_TIMEOUT || r == VK_NOT_READY;
+    if (acquire_stuck_) {   // (the semaphore wasn't signalled: nothing to undo)
         ++dropped_;
+        not_shown("the display hands no image back");
+        if (show_watch_.remake(std::chrono::steady_clock::now())) swapchain_stale_ = true;   // (images made again can be what it takes)
         return false;
     }
     if (r != VK_SUBOPTIMAL_KHR) check(r, "vkAcquireNextImageKHR");
@@ -978,10 +1170,15 @@ bool VulkanRenderer::show(Target& frame) {
             ++suboptimal_rebuilds_;
             swapchain_stale_ = true;
         }
-    } else if (r == VK_ERROR_SURFACE_LOST_KHR) recreate_surface();
+    } else if (r == VK_ERROR_SURFACE_LOST_KHR) lose_surface();
     else check(r, "vkQueuePresentKHR");
     const bool shown = r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR;
-    if (shown) surfaces_lost_ = 0;
+    if (shown) {
+        surface_tries_.shown();
+        if (const std::string said = show_watch_.shown(std::chrono::steady_clock::now()); !said.empty()) say("qilin: window: %s", said.c_str());
+    } else {
+        not_shown(std::string("a present was answered ") + result_name(r));
+    }
     return shown;
 }
 
@@ -1147,6 +1344,18 @@ void VulkanRenderer::destroy_pipelines() {
 }
 
 void VulkanRenderer::destroy() {
+    // NVIDIA's Windows driver starts threads of its own for some seconds after a device is made,
+    // still while the device is destroyed; one then calls a null pointer, and a game closed within
+    // seconds of its start ended as a crash. The device and its instance are left to the process's
+    // end there (as the sister recomps do): a renderer goes only as the run ends.
+    bool keep_device = false;
+#if defined(_WIN32)
+    if (device_) {
+        VkPhysicalDeviceProperties props{};
+        vkGetPhysicalDeviceProperties(gpu_, &props);
+        keep_device = props.vendorID == 0x10DE;
+    }
+#endif
     if (device_) {
         vkDeviceWaitIdle(device_);
         auto drop = [&](Target& t) {
@@ -1169,13 +1378,13 @@ void VulkanRenderer::destroy() {
         if (readback_memory_) vkFreeMemory(device_, readback_memory_, nullptr);
         if (fence_) vkDestroyFence(device_, fence_, nullptr);
         if (pool_) vkDestroyCommandPool(device_, pool_, nullptr);
-        vkDestroyDevice(device_, nullptr);
+        if (!keep_device) vkDestroyDevice(device_, nullptr);
         device_ = VK_NULL_HANDLE;
     }
     if (surface_) vkDestroySurfaceKHR(instance_, surface_, nullptr);
     surface_ = VK_NULL_HANDLE;
     if (messenger_) vkDestroyDebugUtilsMessengerEXT(instance_, messenger_, nullptr);
-    if (instance_) vkDestroyInstance(instance_, nullptr);
+    if (instance_ && !keep_device) vkDestroyInstance(instance_, nullptr);
     instance_ = VK_NULL_HANDLE;
 }
 
@@ -1281,14 +1490,14 @@ void VulkanRenderer::submit(VkSemaphore wait, VkSemaphore signal) {
     info.commandBufferInfoCount = 1;
     info.pCommandBufferInfos = &cb;
     check(vkQueueSubmit2(queue_, 1, &info, fence_), "vkQueueSubmit2");
-    check(vkWaitForFences(device_, 1, &fence_, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+    wait_fence(device_, fence_);
     check(vkResetFences(device_, 1, &fence_), "vkResetFences");
 }
 
 bool VulkanRenderer::present() {
     end_pass();
     bool shown = true;
-    if (surface_) {
+    if (windowed_) {
         shown = show(color_[back_]);
     } else if (output_.image) {
         record();
@@ -1340,6 +1549,26 @@ Image VulkanRenderer::read(Target& t, uint32_t width, uint32_t height) {
 }
 
 }  // namespace
+
+void set_log_handler(std::function<void(const std::string& line)> handler) { log_handler() = std::move(handler); }
+
+bool overlay_layer(const std::string& name) {
+    return std::ranges::any_of(kOverlayLayers, [&](const char* start) {
+        const size_t n = std::strlen(start);
+        return name.size() >= n && std::equal(start, start + n, name.begin(), [](char a, char b) {
+            return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+        });
+    });
+}
+
+void leave_out_overlays() {
+    // The loader's filter (1.3.234 and later): each name's start with a star after it, added to what is set already.
+    std::string filter;
+    if (const char* set = std::getenv("VK_LOADER_LAYERS_DISABLE"); set && *set) filter = set;
+    for (const char* start : kOverlayLayers) filter += (filter.empty() ? "" : ",") + std::string(start) + "*";
+    set_environment("VK_LOADER_LAYERS_DISABLE", filter.c_str());
+    for (const char* name : kOverlaySwitches) set_environment(name, "1");
+}
 
 void set_fatal_handler(std::function<void(const std::string& message)> handler) { fatal_handler() = std::move(handler); }
 
