@@ -22,6 +22,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -87,6 +88,9 @@ public:
     void pause_frame_times() { last_frame_ns_ = 0; }
 
     void finish_pending_capture();
+    // Waits for the settings and captures still being written (the files are written on a thread
+    // of their own: a key in play, F3 or F11, or F9's capture no longer holds the game's frame for the disk).
+    void wait_for_files() { files_.wait(); }
 
 private:
     qilin::MenuShortcut menu_shortcut_;
@@ -144,6 +148,13 @@ private:
     std::uint64_t banner_until_ = 0;
     std::uint64_t capture_last_frame_ms_ = 0, capture_last_picture_ms_ = 0, frames_shown_ = 0;
     bool capture_stuck_ = false;
+    // What the file thread has to say, taken up by the next frame(): a capture's banner, a failed save's notice.
+    std::mutex written_mutex_;
+    std::vector<std::string> written_notices_;   // (written_mutex_)
+    std::string written_banner_;                 // (written_mutex_) empty: none new
+    void take_written();
+    // Last, so it is gone (its jobs run and joined) before what they report into.
+    persist::Worker files_;
 };
 
 } // namespace qilin::app

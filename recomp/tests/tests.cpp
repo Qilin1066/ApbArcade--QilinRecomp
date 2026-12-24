@@ -34,6 +34,8 @@
 #include <string>
 #include <vector>
 #include <thread>
+#include <stdexcept>
+#include <mutex>
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -1508,6 +1510,39 @@ void test_persistence() {
         (void)writer.poll_in_background(second, 20001);   // (the failed write's answer, or this one's if it was quick)
         writer.wait_written();
         CHECK(writer.poll_in_background(second, 20002) && Eeprom(background).load(got) == Eeprom::Loaded::primary && got == second);
+    }
+    // The file thread (the menu's settings saves and F9's captures): jobs run in the order posted, off the
+    // poster's thread; wait() returns once all have run; one that throws doesn't stop the next; the destructor
+    // runs what is still queued before it joins.
+    {
+        std::vector<int> order;
+        std::mutex order_lock;
+        const auto poster = std::this_thread::get_id();
+        bool elsewhere = true;
+        {
+            qilin::persist::Worker files;
+            for (int i = 0; i < 20; ++i) {
+                files.post([&, i] {
+                    const std::lock_guard hold(order_lock);
+                    if (std::this_thread::get_id() == poster) elsewhere = false;
+                    order.push_back(i);
+                });
+                if (i == 5) files.post([] { throw std::runtime_error("a job that fails"); });
+            }
+            files.wait();
+            {
+                const std::lock_guard hold(order_lock);
+                CHECK(order.size() == 20 && std::is_sorted(order.begin(), order.end()) && elsewhere);
+            }
+            files.post([&] {
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                const std::lock_guard hold(order_lock);
+                order.push_back(20);
+            });
+        }
+        CHECK(order.size() == 21 && order.back() == 20);
+        qilin::persist::Worker idle;
+        idle.wait();   // nothing posted: no thread, and nothing to wait for
     }
     // Rename failure: do not damage the destination and remove the temp.
     const auto blocked = dir / "directory";

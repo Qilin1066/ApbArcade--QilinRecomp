@@ -19,6 +19,8 @@
 #include <cstdio>
 #include <ctime>
 #include <functional>
+#include <memory>
+#include <mutex>
 #include <system_error>
 
 #ifndef QILIN_APP_VERSION
@@ -228,10 +230,35 @@ void Menu::set_open(bool open) {
 }
 
 void Menu::save() {
-    if (!input_.settings.save(path_)) {
-        // On screen as well as in apb.log (notify): a full disk, or apb.ini held by a sync client or a virus
-        // scanner, and the player thought the changes kept.
-        notify("The settings couldn't be saved to " + path_ + ": they last until APB closes");
+    // On screen as well as in apb.log (notify): a full disk, or apb.ini held by a sync client or a virus
+    // scanner, and the player thought the changes kept.
+    const std::string failed = "The settings couldn't be saved to " + path_ + ": they last until APB closes";
+    if (input_.settings.keep_file) {   // (Settings::save's refusal: a file there that couldn't be read is left as it is)
+        notify(failed);
+        return;
+    }
+    // Written on the file thread: F3 and F11 save in play, and apb.ini's write (synced to the disk, and on
+    // Windows retried for up to half a second while a scanner holds it) held the game's frame for it. The
+    // settings as they are now go; saves are written in turn, so the newest is the last.
+    files_.post([this, path = path_, text = input_.settings.text(), failed] {
+        if (persist::replace(path, text)) return;
+        const std::lock_guard hold(written_mutex_);
+        written_notices_.push_back(failed);
+    });
+}
+
+void Menu::take_written() {
+    std::vector<std::string> notices;
+    std::string banner;
+    {
+        const std::lock_guard hold(written_mutex_);
+        notices.swap(written_notices_);
+        banner.swap(written_banner_);
+    }
+    for (auto& text : notices) notify(std::move(text));
+    if (!banner.empty()) {
+        banner_ = std::move(banner);
+        banner_until_ = SDL_GetTicks() + banner_ms;
     }
 }
 
@@ -356,6 +383,7 @@ void Menu::notify(std::string text) {
 }
 
 void Menu::frame(bool away) {
+    take_written();
     const std::uint64_t now = SDL_GetTicks();
     std::erase_if(notices_, [&](const Notice& n) { return n.until <= now; });
     // Finish partial reports if the game pauses or no readable frame arrives for a second.
@@ -550,25 +578,23 @@ void Menu::finish_pending_capture() {
 void Menu::finish_capture(bool exiting) {
     frames_wanted_ = 0;
     std::fflush(nullptr);   // the log, as far as it has got
-    const std::filesystem::path folder = qilin::native_path(path_).parent_path();
-    const std::filesystem::path dir = folder / "captures";
-    std::error_code ec;
-    std::filesystem::create_directories(dir, ec);
-    const std::string name = qilin::host::capture_archive_name();
-    const std::filesystem::path file = dir / (name + ".tar");
-    host::TarWriter tar(file);
-    for (std::size_t i = 0; i < frames_.size(); ++i)
-        tar.add(name + "/frame_" + std::to_string(i + 1) + ".png", frames_[i].data(), frames_[i].size());
-    const std::string settings = input_.settings.text();
-    tar.add_text(name + "/apb.ini", settings);
+    // What the capture holds is taken now, on the game's thread; the archive (megabytes, synced to the disk)
+    // is written on the file thread, where it held the game's frame for tens of milliseconds and more.
+    struct Capture {
+        std::filesystem::path folder;
+        std::string name;
+        std::vector<std::vector<std::uint8_t>> frames;
+        std::string settings, controllers, info;
+    };
+    auto capture = std::make_shared<Capture>();
+    capture->folder = qilin::native_path(path_).parent_path();
+    capture->name = qilin::host::capture_archive_name();
+    capture->frames = std::move(frames_);
+    frames_.clear();
+    capture->settings = input_.settings.text();
     // The controllers as they are now (each axis's travel, the wheel's and pedal's setup, force feedback): a
     // report about steering or the pedal had only the settings, and needed a second round for these.
-    tar.add_text(name + "/controllers.txt", input_.diagnostics());
-#if defined(QILIN_IOS)
-    tar.add_text_file(name + "/log.txt", folder / "log.txt");   // (stderr, there: ios.cpp)
-#else
-    tar.add_text_file(name + "/apb.log", folder / "apb.log");   // (crash.hpp's open_log)
-#endif
+    capture->controllers = input_.diagnostics();
     std::string info = std::string(build_line()) + "\n";
     info += "graphics device: " + renderer_.device_name() + "\n";
     const gfx::Config& c = renderer_.config();
@@ -576,18 +602,36 @@ void Menu::finish_capture(bool exiting) {
     const auto ft = frame_times_.summary();
     info += strf("frame times: %.1f fps (%.2f ms), 1%% low %.1f, 0.1%% low %.1f, worst %.1f ms over %u frames\n", ft.fps, ft.average_ms,
                  ft.low1_fps, ft.low01_fps, ft.worst_ms, static_cast<unsigned>(ft.frames));
-    info += "frames captured: " + std::to_string(frames_.size()) +
+    info += "frames captured: " + std::to_string(capture->frames.size()) +
             (exiting ? " (capture ended when the game closed)\n"
              : open_ ?  " (capture ended while settings paused the game)\n"
              : capture_stuck_ ? " (the game stopped drawing before capture completed)\n"
                               : "\n");
     info += "frames shown so far: " + std::to_string(frames_shown_) + "\n";
-    tar.add_text(name + "/info.txt", info);
-    const bool ok = tar.close();
-    frames_.clear();
-    banner_ = ok ? "Captured for a report: " + qilin::utf8_path(file) : "The capture couldn't be written to " + qilin::utf8_path(file);
-    banner_until_ = SDL_GetTicks() + banner_ms;
-    app::log("apb: %s", banner_.c_str());
+    capture->info = std::move(info);
+    files_.post([this, capture] {
+        const Capture& k = *capture;
+        const std::filesystem::path dir = k.folder / "captures";
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        const std::filesystem::path file = dir / (k.name + ".tar");
+        host::TarWriter tar(file);
+        for (std::size_t i = 0; i < k.frames.size(); ++i)
+            tar.add(k.name + "/frame_" + std::to_string(i + 1) + ".png", k.frames[i].data(), k.frames[i].size());
+        tar.add_text(k.name + "/apb.ini", k.settings);
+        tar.add_text(k.name + "/controllers.txt", k.controllers);
+#if defined(QILIN_IOS)
+        tar.add_text_file(k.name + "/log.txt", k.folder / "log.txt");   // (stderr, there: ios.cpp)
+#else
+        tar.add_text_file(k.name + "/apb.log", k.folder / "apb.log");   // (crash.hpp's open_log)
+#endif
+        tar.add_text(k.name + "/info.txt", k.info);
+        const bool ok = tar.close();
+        std::string banner = ok ? "Captured for a report: " + qilin::utf8_path(file) : "The capture couldn't be written to " + qilin::utf8_path(file);
+        app::log("apb: %s", banner.c_str());
+        const std::lock_guard hold(written_mutex_);
+        written_banner_ = std::move(banner);
+    });
 }
 
 // F3: how evenly frames reach the screen, at the top left.

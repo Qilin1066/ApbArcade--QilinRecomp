@@ -11,6 +11,9 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 ## [Unreleased]
 
+- Settings changed by a key in play (F3's frame times, F11's full screen) and F9's capture archive are written on a thread of their own: the game stopped for the synced write (apb.ini, or a capture of megabytes) each time.
+- Sound: the mixer thread runs at high priority, ahead of the game's own threads, so a busy machine doesn't make it late and run the device dry.
+- With no sound system to be had (no sound server, a machine without audio), starting it again is tried after 2, 4, 8 seconds and so on to once a minute, not every second for the whole run (each try held the game's frame).
 - High scores and audits are written to the disk on a thread of their own while the game plays: the game no longer stops for the two synced writes (10 to 150 ms on a hard disk, up to half a second while a virus scanner holds the file) every five seconds that its EEPROM changes.
 - Game page: the cabinet's DIP switches (coinage, the left and right coin multipliers, bonus coins, attract lights, the most continues, the difficulty, the coins to start and continue), as MAME's apb ports give them, kept in apb.ini as `dsw0`/`dsw1` and set from power-on. They were held at the defaults with no way to change them. `qilin_run`, `qilin_refrun` and `qilin_handoff` take `--dsw0` and `--dsw1`.
 - Controls page: Steer left, Steer right and Gas can be bound to any key, button, hat or axis, so a raw joystick (an arcade stick, a button box) can drive; only gamepads and wheels could steer before.

@@ -551,6 +551,11 @@ int main(int argc, char** argv) {
             // (On the worker's thread: its crashes and uncaught exceptions are reported too.)
             thread_local const bool reporting = (app::report_crashes_on_this_thread(), true);
             (void)reporting;
+            // The mixer above the game's own threads: it runs the sound chips a frame at a time, and the device
+            // plays what it has made. At the game's priority it waited its turn with the game thread and the
+            // drivers' threads, and a late batch ran the device's queue dry (a click, then a refill).
+            thread_local const bool raised = SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_HIGH);
+            (void)raised;
             return sound->push(pcm);
         }, profiler.get());
         machine.sound_sink = audio.get();
@@ -634,6 +639,8 @@ int main(int argc, char** argv) {
         const std::string text = message + "\n\n" + saved_note + "Start APB again; if it keeps happening, update the graphics driver.\n\n" +
                                  app::build_line();
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "APB stopped", text.c_str(), window);
+        // The settings or a capture still being written finish before the program ends (std::exit doesn't wait).
+        if (menu_owner) menu_owner->wait_for_files();
     });
 
     game::Scheduler scheduler(machine);
@@ -654,7 +661,10 @@ int main(int argc, char** argv) {
     // (renderer.cpp waits on its fence), so there's nothing to wait for.
     bool background = false;
 #endif
-    Uint64 audio_retry_at = 0;
+    // Starting the sound system again when it couldn't start (no sound server, a machine without audio):
+    // on the game's thread, and it can take a good part of a frame or more, so after a second, then twice
+    // as long after each failure, to a minute; it was every second for the whole run.
+    Uint64 audio_retry_at = 0, audio_retry_ms = 1000;
     auto audio_state = sound ? sound->state() : app::AudioOutput::State::unavailable;
     // The window's events, a frame at a time: the controls', the menu's, apb's own.
     auto events = [&] {
@@ -738,9 +748,14 @@ int main(int argc, char** argv) {
             sound->set_volume(input.settings.sound.volume);   // the menu's slider
             sound->set_device(input.settings.sound.device);   // and its device (reopened with the next sound)
             if (SDL_GetTicks() >= audio_retry_at && !(SDL_WasInit(SDL_INIT_AUDIO) & SDL_INIT_AUDIO)) {
-                audio_retry_at = SDL_GetTicks() + 1000;
                 if (audio) audio->drain();
-                if (SDL_InitSubSystem(SDL_INIT_AUDIO)) sound->request_reopen();
+                if (SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+                    sound->request_reopen();
+                    audio_retry_ms = 1000;
+                } else {
+                    audio_retry_ms = std::min<Uint64>(audio_retry_ms * 2, 60000);
+                }
+                audio_retry_at = SDL_GetTicks() + audio_retry_ms;
             }
             const auto state = sound->state();
             if (state != audio_state) {

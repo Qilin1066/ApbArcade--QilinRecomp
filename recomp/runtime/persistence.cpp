@@ -461,6 +461,66 @@ Eeprom::~Eeprom() {
     if (thread_.joinable()) thread_.join();
 }
 
+void Worker::post(std::function<void()> job) {
+    if (!job) return;
+    {
+        const std::lock_guard hold(mutex_);
+        if (!thread_.joinable()) {
+            try {
+                thread_ = std::thread([this] { run(); });
+            } catch (const std::system_error&) {
+                thread_ = std::thread();   // (no thread to be had: the job runs here, as it did before there was one)
+            }
+        }
+        if (thread_.joinable()) {
+            jobs_.push_back(std::move(job));
+            job = nullptr;
+        }
+    }
+    if (!job) {
+        wake_.notify_one();
+        return;
+    }
+    try {
+        job();
+    } catch (...) {
+    }
+}
+
+void Worker::run() {
+    std::unique_lock hold(mutex_);
+    for (;;) {
+        wake_.wait(hold, [this] { return !jobs_.empty() || stop_; });
+        if (jobs_.empty()) return;   // stopping, with nothing left to run
+        std::function<void()> job = std::move(jobs_.front());
+        jobs_.pop_front();
+        busy_ = true;
+        hold.unlock();
+        try {
+            job();
+        } catch (...) {
+        }
+        job = nullptr;   // (what it holds let go of off the lock too)
+        hold.lock();
+        busy_ = false;
+        if (jobs_.empty()) idle_.notify_all();
+    }
+}
+
+void Worker::wait() {
+    std::unique_lock hold(mutex_);
+    idle_.wait(hold, [this] { return jobs_.empty() && !busy_; });
+}
+
+Worker::~Worker() {
+    {
+        const std::lock_guard hold(mutex_);
+        stop_ = true;
+    }
+    wake_.notify_one();
+    if (thread_.joinable()) thread_.join();
+}
+
 // ---- The EEPROM's history ----------------------------------------------------
 namespace {
 constexpr std::size_t history_kept = 5;

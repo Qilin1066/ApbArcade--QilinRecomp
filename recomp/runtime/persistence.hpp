@@ -4,6 +4,7 @@
 #include <condition_variable>
 #include <cstdio>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <mutex>
 #include <optional>
@@ -49,6 +50,27 @@ int remove_stale_temporaries(const std::string& folder);
 // Lets go of the folders lock_folder took (for tests: the game holds its lock to its end).
 // On Windows the lock file is deleted when let go, or when the process ends however it ends.
 void unlock_folder();
+
+// Jobs run in turn, in the order posted, on a thread of their own (started by the first), so a frame that
+// saves a file (the settings changed by a key in play, an F9 capture) goes on while the disk is written.
+// wait() returns once every job posted before it has run; the destructor runs what is left, then joins.
+// A job reports its own failures; an exception leaving one is dropped, not the program.
+class Worker {
+public:
+    Worker() = default;
+    Worker(const Worker&) = delete;
+    Worker& operator=(const Worker&) = delete;
+    ~Worker();
+    void post(std::function<void()> job);
+    void wait();
+private:
+    void run();
+    std::mutex mutex_;
+    std::condition_variable wake_, idle_;
+    std::deque<std::function<void()>> jobs_;
+    bool busy_ = false, stop_ = false;
+    std::thread thread_;
+};
 
 class Eeprom {
 public:
