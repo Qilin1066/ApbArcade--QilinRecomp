@@ -15,6 +15,7 @@
 
 #include "frame_times.hpp"
 #include "gfx.hpp"
+#include "idle_cursor.hpp"
 #include "input.hpp"
 #include "persistence.hpp"
 
@@ -116,6 +117,7 @@ private:
     bool close_asked_ = false;              // the Close button (acted on after the frame is built)
 
     SDL_Window* window_;
+    IdleCursor idle_cursor_;
     gfx::Renderer& renderer_;
     Input& input_;
     std::string path_;

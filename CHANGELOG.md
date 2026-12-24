@@ -11,6 +11,7 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 ## [Unreleased]
 
+- The mouse cursor hides after three seconds without the mouse over the game's window, and comes back when it moves, clicks or scrolls, or leaves the window.
 - Settings changed by a key in play (F3's frame times, F11's full screen) and F9's capture archive are written on a thread of their own: the game stopped for the synced write (apb.ini, or a capture of megabytes) each time.
 - Sound: the mixer thread runs at high priority, ahead of the game's own threads, so a busy machine doesn't make it late and run the device dry.
 - With no sound system to be had (no sound server, a machine without audio), starting it again is tried after 2, 4, 8 seconds and so on to once a minute, not every second for the whole run (each try held the game's frame).

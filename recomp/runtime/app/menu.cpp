@@ -263,6 +263,7 @@ void Menu::take_written() {
 }
 
 void Menu::handle(const SDL_Event& e) {
+    idle_cursor_.event(e);
     const bool lost_focus = e.type == SDL_EVENT_WINDOW_FOCUS_LOST || e.type == SDL_EVENT_WILL_ENTER_BACKGROUND ||
                             e.type == SDL_EVENT_DID_ENTER_BACKGROUND;
     if (lost_focus) {
@@ -383,6 +384,7 @@ void Menu::notify(std::string text) {
 }
 
 void Menu::frame(bool away) {
+    if (ok_) idle_cursor_.update(window_);
     take_written();
     const std::uint64_t now = SDL_GetTicks();
     std::erase_if(notices_, [&](const Notice& n) { return n.until <= now; });
@@ -427,6 +429,9 @@ void Menu::frame(bool away) {
         if (!input_.focused()) io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad;   // nor while another window has the pad
     }
     ImGui_ImplVulkan_NewFrame();
+    // SDL's ImGui backend shows the cursor again at every NewFrame: not while it is hidden for resting.
+    if (idle_cursor_.hidden()) ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
+    else ImGui::GetIO().ConfigFlags &= ~ImGuiConfigFlags_NoMouseCursorChange;
     ImGui_ImplSDL3_NewFrame();
     if (peek_ || preview_input_.waiting())
         ImGui::GetIO().BackendFlags &= ~ImGuiBackendFlags_HasGamepad;
