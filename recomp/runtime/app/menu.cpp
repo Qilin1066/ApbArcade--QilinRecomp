@@ -484,10 +484,11 @@ void Menu::handle(const SDL_Event& e) {
 }
 
 void Menu::notify(std::string text) {
-    // Gone from the window in five seconds; kept in the log (apb.log) for
+    // Gone from the window in five seconds, a long one after the time to read it; kept in the log (apb.log) for
     // a bug report: a recovered EEPROM, an audio outage, a controller lost.
     app::log("apb: %s", text.c_str());
-    notices_.push_back({std::move(text), SDL_GetTicks() + 5000});
+    const std::uint64_t until = SDL_GetTicks() + std::max<std::uint64_t>(5000, text.size() * 60);
+    notices_.push_back({std::move(text), until});
     if (notices_.size() > 4) notices_.erase(notices_.begin());
 }
 
@@ -577,9 +578,12 @@ void Menu::frame(bool away) {
             ImGui::SetNextWindowBgAlpha(0.6f);
             ImGui::Begin("##hint", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs |
                                                 ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoSavedSettings);
+            // (A long notice, or a capture's path, is wider than the upright window.)
+            ImGui::PushTextWrapPos(std::max(ImGui::GetFontSize() * 8, view->WorkSize.x - 48));
             for (const auto& n : notices_) ImGui::TextUnformatted(n.text.c_str());
             if (banner) ImGui::TextUnformatted(banner_.c_str());   // where F9's capture went, in the hint's place
             else if (now < hint_until_) ImGui::TextUnformatted(hint_text);
+            ImGui::PopTextWrapPos();
             ImGui::End();
         }
         if (times) draw_frame_times();

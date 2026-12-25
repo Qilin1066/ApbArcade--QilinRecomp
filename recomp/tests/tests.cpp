@@ -25,6 +25,7 @@
 #include "gfx/card_choice.hpp"
 #include "gfx/show_watch.hpp"
 #include "gfx/surface_tries.hpp"
+#include "held_save.hpp"
 #include "writes_under_way.hpp"
 
 #include <algorithm>
@@ -1508,6 +1509,39 @@ void test_persistence() {
     CHECK(reader.load(loaded) == Eeprom::Loaded::primary && loaded == original);
     CHECK(store.poll(next, 5000));
     CHECK(reader.load(loaded) == Eeprom::Loaded::primary && loaded == next);
+#ifdef _WIN32
+    {   // An EEPROM another program holds without sharing it (a virus scanner, a cloud folder) isn't a
+        // damaged one: waited for, and if it stays held the backup is played, the newest scores kept.
+        const std::string file = path + "-held.bin";
+        Eeprom::Bytes first = original, second = next, third = next, got{};
+        third[7] ^= 0x5a;
+        { Eeprom writer(file); CHECK(writer.load(got) == Eeprom::Loaded::fresh && writer.save(first) && writer.save(second)); }
+        const auto hold = [&] { return CreateFileW(fs::path(file).c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr); };
+        HANDLE scanner = hold();
+        CHECK(scanner != INVALID_HANDLE_VALUE);
+        std::thread lets_go([scanner] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            CloseHandle(scanner);
+        });
+        Eeprom briefly(file);
+        CHECK(briefly.load(got) == Eeprom::Loaded::primary && got == second);
+        lets_go.join();
+        qilin::saves::held_wait_ms = 50;
+        scanner = hold();
+        Eeprom longer(file);
+        CHECK(longer.load(got) == Eeprom::Loaded::backup && got == first && !longer.error().empty());
+        CHECK(!longer.save(third));   // nothing over it unread
+        CloseHandle(scanner);
+        CHECK(longer.save(third));
+        const auto copies = qilin::persist::eeprom_copies(file);
+        CHECK(copies.size() == 1);
+        std::ifstream kept(fs::path(file + ".history") / copies.at(0).file, std::ios::binary);
+        Eeprom::Bytes newest{};
+        CHECK(kept.read(reinterpret_cast<char*>(newest.data()), 512) && newest == second);
+        CHECK(longer.load(got) == Eeprom::Loaded::primary && got == third);
+        qilin::saves::held_wait_ms = 2000;
+    }
+#endif
     // A truncated primary never partially overwrites the board, and the
     // last complete backup is recovered and repaired on the next save.
     { std::ofstream out(path, std::ios::binary | std::ios::trunc); out << "bad"; }

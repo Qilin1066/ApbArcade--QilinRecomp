@@ -756,7 +756,8 @@ int main(int argc, char** argv) {
         menu.notify("APB crashed the last time. For a report: apb.old.log in the data folder (Game page) says where.");
 #endif
     if (files_moved) menu.notify("Settings and high scores moved to the qilin/apb folder (Game page)");
-    if (loaded_eeprom == persist::Eeprom::Loaded::backup) menu.notify("Recovered high scores and audits from the EEPROM backup");
+    if (loaded_eeprom == persist::Eeprom::Loaded::backup)
+        menu.notify(eeprom.error().empty() ? "Recovered high scores and audits from the EEPROM backup" : eeprom.error());
     if (loaded_eeprom == persist::Eeprom::Loaded::invalid || loaded_eeprom == persist::Eeprom::Loaded::history) menu.notify(eeprom.error());
     if (restored == persist::Restore::done) menu.notify("The earlier high scores were put back (the ones they replaced are in the Game page's list)");
     if (restored == persist::Restore::failed || (restored == persist::Restore::done && !restore_error.empty())) menu.notify(restore_error);

@@ -13,6 +13,7 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 ## [0.28.1] - 2026-12-25
 
+- Windows: high scores no longer go missing when another program (a virus scanner, a cloud folder, a backup) has their file open as APB starts. APB waits up to two seconds for it. If the file stays in use, the scores from the save before are used, a message says so, and the newest scores are kept: close the other program and start APB again to have them back.
 - Android and iPad: leaving the app (the home screen, another app, a call) pauses the game and its sound at once and saves your high scores. The game goes on when you come back.
 - Android: the game starts in the direction you hold the phone and turns with it, as on the iPad. APB's picture is upright, so it is largest with the phone upright.
 - Android: when the game is closed it gets up to five seconds to finish what it is writing. After one second a save or the settings still being written could be cut off.

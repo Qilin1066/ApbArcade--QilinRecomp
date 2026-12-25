@@ -1,4 +1,5 @@
 #include "persistence.hpp"
+#include "held_save.hpp"
 #include "path.hpp"
 #include "writes_under_way.hpp"
 #include <algorithm>
@@ -93,6 +94,21 @@ bool read_eeprom(const std::string& path, Eeprom::Bytes& bytes) {
     if (!in.read(reinterpret_cast<char*>(candidate.data()), static_cast<std::streamsize>(candidate.size()))) return false;
     bytes = candidate;   // never partially overwrite the board's factory state
     return true;
+}
+
+// As read_eeprom, but a file another program holds (a virus scanner, a cloud folder's sync) isn't
+// a damaged one: waited for if asked (held_save.hpp), else, or if it stays held, said so.
+enum class ReadResult { whole, damaged, held };
+ReadResult read_held_eeprom(const std::string& path, Eeprom::Bytes& bytes, bool wait) {
+    if (!valid_path(path)) return ReadResult::damaged;
+    const auto file = native_path(path);
+    if (read_eeprom(path, bytes)) return ReadResult::whole;
+    if (!saves::held_by_another(file)) return read_eeprom(path, bytes) ? ReadResult::whole : ReadResult::damaged;
+    if (!wait) return ReadResult::held;
+    bool held = false;
+    const bool opened = saves::open_waiting(file, false, &held, [&] { return !saves::held_by_another(file); });
+    if (!opened) return ReadResult::held;
+    return read_eeprom(path, bytes) ? ReadResult::whole : saves::held_by_another(file) ? ReadResult::held : ReadResult::damaged;
 }
 }
 
@@ -316,6 +332,7 @@ Publication publish_file(const std::filesystem::path& requested, const std::func
 }
 } // namespace
 
+static bool keep_eeprom_copy_impl(const std::string& eeprom_path, const Eeprom::Bytes& bytes, std::string* error, bool prune);
 namespace {
 std::vector<std::string> copy_names(const std::string& eeprom_path);
 std::string history_folder(const std::string& eeprom_path);
@@ -339,13 +356,29 @@ Eeprom::Loaded Eeprom::load(Bytes& bytes) {
     wait_written();
     const std::lock_guard io(io_);   // (error_ too: the writer sets it only under io_)
     error_.clear();
-    have_saved_ = repair_ = false;
+    have_saved_ = repair_ = unread_ = false;
     writable_ = true;
     last_attempt_ = 0;
     Loaded result = Loaded::primary;
-    if (!read_eeprom(path_, bytes)) {
-        if (read_eeprom(path_ + ".bak", bytes)) { result = Loaded::backup; repair_ = true; }
-        else {
+    if (const auto primary_read = read_held_eeprom(path_, bytes, true); primary_read != ReadResult::whole) {
+        const auto backup_read = read_held_eeprom(path_ + ".bak", bytes, true);
+        if (backup_read == ReadResult::whole) {
+            result = Loaded::backup;
+            // Held, the primary is whole and newer than the backup: it was taken for damaged, and
+            // the next saves wrote over it, the last high scores with it.
+            if (primary_read == ReadResult::held) {
+                unread_ = true;
+                error_ = "eeprom.bin is being used by another program (a virus scanner, a cloud folder or a backup, say): this is the save "
+                         "before it. Close that program and start APB again for the newest high scores; they are kept";
+            } else {
+                repair_ = true;
+            }
+        } else if (primary_read == ReadResult::held || backup_read == ReadResult::held) {
+            writable_ = false;
+            error_ = "The high scores are being used by another program (a virus scanner, a cloud folder or a backup, say) and can't be read: "
+                     "they are kept as they are and nothing is saved. Close that program and start APB again";
+            return Loaded::invalid;
+        } else {
             std::error_code ec;
             const bool primary = std::filesystem::exists(native_path(path_), ec);
             const bool primary_error = static_cast<bool>(ec);
@@ -393,15 +426,38 @@ bool Eeprom::save(const Bytes& bytes) {
     return write(bytes);
 }
 
+// The primary that couldn't be read at the start goes into the history before anything replaces it.
+bool Eeprom::take_in_newer() {
+    Bytes newer{};
+    std::string why;
+    switch (read_held_eeprom(path_, newer, false)) {
+    case ReadResult::held:
+        set_error("The high scores aren't saved yet: eeprom.bin is still being used by another program. Close that program");
+        return false;
+    case ReadResult::whole:
+        if (!keep_eeprom_copy_impl(path_, newer, &why, true)) {
+            set_error(std::move(why));
+            return false;
+        }
+        break;
+    case ReadResult::damaged: repair_ = true; break;
+    }
+    unread_ = false;
+    return true;
+}
+
 bool Eeprom::write(const Bytes& bytes) {
     const std::lock_guard io(io_);
     if (!writable_) return false;
     if (have_saved_ && bytes == saved_ && !repair_) return true;
+    if (unread_ && !take_in_newer()) return false;
     // Back up only a complete primary. A damaged primary must never
     // overwrite the backup we just recovered from.
     Bytes previous;
     std::string why;
-    if (read_eeprom(path_, previous) && !replace(path_ + ".bak", previous, &why)) {
+    auto primary = read_held_eeprom(path_, previous, false);
+    if (primary == ReadResult::held && have_saved_) previous = saved_, primary = ReadResult::whole;   // (what is in it)
+    if (primary == ReadResult::whole && !replace(path_ + ".bak", previous, &why)) {
         set_error(std::move(why));
         return false;
     }
@@ -716,7 +772,9 @@ Restore apply_eeprom_restore(const std::string& eeprom_path, std::string* error)
         if (!copy_time(name)) why = "the request doesn't name a copy";
         else if (!read_eeprom(join(history_folder(eeprom_path), name), chosen)) why = "the copy " + name + " is missing or incomplete";
         // Keep the current scores before replacement. Prune only after success.
-        else if (read_eeprom(eeprom_path, present) && !keep_eeprom_copy_impl(eeprom_path, present, &why, false)) { if (why.empty()) why = "the present high scores couldn't be kept"; }
+        else if (const auto now = read_held_eeprom(eeprom_path, present, true); now == ReadResult::held)
+            why = "eeprom.bin is being used by another program; close it and choose the copy again";
+        else if (now == ReadResult::whole && !keep_eeprom_copy_impl(eeprom_path, present, &why, false)) { if (why.empty()) why = "the present high scores couldn't be kept"; }
         else if (!replace(eeprom_path, chosen, &why)) { if (why.empty()) why = "the EEPROM couldn't be written"; }
     }
     if (why.empty()) {

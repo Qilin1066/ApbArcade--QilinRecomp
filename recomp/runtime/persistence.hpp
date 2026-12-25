@@ -97,6 +97,7 @@ private:
     bool write(const Bytes& bytes);   // under io_
     void set_error(std::string why);
     void writer();
+    bool take_in_newer();   // under io_: a primary held at the start, now in the history (false: not yet)
 
     std::string path_, error_;   // error_ under error_lock_ once the writer has started
     mutable std::mutex error_lock_;
@@ -104,6 +105,7 @@ private:
     Bytes saved_{};
     bool have_saved_ = false;
     bool repair_ = false;
+    bool unread_ = false;        // the primary was held by another program at load: read, and kept, before it is replaced
     bool writable_ = true;
     std::uint64_t last_attempt_ = 0;
     // The background writer (poll_in_background): the newest bytes asked for, under queue_.
