@@ -40,6 +40,8 @@ public final class LauncherActivity extends Activity {
     private Thread work;                  // the copy or build going on, for Stop
     private volatile boolean stopping;
     private boolean shown, resumed;
+    private static LauncherActivity current;
+    private static String[] unseen;       // a message (title, text) no screen was there to show; main thread only
     private TextView status;
     static File gameFolder(Context context) {
         return DeviceBuild.importedImage(context, importDestination(context));
@@ -136,7 +138,17 @@ public final class LauncherActivity extends Activity {
                 | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
             getWindow().getInsetsController().setSystemBarsAppearance(dark, dark);
         }
+        current = this;
         update();
+        if (unseen != null) {
+            String[] text = unseen;
+            unseen = null;
+            message(text[0], text[1]);
+        }
+        String cut = DeviceBuild.cutOff(this);
+        if (cut != null) message(cut.equals(DeviceBuild.BUILD) ? "The build was cut off" : "The copy was cut off",
+            "Android ended the app before it was done: the app was closed, the phone restarted or memory ran short. "
+            + (cut.equals(DeviceBuild.BUILD) ? "Tap Build game: it goes on where it was." : "Choose your ROM folder again to copy it."));
         // CI's check of the toolchain in an emulator (a debug APK only): see DeviceBuild.selfTest.
         // Once per launch: not again when the activity is recreated (a rotation, say).
         if (BuildConfig.DEBUG && state == null && getIntent().getBooleanExtra("qilin.selftest", false)) selfTest();
@@ -161,6 +173,10 @@ public final class LauncherActivity extends Activity {
         shown = false;
         super.onStop();
     }
+    @Override protected void onDestroy() {
+        if (current == this) current = null;
+        super.onDestroy();
+    }
     // A game that has just stopped by itself, said once.
     private void tellGameExit() {
         if (!resumed) return;
@@ -174,12 +190,20 @@ public final class LauncherActivity extends Activity {
         if (!text.isEmpty() && System.currentTimeMillis() - run.getTimestamp() < 10 * 60 * 1000) message("The game stopped", text);
     }
     // A copy or a build goes on while the player is in another app (WorkService), and can be stopped.
-    private void begin(String what, Runnable job, String thread) {
+    // `kind`: DeviceBuild.COPY or BUILD, told at the next start should Android end the app in the middle of it.
+    private void begin(String what, String kind, Runnable job, String thread) {
         stopping = false;
         if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[] { android.Manifest.permission.POST_NOTIFICATIONS }, NOTIFY);
         WorkService.begin(getApplicationContext(), what);
-        work = new Thread(job, thread);
+        work = new Thread(() -> {
+            DeviceBuild.underWay(this, kind);
+            try {
+                job.run();
+            } finally {
+                DeviceBuild.underWay(this, null);
+            }
+        }, thread);
         update();
         status.setText(what);
         work.start();
@@ -251,7 +275,7 @@ public final class LauncherActivity extends Activity {
     private void buildGame() {
         if (building || copying) return;
         building = true;
-        begin("Preparing the build…", () -> {
+        begin("Preparing the build…", DeviceBuild.BUILD, () -> {
             Exception failed = null;
             try {
                 DeviceBuild.build(this, this::say);
@@ -271,8 +295,12 @@ public final class LauncherActivity extends Activity {
     }
     private void message(String title, String text) {
         // (A build or copy that ends after the player left this screen: there's no window to show
-        // it in, and show() would throw and end the whole app.)
-        if (isFinishing() || isDestroyed()) return;
+        // it in, and show() would throw and end the whole app. The next screen says it.)
+        if (isFinishing() || isDestroyed()) {
+            if (current != null && current != this && !current.isFinishing()) { current.update(); current.message(title, text); }
+            else unseen = new String[] { title, text };
+            return;
+        }
         new AlertDialog.Builder(this).setTitle(title).setMessage(text).setPositiveButton("OK", null).show();
     }
     private long copyTree(Uri tree, String id, File into, long copied) throws IOException {
@@ -288,7 +316,7 @@ public final class LauncherActivity extends Activity {
         if (request == RESTORE && gameRunning()) { message("The game is running", "Leave the game first, then restore your saves."); return; }
         copying = true;
         if (request == IMPORT) {
-            begin("Copying the game…", () -> {
+            begin("Copying the game…", DeviceBuild.COPY, () -> {
                 Exception failed = null;
                 try {
                     DeviceBuild.importImage(this, importDestination(this), "disc.importing", temporary -> {

@@ -13,6 +13,10 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 - Sound on a headset whose microphone is in use (Bluetooth "hands-free", as during a call) and on other devices with a low sample rate no longer has a harsh hiss and whistling in the treble. Every other device plays exactly what it did.
 - RecompLauncher's save backups and cloud saves take in the high scores of the other ROM sets too (revisions 1 to 6, German and French).
+- Android: a phone whose battery ends, or that restarts, just after the game was built or copied no longer leaves half a game that counts as ready and ends as it starts. The app sees that it isn't whole and offers to build it.
+- Android: a build goes on by itself when Android ends one of its programs because memory is short: the program is started again up to two more times. After that the app says that memory ran out.
+- Android: when the app was closed or the phone restarted in the middle of a copy or a build, the app says so the next time you open it, and what to do. What went wrong with a build that ended while the screen was closed is no longer lost.
+- Windows: a message about scores another program has in use names every file, and one deep inside folders is waited for too.
 
 ## [0.28.1] - 2026-12-25
 

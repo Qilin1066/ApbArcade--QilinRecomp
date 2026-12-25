@@ -15,8 +15,8 @@ final class DeviceRecipe {
 
     static void checkDisc(Context context, Path work, File roms) throws IOException, InterruptedException {
         try {
-            DeviceBuild.run(context, work, "ROM check", List.of(DeviceBuild.tool(context, "qilin_lift").getPath(),
-                "identify", roms.getPath(), "--json"));
+            DeviceBuild.runAgain(context, work, "ROM check", List.of(DeviceBuild.tool(context, "qilin_lift").getPath(),
+                "identify", roms.getPath(), "--json"), () -> {});
         } catch (IOException e) {
             // What is wrong with the folder, in identify's words (a file missing, another revision, a
             // zip still to unpack), where the message was only "ROM check failed (2). See the build log."
@@ -29,9 +29,10 @@ final class DeviceRecipe {
     static void generate(Context context, File roms, Path kit, Path stage, Path output)
             throws IOException, InterruptedException {
         String tool = DeviceBuild.tool(context, "qilin_lift").getPath();
-        DeviceBuild.run(context, stage, "Main CPU recompiler",
-            List.of(tool, "lift", roms.getPath(), "--out", output.toString()));
-        DeviceBuild.run(context, stage, "Sound CPU recompiler",
-            List.of(tool, "lift", roms.getPath(), "--cpu", "sound", "--out", output.resolve("sound").toString()));
+        DeviceBuild.runAgain(context, stage, "Main CPU recompiler",
+            List.of(tool, "lift", roms.getPath(), "--out", output.toString()), () -> DeviceBuild.emptyFolder(output));
+        DeviceBuild.runAgain(context, stage, "Sound CPU recompiler",
+            List.of(tool, "lift", roms.getPath(), "--cpu", "sound", "--out", output.resolve("sound").toString()),
+            () -> DeviceBuild.emptyFolder(output.resolve("sound")));
     }
 }
