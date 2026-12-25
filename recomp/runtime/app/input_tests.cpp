@@ -1100,13 +1100,14 @@ int main(int argc, char** argv) {
         app::Settings good;
         CHECK(good.load(file) && !good.recovered && good.sound.volume == 40);
         app::keep_good_settings(file);
-        for (const std::string& ruin : {std::string(), std::string(500, '\0')}) {
+        for (const std::string& ruin : {std::string(), std::string(500, '\0'), std::string(400, '\0'), std::string(400, '\0')}) {
             { std::ofstream out(file, std::ios::binary | std::ios::trunc); out << ruin; }
             app::Settings again;
             CHECK(again.load(file) && again.recovered && again.sound.volume == 40 && again.display.menu_size == 150);
             app::keep_good_settings(file);   // (the damaged one isn't kept as good)
         }
-        CHECK(fs::exists(file + ".damaged"));
+        // (Each kept once, none over another; an empty one has nothing to keep.)
+        CHECK(fs::file_size(file + ".damaged") == 500 && fs::file_size(file + ".damaged.1") == 400 && !fs::exists(file + ".damaged.2"));
         CHECK(good.save(file) && good.load(file) && !good.recovered);
         fs::remove_all(dir);
     }

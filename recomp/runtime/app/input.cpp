@@ -267,6 +267,22 @@ void keep_good_settings(const std::string& path) {
     if (kept != text) (void)persist::replace(path + ".last", text);
 }
 
+// The ruined file beside the settings: <name>.damaged, .damaged.1 and on. None that is there is written over (a second one
+// took the first one's place, with what could still be read in it), and the same one isn't kept twice.
+static void keep_damaged(const std::string& path, const std::string& text) {
+    for (int n = 0; n < 1000; ++n) {
+        const std::string aside = path + ".damaged" + (n ? "." + std::to_string(n) : std::string());
+        std::error_code ec;
+        if (std::filesystem::symlink_status(qilin::native_path(aside), ec).type() == std::filesystem::file_type::not_found) {
+            (void)persist::replace(aside, text);
+            return;
+        }
+        std::string there;
+        if (std::ifstream in(qilin::native_path(aside), std::ios::binary); in) there.assign(std::istreambuf_iterator<char>(in), {});
+        if (there == text) return;
+    }
+}
+
 bool Settings::load(const std::string& path) {
     keep_file = first_start = false;
     const auto native = qilin::native_path(path);
@@ -309,7 +325,7 @@ bool Settings::load(const std::string& path) {
         std::string last;
         if (std::ifstream good(qilin::native_path(path + ".last"), std::ios::binary); good) last.assign(std::istreambuf_iterator<char>(good), {});
         if (!damaged_settings(last)) {
-            if (!text.empty()) (void)persist::replace(path + ".damaged", text);
+            if (!text.empty()) keep_damaged(path, text);
             text = std::move(last);
             recovered = true;
         }

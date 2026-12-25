@@ -1,5 +1,6 @@
 #include "persistence.hpp"
 #include "path.hpp"
+#include "writes_under_way.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
@@ -387,6 +388,8 @@ bool Eeprom::poll(const Bytes& bytes, std::uint64_t milliseconds) {
 
 bool Eeprom::save(const Bytes& bytes) {
     wait_written();
+    write_posted();
+    const WriteRunning running;
     return write(bytes);
 }
 
@@ -442,6 +445,7 @@ bool Eeprom::poll_in_background(const Bytes& bytes, std::uint64_t milliseconds) 
                 here = true;
             }
         }
+        if (!here && !pending_) write_posted();   // (a crash waits for it: settle_writes)
         if (!here) pending_ = bytes;   // (newer bytes replace ones not yet taken: only the latest state matters)
     }
     if (here) {
@@ -463,7 +467,10 @@ void Eeprom::writer() {
             pending_.reset();
             busy_ = true;
         }
-        background_ok_.store(write(bytes));
+        {
+            const WriteRunning running;
+            background_ok_.store(write(bytes));
+        }
         {
             const std::lock_guard queue(queue_);
             busy_ = false;
@@ -498,6 +505,7 @@ void Worker::post(std::function<void()> job) {
             }
         }
         if (thread_.joinable()) {
+            write_posted();
             jobs_.push_back(std::move(job));
             job = nullptr;
         }
@@ -521,9 +529,12 @@ void Worker::run() {
         jobs_.pop_front();
         busy_ = true;
         hold.unlock();
-        try {
-            job();
-        } catch (...) {
+        {
+            const WriteRunning running;
+            try {
+                job();
+            } catch (...) {
+            }
         }
         job = nullptr;   // (what it holds let go of off the lock too)
         hold.lock();

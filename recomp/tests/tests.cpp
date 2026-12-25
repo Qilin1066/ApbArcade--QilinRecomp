@@ -25,9 +25,11 @@
 #include "gfx/card_choice.hpp"
 #include "gfx/show_watch.hpp"
 #include "gfx/surface_tries.hpp"
+#include "writes_under_way.hpp"
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -1558,6 +1560,17 @@ void test_persistence() {
         (void)writer.poll_in_background(second, 20001);   // (the failed write's answer, or this one's if it was quick)
         writer.wait_written();
         CHECK(writer.poll_in_background(second, 20002) && Eeprom(background).load(got) == Eeprom::Loaded::primary && got == second);
+        // A crash waits for what is being written, no longer than its limit, and not for its own thread's.
+        CHECK(qilin::persist::settle_writes(std::chrono::seconds(5)));
+        std::atomic<bool> go{false}, own{true};
+        qilin::persist::Worker files;
+        files.post([&] {
+            own = qilin::persist::settle_writes(std::chrono::seconds(5));
+            while (!go) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        });
+        CHECK(!qilin::persist::settle_writes(std::chrono::milliseconds(20)));
+        go = true;
+        CHECK(qilin::persist::settle_writes(std::chrono::seconds(5)) && !own);
     }
     // No thread to be had from the system: the poll writes the bytes itself.
     {

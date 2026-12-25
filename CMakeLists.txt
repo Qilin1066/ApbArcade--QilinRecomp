@@ -98,7 +98,7 @@ endfunction()
 # ---- Runtime headers the generated code includes (board devices, CPU state) ----
 add_library(qilin_runtime INTERFACE)
 target_include_directories(qilin_runtime INTERFACE recomp/runtime)
-add_library(qilin_persistence STATIC recomp/runtime/persistence.cpp)
+add_library(qilin_persistence STATIC recomp/runtime/persistence.cpp recomp/runtime/writes_under_way.cpp)
 target_link_libraries(qilin_persistence PUBLIC qilin_runtime PRIVATE qilin_warnings)
 
 # The System 2 board as both CPUs see it: run by the reference run now, by the game later.

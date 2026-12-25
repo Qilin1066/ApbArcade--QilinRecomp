@@ -1,5 +1,6 @@
 #include "crash.hpp"
 #include "path.hpp"
+#include "writes_under_way.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -223,6 +224,7 @@ void say_calls([[maybe_unused]] const CONTEXT& from) {
 void say_crash(const char* what, const CONTEXT* from = nullptr) {
     say_line((std::string(build) + "\napb: crashed: " + what + "\n").c_str());
     if (from) say_calls(*from);
+    (void)persist::settle_writes();   // the high scores and settings being written: they ended half done with the program
     show_stop_reason((std::string("APB crashed: ") + what).c_str());
 }
 
@@ -375,6 +377,7 @@ void crashed(int sig, siginfo_t* info, void* context) {
         text("\n");
         (void)!write(2, line, n);
         if (const int fd = g_log_fd.load(std::memory_order_relaxed); fd >= 0) (void)!write(fd, line, n);   // (the log file is unbuffered: nothing of it is waiting)
+        (void)persist::settle_writes();   // the high scores and settings being written
     }
     struct sigaction usual {};
     usual.sa_handler = SIG_DFL;
@@ -404,6 +407,7 @@ void crashed(int sig, siginfo_t* info, void* context) {
         }
         log("%s", build);
         log("apb: %s", why.c_str());
+        (void)persist::settle_writes();   // the high scores and settings being written
 #if defined(_WIN32)
         show_stop_reason(("APB " + why).c_str());
 #endif

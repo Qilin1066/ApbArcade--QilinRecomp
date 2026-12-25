@@ -18,6 +18,8 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 - Windows: high scores and settings are saved over a file marked read-only (copied from a disc or an archive); every save failed.
 - The pause for a sleeping computer also comes when Windows turns the screen off: many laptops go on running with it dark.
 - Settings: if `apb.ini` was ruined (the power went as it was written), the settings of the last good start are used, and the ruined file is kept as `apb.ini.damaged`.
+- Settings: a second ruined `apb.ini` is kept beside the first (`apb.ini.damaged.1` and on), where it replaced it.
+- A crash waits up to two seconds for the high scores and settings that are being written.
 - After a crash, the next start says so and names the log to send. On Windows the log also lists the calls that led to it.
 - Controls page: **Back to the defaults** asks first.
 - Display page: **Menu size** (75 to 200%), **Picture back to the defaults** (asked first; the window, the display and the graphics device stay), and the reason when the graphics card you chose isn't the one in use.
