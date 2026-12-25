@@ -1638,6 +1638,12 @@ void test_persistence() {
     std::ifstream in(text); std::string contents; std::getline(in, contents);
     CHECK(contents == "new complete settings");
     in.close();
+    // A read-only file in the way (copied from a disc or an archive) is replaced too.
+    fs::permissions(text, fs::perms::owner_write | fs::perms::group_write | fs::perms::others_write, fs::perm_options::remove);
+    CHECK(qilin::persist::replace(text, "over a read-only file"));
+    { std::ifstream over(text); std::getline(over, contents); }
+    CHECK(contents == "over a read-only file");
+    CHECK(qilin::persist::replace(text, "and again"));
     const auto unicode = (dir / fs::path(u8"高分-é.bin")).u8string();
     Eeprom unicode_store(std::string(unicode.begin(), unicode.end()));
     CHECK(unicode_store.save(next));

@@ -268,18 +268,28 @@ Publication publish_file(const std::filesystem::path& requested, const std::func
         // A virus scanner, a search indexer or a sync client (OneDrive) briefly holding the
         // file it replaces makes the move fail with a sharing violation or access denied:
         // tried again for up to half a second before the save is given up.
-        DWORD failure = 0;
+        // A read-only file in the way (a save or settings file copied from a disc, an archive or
+        // another PC keeps the attribute) is replaced as elsewhere, where a rename doesn't ask the
+        // file it replaces: here it was refused for good, and every later save with it. The
+        // attribute is put back if the file still can't be replaced.
+        DWORD failure = 0, cleared = 0;
         for (int attempt = 0; attempt < 10; ++attempt) {
             ok = MoveFileExW(temporary.c_str(), destination.c_str(), flags) != 0;
             if (ok) break;
             failure = GetLastError();
             if (failure != ERROR_SHARING_VIOLATION && failure != ERROR_ACCESS_DENIED && failure != ERROR_LOCK_VIOLATION) break;
-            if (failure == ERROR_ACCESS_DENIED) {   // (a read-only file or a folder: no wait will help)
+            if (failure == ERROR_ACCESS_DENIED) {   // (a file that stays read-only, or a folder: no wait will help)
                 const DWORD attributes = GetFileAttributesW(destination.c_str());
+                if (overwrite && !cleared && attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_READONLY) &&
+                    !(attributes & FILE_ATTRIBUTE_DIRECTORY) && SetFileAttributesW(destination.c_str(), attributes & ~DWORD{FILE_ATTRIBUTE_READONLY})) {
+                    cleared = attributes;
+                    continue;
+                }
                 if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_DIRECTORY))) break;
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
+        if (!ok && cleared) (void)SetFileAttributesW(destination.c_str(), cleared);
         if (!ok) why = std::system_category().message(static_cast<int>(failure));
         if (!ok && !overwrite) {
             exists = failure == ERROR_FILE_EXISTS || failure == ERROR_ALREADY_EXISTS ||
