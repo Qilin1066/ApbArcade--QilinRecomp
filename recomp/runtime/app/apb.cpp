@@ -507,7 +507,7 @@ int main(int argc, char** argv) {
     if (options.rom_dir && !rom_dir.empty()) {
         std::error_code ec;
         const auto whole = std::filesystem::absolute(qilin::native_path(rom_dir), ec);
-        if (!ec) rom_dir = qilin::utf8_path(whole.lexically_normal());
+        if (!ec) rom_dir = qilin::utf8_path(qilin::normal_path(whole));
     }
     auto set = rom::RomSet::load(qilin::native_path(rom_dir.empty() ? "." : rom_dir));
     if (!set && options.rom_dir) {   // given on the command line: say what's wrong with it (every file in the log)

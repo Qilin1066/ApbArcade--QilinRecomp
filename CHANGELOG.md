@@ -17,6 +17,7 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 - Android: a build goes on by itself when Android ends one of its programs because memory is short: the program is started again up to two more times. After that the app says that memory ran out.
 - Android: when the app was closed or the phone restarted in the middle of a copy or a build, the app says so the next time you open it, and what to do. What went wrong with a build that ended while the screen was closed is no longer lost.
 - Windows: a message about scores another program has in use names every file, and one deep inside folders is waited for too.
+- Windows: the game starts from a ROM folder very deep inside others (paths of more than 260 characters), and finds the parent set beside a clone's there. It looked in the wrong place.
 
 ## [0.28.1] - 2026-12-25
 

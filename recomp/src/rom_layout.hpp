@@ -1,6 +1,8 @@
 
 #pragma once
 
+#include "path.hpp"
+
 #include <filesystem>
 #include <functional>
 #include <system_error>
@@ -12,7 +14,7 @@ template<typename Native = std::identity>
 std::filesystem::path split_parent(const std::filesystem::path& input, Native native = {}) {
     namespace fs = std::filesystem;
     std::error_code ec;
-    auto chosen = fs::absolute(input, ec).lexically_normal();
+    auto chosen = qilin::normal_path(fs::absolute(input, ec));
     if (ec) return {};
     if (!chosen.has_filename()) chosen = chosen.parent_path();
     const auto directory = chosen.parent_path();

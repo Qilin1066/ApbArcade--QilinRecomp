@@ -14,6 +14,7 @@
 #include "profile.hpp"
 #include "persistence.hpp"
 #include "m6502_cfg.hpp"
+#include "rom_layout.hpp"
 #include "romset.hpp"
 #include "system2.hpp"
 #include "system2_machine.hpp"
@@ -127,6 +128,33 @@ void test_rom_set() {
     CHECK(checks[0].file->name == "136051-2126.7l" && checks[0].status == rom::FileCheck::Status::wrong_size && checks[0].actual_size == 3);
     CHECK(checks[1].status == rom::FileCheck::Status::missing);
     std::filesystem::remove_all(upper);
+
+    // ROM folders very deep in others, past Windows' 260 characters, named as the launcher names one
+    // there (\\?\C:\...): the files are found, and a clone's parent set beside it.
+    namespace fs = std::filesystem;
+    fs::path top = fs::absolute(fs::temp_directory_path() / "qilin-tests-deep-roms");
+#if defined(_WIN32)
+    top = fs::path(L"\\\\?\\" + top.make_preferred().native());
+#endif
+    fs::remove_all(top);
+    const fs::path deep = top / std::string(120, 'a') / std::string(120, 'b');
+    fs::create_directories(deep / "apb");
+    fs::create_directories(deep / "apb1");
+    { std::ofstream(deep / "apb" / "136051-2126.7l", std::ios::binary) << "abc"; }
+    CHECK(rom::verify(deep / "apb")[0].actual_size == 3);
+    CHECK(rom::split_parent(deep / "apb1") == deep / "apb" && rom::split_parent(deep / "apb1" / "") == deep / "apb");
+    CHECK(qilin::normal_path(deep / "apb") == deep / "apb");  // (what the game keeps as its ROM folder)
+#if defined(_WIN32)
+    {   // A file there that another program holds is seen to be held.
+        const fs::path scores = deep / "scores.dat";
+        { std::ofstream(scores, std::ios::binary) << "abc"; }
+        std::FILE* held = _wfsopen(scores.c_str(), L"rb", _SH_DENYRW);
+        CHECK(held && qilin::saves::held_by_another(scores));
+        if (held) std::fclose(held);
+        CHECK(!qilin::saves::held_by_another(scores));
+    }
+#endif
+    fs::remove_all(top);
 }
 
 void test_memory_map() {
