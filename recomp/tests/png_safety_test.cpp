@@ -6,7 +6,8 @@
 #include <fstream>
 #include <new>
 #include <vector>
-#include <barrier>
+#include <condition_variable>
+#include <mutex>
 #include <thread>
 #include <array>
 #include <atomic>
@@ -106,12 +107,19 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "multi-block PNG failed the memory or format check\n");
         failed = true;
     }
-    std::barrier start(8);
+    // (A mutex and a condition variable: std::barrier waits through the system's atomic wait, which needs macOS 11, and this is built for older.)
+    std::mutex gate;
+    std::condition_variable all_there;
+    unsigned missing = 8;
     std::atomic<unsigned> errors{0};
     std::array<std::thread,8> threads;
     for (unsigned i=0;i<threads.size();++i) threads[i]=std::thread([&,i] {
         qilin::gfx::Image image{2,2,std::vector<uint8_t>(16,uint8_t(i+1))};
-        start.arrive_and_wait();
+        {
+            std::unique_lock lock(gate);
+            if (--missing == 0) all_there.notify_all();
+            else all_there.wait(lock, [&] { return missing == 0; });
+        }
         const auto path = root/(std::to_string(i)+".png");
         if (!qilin::gfx::write_png(path.string(),image)) { ++errors; return; }
         std::ifstream file(path,std::ios::binary);
