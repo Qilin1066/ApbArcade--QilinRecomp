@@ -51,8 +51,16 @@ contents="$app/Contents"
 kit="$contents/Resources/kit"
 launcher="Play $TITLE"
 
+# (CMake fetches SDL3: a refused download is asked for again, a minute apart.)
+retry() {
+    for attempt in 1 2 3; do
+        "$@" && return 0
+        [ $attempt = 3 ] || { echo "That failed: again in a minute" >&2; sleep 60; }
+    done
+    return 1
+}
 # shellcheck disable=SC2086
-cmake -S "$root" -B "$build" -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" \
+retry cmake -S "$root" -B "$build" -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" \
       -DQILIN_PLAYER_KIT=ON -DQILIN_WERROR=ON ${CMAKE_EXTRA:-}
 cmake --build "$build" --target qilin qilin_launcher apb_kit apb_kit_link_check --parallel
 mkdir -p "$contents/MacOS" "$contents/Frameworks" "$contents/Resources"

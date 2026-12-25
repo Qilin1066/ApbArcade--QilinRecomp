@@ -61,8 +61,16 @@ if [ "$(lipo -archs "$moltenvk")" != arm64 ]; then
     moltenvk="$build/libMoltenVK-arm64.a"
 fi
 
+# (CMake fetches SDL3: a refused download is asked for again, a minute apart.)
+retry() {
+    for attempt in 1 2 3; do
+        "$@" && return 0
+        [ $attempt = 3 ] || { echo "That failed: again in a minute" >&2; sleep 60; }
+    done
+    return 1
+}
 # shellcheck disable=SC2086
-cmake -S "$root" -B "$build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_SYSTEM_NAME=iOS "-DCMAKE_OSX_SYSROOT=$sysroot" \
+retry cmake -S "$root" -B "$build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_SYSTEM_NAME=iOS "-DCMAKE_OSX_SYSROOT=$sysroot" \
       -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=16.3 "-DQILIN_MOLTENVK_STATIC=$moltenvk" \
       -DQILIN_PLAYER_KIT=ON -DQILIN_WERROR=ON ${CMAKE_EXTRA:-}
 cmake --build "$build" --target apb_ios_kit --parallel
