@@ -11,6 +11,11 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 ## [Unreleased]
 
+- Android and iPad: leaving the app (the home screen, another app, a call) pauses the game and its sound at once and saves your high scores. The game goes on when you come back.
+- Android: the game starts in the direction you hold the phone and turns with it, as on the iPad. APB's picture is upright, so it is largest with the phone upright.
+- Android: when the game is closed it gets up to five seconds to finish what it is writing. After one second a save or the settings still being written could be cut off.
+- Linux: the launcher builds the game properly where it was started from another program's AppImage or in a shell with a developer's compiler settings (NixOS, say), and says plainly when the system's security rules (SELinux, AppArmor) refuse a program. On Bazzite and Silverblue its advice on Vulkan drivers names the right command.
+
 ## [0.28.0] - 2026-12-25
 
 - Graphics: when the graphics driver is updated or stops, or a graphics card is pulled out, the game starts the graphics again and goes on where it was; it ended before. Another card is used if the first doesn't come back. The third time in ten minutes still ends the game, with a message.

@@ -62,6 +62,7 @@
 #include "menu.hpp"
 #include "persistence.hpp"
 #include "sleep_watch.hpp"
+#include "writes_under_way.hpp"
 #include "identify.hpp"
 #include "input_movie.hpp"
 #include "romset.hpp"
@@ -90,6 +91,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <sstream>
@@ -98,11 +100,63 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace {
 
 using namespace qilin;
+
+// The system's word on the app itself (Android, iPadOS): the home screen, another app, a call. SDL puts none of these
+// events in the queue, it only tells its event watches, as the system may stop the app the moment they return. (The
+// events' loop waited for them there in vain: the game went on behind the home screen.) Called on the thread that
+// takes SDL's events, which is the game's: nothing is being drawn then, and every submit was waited for (renderer.cpp).
+struct AppWatch {
+    bool background = false;   // from "will enter the background" to "did enter the foreground": the game stands still
+    bool returned = false;     // in front again, for the events' loop: the window's images are made anew
+    std::function<void()> keep;   // what is only in memory is written: the app may be ended there without another word
+
+    AppWatch() = default;
+    AppWatch(const AppWatch&) = delete;
+    AppWatch& operator=(const AppWatch&) = delete;
+    ~AppWatch() { stop(); }
+    void start() {
+#if defined(QILIN_IOS) || defined(__ANDROID__)
+        watching_ = SDL_AddEventWatch(told, this);
+        if (!watching_) app::log("apb: the app's going to the background won't be noticed: %s", SDL_GetError());
+#endif
+    }
+    void stop() {
+        if (std::exchange(watching_, false)) SDL_RemoveEventWatch(told, this);
+    }
+
+private:
+    static bool SDLCALL told(void* user, SDL_Event* event) {
+        AppWatch& w = *static_cast<AppWatch*>(user);
+        switch (event->type) {
+        case SDL_EVENT_WILL_ENTER_BACKGROUND:
+        case SDL_EVENT_DID_ENTER_BACKGROUND:
+        case SDL_EVENT_TERMINATING:
+            if (!std::exchange(w.background, true)) {
+                app::log("apb: the app is in the background: the game is paused");
+                if (w.keep) w.keep();
+            }
+            break;
+        case SDL_EVENT_DID_ENTER_FOREGROUND:
+            if (std::exchange(w.background, false)) {
+                app::log("apb: the app is in front again: the game goes on");
+                w.returned = true;
+            }
+            break;
+        default: return true;
+        }
+        // Into the queue, for the controls and the menu, in its place among the others. (Not SDL_PushEvent, which would come back here.)
+        if (!event->common.timestamp) event->common.timestamp = SDL_GetTicksNS();
+        (void)SDL_PeepEvents(event, 1, SDL_ADDEVENT, 0, 0);
+        return true;
+    }
+    bool watching_ = false;
+};
 
 struct Options {
     const char* rom_dir = nullptr;
@@ -419,6 +473,13 @@ int main(int argc, char** argv) {
     // from a terminal, the focus can stay there, and SDL would otherwise
     // ignore every controller until the window is clicked.
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+#if defined(__ANDROID__)
+    // Any way up, as on the iPad: APB's picture is upright, and largest with the phone upright too.
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight Portrait PortraitUpsideDown");
+    // SDL would hold this thread inside SDL_PollEvent while the app is in the background, the sound's and the
+    // writers' running on: the game stands still by itself there (AppWatch, below).
+    SDL_SetHint(SDL_HINT_ANDROID_BLOCK_ON_PAUSE, "0");
+#endif
     SDL_SetHint(SDL_HINT_APP_NAME, "APB");   // what the system's sound mixer and the like call it
     // (Said in a message box too: started by a double-click, there's no terminal to read.)
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) fail(std::string("the window system couldn't start (SDL: ") + SDL_GetError() + ")");
@@ -477,10 +538,12 @@ int main(int argc, char** argv) {
     // The window: the cabinet's monitor turned upright, scaled by a whole
     // number, on the display it was last on; or full screen there.
     constexpr int width = sys2::Frame::height, height = sys2::Frame::width;   // 384 x 512 after ROT270
+    AppWatch app_watch;
 #if defined(QILIN_IOS)
     // iPadOS: the whole screen, always, with a Metal view (ios.cpp).
     SDL_Window* window = app::ios::open_window("APB");
     if (!window) fail(std::string("can't open a window: ") + SDL_GetError());
+    app_watch.start();
 #else
     SDL_DisplayID display = app::display_named(saved.display.monitor);
     if (!display) display = SDL_GetPrimaryDisplay();
@@ -506,6 +569,7 @@ int main(int argc, char** argv) {
     SDL_Window* window = SDL_CreateWindow("APB", window_width, window_height,
                                           SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN);
     if (!window) fail(std::string("can't open a window: ") + SDL_GetError());
+    app_watch.start();
     // No smaller than half the picture: the settings menu stays usable.
     SDL_SetWindowMinimumSize(window, width / 2, height / 2);
     // Where it was last left, if a display still shows that corner (and its title bar) and the
@@ -742,14 +806,16 @@ int main(int argc, char** argv) {
     std::uint64_t lock_since = 0;
     bool lock_failed = false;
     bool quit = false;
-#if defined(QILIN_IOS)
-    // iPadOS: the app isn't in front (the home screen, Control Centre, a
-    // call). It's paused as when a desktop window loses the focus (the EEPROM
-    // saved, the sound paused), and nothing is drawn: iOS allows no GPU work
-    // in the background. Every submit has finished by the time it returns
-    // (renderer.cpp waits on its fence), so there's nothing to wait for.
-    bool background = false;
-#endif
+    // iPadOS and Android: the app isn't in front (the home screen, Control
+    // Centre, a call). It's paused as when a desktop window loses the focus
+    // (the EEPROM saved, the sound paused), and nothing is drawn: iOS allows no
+    // GPU work in the background, and Android has taken the window's surface
+    // away. Always false on a desktop.
+    const bool& background = app_watch.background;
+    app_watch.keep = [&] {
+        if (options.replay.empty() && !eeprom.save(machine.eeprom())) report_save_failure();
+        (void)persist::settle_writes();   // (the settings or a capture under way)
+    };
     // Starting the sound system again when it couldn't start (no sound server, a machine without audio):
     // on the game's thread, and it can take a good part of a frame or more, so after a second, then twice
     // as long after each failure, to a minute; it was every second for the whole run.
@@ -815,25 +881,15 @@ int main(int argc, char** argv) {
             case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
                 renderer->resize_window(static_cast<std::uint32_t>(e.window.data1), static_cast<std::uint32_t>(e.window.data2));
                 break;
-#if defined(QILIN_IOS)
-            case SDL_EVENT_WILL_ENTER_BACKGROUND:
-            case SDL_EVENT_DID_ENTER_BACKGROUND:
-                if (!background) app::log("apb: the app is in the background: the game is paused");
-                background = true;
-                break;
-            case SDL_EVENT_DID_ENTER_FOREGROUND:
-                if (background) {
-                    // The window's images made again at the next present (they may be out of date, or another size).
-                    int w = 0, h = 0;
-                    SDL_GetWindowSizeInPixels(window, &w, &h);
-                    renderer->resize_window(static_cast<std::uint32_t>(w), static_cast<std::uint32_t>(h));
-                    app::log("apb: the app is in front again: the game goes on");
-                }
-                background = false;
-                break;
-#endif
             default: break;
             }
+        }
+        if (std::exchange(app_watch.returned, false)) {
+            // The window's images made again at the next present (they may be out of date, or another size).
+            int w = 0, h = 0;
+            if (SDL_GetWindowSizeInPixels(window, &w, &h) && w > 0 && h > 0)
+                renderer->resize_window(static_cast<std::uint32_t>(w), static_cast<std::uint32_t>(h));
+            input.set_focused((SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0);
         }
 #if defined(QILIN_IOS)
         // The app's only window has the controls whenever the app is in
@@ -893,12 +949,7 @@ int main(int argc, char** argv) {
         if (!losses.goes_on(std::chrono::steady_clock::now())) gfx::stop_run(reason + " It was the third time in ten minutes.");
         std::string refused;
         for (int tries = 0; !quit;) {
-#if defined(QILIN_IOS)
-            const bool may = !background;   // (no GPU work there)
-#else
-            constexpr bool may = true;
-#endif
-            if (may) {
+            if (!background) {   // (no GPU work there)
                 if (renderer->renew(tries >= 10, &refused)) break;
                 if (++tries == 1) app::log("apb: not yet: %s", refused.c_str());
                 if (tries >= 90) gfx::stop_run(reason + " No graphics card could be started again: " + refused);
@@ -961,12 +1012,12 @@ int main(int argc, char** argv) {
         renderer->set_lock_to_display(repeats > 0);
         // The menu pauses the game: the same frame, the menu over it, until it closes.
         // Paused too while another window is in front, unless the player turned that off
-        // (the Game page; iPadOS always: no GPU work is allowed in the background).
+        // (the Game page; always with the app in the background).
         const auto away = [&] {
 #if defined(QILIN_IOS)
             return !input.focused();
 #else
-            return !input.focused() && input.settings.pause_unfocused;
+            return background || (!input.focused() && input.settings.pause_unfocused);
 #endif
         };
         if (options.replay.empty() && (menu.is_open() || away()) && !eeprom.save(machine.eeprom())) report_save_failure();
@@ -978,11 +1029,7 @@ int main(int argc, char** argv) {
         while ((menu.is_open() || away()) && !quit) {
             // Away from the window, the picture stays with a note that the
             // game is paused (nothing is drawn while it's minimised).
-#if defined(QILIN_IOS)
             if (!background && !(SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED)) {
-#else
-            if (!(SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED)) {
-#endif
                 renderer->write_back_buffer(pixels.data());
                 menu.frame(away());
                 if (renderer->present()) start_over();
@@ -1101,6 +1148,7 @@ int main(int argc, char** argv) {
         report_save_failure();
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "APB: save failed", eeprom.error().c_str(), window);
     }
+    app_watch.keep = nullptr;   // (saved just now)
     machine.sound_sink = nullptr;
     audio.reset();   // join before destroying the playback stream
     std::ostringstream context;
@@ -1161,6 +1209,7 @@ int main(int argc, char** argv) {
 #if defined(QILIN_IOS)
     app::ios::close_window_view();
 #endif
+    app_watch.stop();
     SDL_DestroyWindow(window);
     if (!quit && stop.reason != game::Stop::frames) {
         const char* reasons[] = {"the frame count", "the watchdog", "unlifted main-CPU code", "unlifted sound-CPU code"};
