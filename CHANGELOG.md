@@ -13,6 +13,7 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 ## [0.28.1] - 2026-12-25
 
+- The launcher's Update button finishes (launcher 43): the new version was put in place, but the launcher then stayed at "Unpacking and installing..." for good. 0.28.0 still does that when it updates to this version: end it (on Windows with Task Manager; restarting the computer does it too), then start the launcher again, and the new version is there.
 - Windows: high scores no longer go missing when another program (a virus scanner, a cloud folder, a backup) has their file open as APB starts. APB waits up to two seconds for it. If the file stays in use, the scores from the save before are used, a message says so, and the newest scores are kept: close the other program and start APB again to have them back.
 - Android and iPad: leaving the app (the home screen, another app, a call) pauses the game and its sound at once and saves your high scores. The game goes on when you come back.
 - Android: the game starts in the direction you hold the phone and turns with it, as on the iPad. APB's picture is upright, so it is largest with the phone upright.
