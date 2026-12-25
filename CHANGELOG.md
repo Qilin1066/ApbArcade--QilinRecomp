@@ -11,6 +11,8 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-25
+
 - Graphics: when the graphics driver is updated or stops, or a graphics card is pulled out, the game starts the graphics again and goes on where it was; it ended before. Another card is used if the first doesn't come back. The third time in ten minutes still ends the game, with a message.
 - Graphics: a window that is refused its images for a moment (its size or the screen's mode changing, memory short) is tried again for up to half a minute, and a frame the card had no memory for up to three seconds; both ended the game.
 - Graphics: with vsync and **Low latency**, a driver that keeps three images or more no longer has two frames waiting, where the card can say when a frame is shown (`QILIN_NO_PRESENT_WAIT=1` turns this off).
