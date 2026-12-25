@@ -68,6 +68,7 @@ jobs:
           work="$RUNNER_TEMP/java" && mkdir -p "$work/res/values"
           tools/tests/android/run.sh build-android/_deps/sdl3-src "$platform" "$work/tests"
           # The manifest: a permission or an attribute Android doesn't know failed only a release's build.
+          [ ! -d tools/player-kit/android/app/src/main/res ] || cp -r tools/player-kit/android/app/src/main/res/. "$work/res"   # (the icon)
           printf '<resources><string name="app_name">app</string></resources>\n' > "$work/res/values/strings.xml"
           tools="$ANDROID_HOME/build-tools/35.0.0"
           "$tools/aapt2" compile --dir "$work/res" -o "$work/res.zip"
