@@ -18,6 +18,10 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 - Android: when the app was closed or the phone restarted in the middle of a copy or a build, the app says so the next time you open it, and what to do. What went wrong with a build that ended while the screen was closed is no longer lost.
 - Windows: a message about scores another program has in use names every file, and one deep inside folders is waited for too.
 - Windows: the game starts from a ROM folder very deep inside others (paths of more than 260 characters), and finds the parent set beside a clone's there. It looked in the wrong place.
+- Android: Play pressed right after leaving the game waits until the last game has ended, and then starts. The new game could end together with the old one. A second tap on Play while the game's screen opens no longer closes the game.
+- Android: when the game is opened from the recent apps after it was removed, or after an update that needs a new build, the app's own screen comes up and says what to do. An error in Android's own words came up instead.
+- Android: when the device doesn't give the app its shared storage, the app says that your game is on it. It asked for the game again, as if you had never added it.
+- Android: when an SD card or a USB drive is taken out during a copy, the app says in plain words what to do.
 
 ## [0.28.1] - 2026-12-25
 

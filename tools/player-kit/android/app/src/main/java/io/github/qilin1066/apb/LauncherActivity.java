@@ -31,6 +31,7 @@ public final class LauncherActivity extends Activity {
             if (m != null && (m.contains("ENOSPC") || m.contains("No space left")))
                 return "This device ran out of storage space. Free some space (the build needs a few hundred MB) and try again.";
         }
+        if (LostSource.is(e)) return LostSource.TEXT;
         if (e instanceof DocumentTree.TooLarge)
             return text + " Choose the folder holding the 36 files of your APB ROM set, not a folder of many games.";
         return text;
@@ -90,7 +91,7 @@ public final class LauncherActivity extends Activity {
         choose.setOnClickListener(v -> pick(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), IMPORT));
         play = new Button(this); play.setText("Play"); play.setAllCaps(false); view.addView(play);
         play.setOnClickListener(v -> {
-            if (DeviceBuild.ready(this)) startActivity(new Intent(this, GameActivity.class));
+            if (DeviceBuild.ready(this)) startGame(80);
             else buildGame();
         });
         stop = new Button(this); stop.setText("Stop"); stop.setAllCaps(false); view.addView(stop);
@@ -161,6 +162,7 @@ public final class LauncherActivity extends Activity {
         status.postDelayed(this::tellGameExit, 1000);  // (Android notes a process's end a moment after it)
     }
     @Override protected void onPause() {
+        play.removeCallbacks(waiting);
         resumed = false;
         super.onPause();
     }
@@ -256,6 +258,12 @@ public final class LauncherActivity extends Activity {
         if (!buildLog.isFile()) return gameLog;
         return gameLog.lastModified() >= buildLog.lastModified() ? gameLog : buildLog;
     }
+    // The game was built here and its disc's copy is on the shared storage, which Android doesn't give now. The app
+    // asked for the disc again, as if it had never been there.
+    private boolean storageAway() {
+        return getExternalFilesDir(null) == null && DeviceBuild.library(this).isFile();
+    }
+    static final String STORAGE_AWAY = "The device's storage isn't available right now, and the game is on it. If this stays so, restart the device.";
     private void update() {
         choose.setEnabled(!copying && !building);
         stop.setVisibility(work != null ? android.view.View.VISIBLE : android.view.View.GONE);
@@ -265,9 +273,10 @@ public final class LauncherActivity extends Activity {
         int vulkan = vulkanVersion();
         boolean supported = VulkanSupport.enough(vulkan);
         boolean imported = complete(gameFolder(this));
-        boolean ready = imported && DeviceBuild.ready(this);
+        boolean ready = imported && DeviceBuild.ready(this), away = !imported && storageAway();
+        if (away) choose.setEnabled(false);
         status.setText(!supported ? VulkanSupport.status(vulkan)
-            : ready ? "Ready to play" : imported ? "Ready to build on this device" : "Choose your ROM folder to get started");
+            : ready ? "Ready to play" : imported ? "Ready to build on this device" : away ? STORAGE_AWAY : "Choose your ROM folder to get started");
         choose.setText(imported ? "Change game folder" : "Choose game folder");
         play.setText(ready ? "Play" : "Build game");
         play.setEnabled(supported && imported);
@@ -285,6 +294,25 @@ public final class LauncherActivity extends Activity {
             Exception result = failed;
             runOnUiThread(() -> finished("Could not build the game", "The game is built: ready to play.", result));
         }, "game-build");
+    }
+
+    private Runnable waiting;  // for the last game's end
+
+    // The game just left takes some seconds to end (its save is written last), and one started in its process
+    // meanwhile ended with it: that end is waited for, eight seconds at most.
+    // Play is off from here: a second tap before the game's screen came up started a second game activity,
+    // which SDL refuses by ending the process, the first game with it.
+    private void startGame(int looks) {
+        waiting = null;
+        if (copying || building) return;
+        play.setEnabled(false);
+        if (looks > 0 && gameRunning()) {
+            status.setText("The last game is still ending…");
+            waiting = () -> startGame(looks - 1);
+            play.postDelayed(waiting, 100);
+            return;
+        }
+        startActivity(new Intent(this, GameActivity.class));
     }
 
     // The game writes its high scores as it ends: put back under it, they would be lost again.
