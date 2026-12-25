@@ -11,6 +11,18 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 ## [Unreleased]
 
+- Graphics: when the graphics driver is updated or stops, or a graphics card is pulled out, the game starts the graphics again and goes on where it was; it ended before. Another card is used if the first doesn't come back. The third time in ten minutes still ends the game, with a message.
+- Graphics: a window that is refused its images for a moment (its size or the screen's mode changing, memory short) is tried again for up to half a minute, and a frame the card had no memory for up to three seconds; both ended the game.
+- Graphics: with vsync and **Low latency**, a driver that keeps three images or more no longer has two frames waiting, where the card can say when a frame is shown (`QILIN_NO_PRESENT_WAIT=1` turns this off).
+- Windows: signing out or shutting down with the game open saves the high scores and settings also when the game was started by a double-click.
+- Windows: high scores and settings are saved over a file marked read-only (copied from a disc or an archive); every save failed.
+- The pause for a sleeping computer also comes when Windows turns the screen off: many laptops go on running with it dark.
+- Settings: if `apb.ini` was ruined (the power went as it was written), the settings of the last good start are used, and the ruined file is kept as `apb.ini.damaged`.
+- After a crash, the next start says so and names the log to send. On Windows the log also lists the calls that led to it.
+- Controls page: **Back to the defaults** asks first.
+- Display page: **Menu size** (75 to 200%), **Picture back to the defaults** (asked first; the window, the display and the graphics device stay), and the reason when the graphics card you chose isn't the one in use.
+- Game page: **Extra sound latency**, for a device that crackles, and **Mono**.
+- Android: the app has an icon.
 - F12 saves a screenshot (a PNG of the game's own picture) in `screenshots` in the data folder; on a phone or iPad the Game page has a button for it. A control bound to F12 keeps it.
 - Game page: **Open the data folder** and **Copy details for a report** (version, system, graphics card and driver, the settings you changed; no folder names).
 - Controls page: **Pause when a controller is disconnected**, and Game page: **Pause when the computer sleeps**. The first is off until you turn it on, the second is on.

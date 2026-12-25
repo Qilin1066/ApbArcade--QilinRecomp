@@ -151,6 +151,8 @@ The Display page has full screen, the picture's size (whole multiples, fit or fi
 
 If a start ends before the first picture, the next one leaves other programs' Vulkan overlays (Steam's, RivaTuner's, OBS's and the like) out of the game. The environment variable `QILIN_VULKAN_LAYERS=off` always leaves them out, `=on` never does.
 
+A graphics device that is lost (its driver updated or stopped, a card pulled out) is started again, and the game goes on at the frame it was at. `QILIN_LOSE_DEVICE=FRAME[,FRAME...]` pretends a loss as these frames are presented, to try it.
+
 ### Settings and saves
 
 Settings go in `apb.ini` and the EEPROM (high scores, audits, the game's own settings) in `eeprom.bin`, in `%LOCALAPPDATA%\qilin\apb` on Windows, `~/Library/Application Support/qilin/apb` on macOS, and `$XDG_DATA_HOME/qilin/apb` (with no `XDG_DATA_HOME`, `~/.local/share/qilin/apb`) on Linux (on an iPad, the app's own folder in the Files app: `qilin/apb`). Files in the older `%APPDATA%\Qilin\apb` are moved across on the first run. Only one copy of APB runs on the data folder at a time: a second one started on it says so and stops. Settings edited while the game ran are kept as `apb.ini.edited` when the game writes its own. Saves are atomic; the EEPROM is saved every five seconds, on opening the menu and on exit, with the previous save kept as `eeprom.bin.bak` and used if the primary is incomplete. The EEPROM as each of the last five starts found it is kept in `eeprom.bin.history`; the menu's Game page lists them and puts one back at the next start. The game's log is there too (not on an iPad, which keeps `log.txt`): `apb.log` for the last run and `apb.old.log` for the one before.
@@ -269,6 +271,8 @@ No window or Vulkan driver is needed. Leave `QILIN_ROM_DIR` empty for the tests 
 | `tools/build-apb.sh`, `tools/build-apb.ps1` | One-step build of the game from your ROMs |
 | `third_party/` | Vendored: the Vulkan headers, volk, Dear ImGui, ymfm, and MAME's T-11, 6502 and TMS5220 cores. See `third_party/README.md` |
 | `docs/` | Design targets and roadmap, the board, the recompiler, wheels, profiling, validation records, naming |
+
+Before changing anything, read [docs/shared-lessons.md](docs/shared-lessons.md): how faults are found, how improvements are judged, and what each fault taught, for all 18 sister ports.
 
 ## Versions and changes
 
