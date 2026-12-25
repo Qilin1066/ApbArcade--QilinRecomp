@@ -11,6 +11,8 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 ## [Unreleased]
 
+- Sound on a headset whose microphone is in use (Bluetooth "hands-free", as during a call) and on other devices with a low sample rate no longer has a harsh hiss and whistling in the treble. Every other device plays exactly what it did.
+
 ## [0.28.1] - 2026-12-25
 
 - The launcher's Update button finishes (launcher 43): the new version was put in place, but the launcher then stayed at "Unpacking and installing..." for good. 0.28.0 still does that when it updates to this version: end it (on Windows with Task Manager; restarting the computer does it too), then start the launcher again, and the new version is there.

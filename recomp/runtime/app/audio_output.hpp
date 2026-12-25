@@ -1,4 +1,5 @@
 #pragma once
+#include "../audio_band_limit.hpp"
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <cstdint>
@@ -199,5 +200,6 @@ private:
     static constexpr int fade_frames = 256;   // 4.6 ms at the board's rate
     int fade_left_ = 0;
     std::vector<std::int16_t> faded_;   // the samples with the fade, the volume and the mix to one channel in them
+    AudioBandLimit band_limit_;         // for a device of a low rate, on the samples as they are queued
 };
 } // namespace qilin::app

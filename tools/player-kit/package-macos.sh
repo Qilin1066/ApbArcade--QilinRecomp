@@ -62,7 +62,7 @@ retry() {
 # shellcheck disable=SC2086
 retry cmake -S "$root" -B "$build" -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" \
       -DQILIN_PLAYER_KIT=ON -DQILIN_WERROR=ON ${CMAKE_EXTRA:-}
-cmake --build "$build" --target qilin qilin_launcher apb_kit apb_kit_link_check --parallel
+cmake --build "$build" --target qilin qilin_launcher apb_kit apb_kit_link_check --parallel "$(sysctl -n hw.ncpu)"  # (make takes no number for no limit)
 mkdir -p "$contents/MacOS" "$contents/Frameworks" "$contents/Resources"
 cmake --install "$build" --component apb --prefix "$contents/Resources"
 # The iOS kit: built for iPadOS and iOS (a CMake build of its own), as it is.
