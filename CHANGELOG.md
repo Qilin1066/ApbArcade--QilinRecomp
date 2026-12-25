@@ -12,6 +12,7 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 ## [Unreleased]
 
 - Sound on a headset whose microphone is in use (Bluetooth "hands-free", as during a call) and on other devices with a low sample rate no longer has a harsh hiss and whistling in the treble. Every other device plays exactly what it did.
+- RecompLauncher's save backups and cloud saves take in the high scores of the other ROM sets too (revisions 1 to 6, German and French).
 
 ## [0.28.1] - 2026-12-25
 

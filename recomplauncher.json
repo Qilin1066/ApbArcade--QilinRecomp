@@ -218,7 +218,15 @@
     }
   ],
   "saves": [
-    "{data}/eeprom.bin"
+    "{data}/eeprom.bin",
+    "{data}/apb1/eeprom.bin",
+    "{data}/apb2/eeprom.bin",
+    "{data}/apb3/eeprom.bin",
+    "{data}/apb4/eeprom.bin",
+    "{data}/apb5/eeprom.bin",
+    "{data}/apb6/eeprom.bin",
+    "{data}/apbg/eeprom.bin",
+    "{data}/apbf/eeprom.bin"
   ],
   "folders": {
     "logs": [
