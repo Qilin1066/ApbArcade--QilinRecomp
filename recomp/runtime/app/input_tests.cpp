@@ -1261,8 +1261,8 @@ int main(int argc, char** argv) {
             SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
             std::vector<std::int16_t> played;
             {
-                std::ifstream in(file, std::ios::binary);
-                for (std::int16_t x; in.read(reinterpret_cast<char*>(&x), sizeof x);) played.push_back(x);
+                std::ifstream raw(file, std::ios::binary);
+                for (std::int16_t x; raw.read(reinterpret_cast<char*>(&x), sizeof x);) played.push_back(x);
             }
             std::error_code ec;
             std::filesystem::remove(file, ec);
