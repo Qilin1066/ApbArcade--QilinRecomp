@@ -13,7 +13,7 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 - F12 saves a screenshot (a PNG of the game's own picture) in `screenshots` in the data folder; on a phone or iPad the Game page has a button for it. A control bound to F12 keeps it.
 - Game page: **Open the data folder** and **Copy details for a report** (version, system, graphics card and driver, the settings you changed; no folder names).
-- Controls page: **Pause when a controller is disconnected**, and Game page: **Pause when the computer sleeps**. Both are off until you turn them on.
+- Controls page: **Pause when a controller is disconnected**, and Game page: **Pause when the computer sleeps**. The first is off until you turn it on, the second is on.
 - The window opens where it was last left, maximized if it was, as long as a display still shows that place.
 - A button or key tapped so briefly that it was down and up within one frame reaches the game; it went unseen.
 - `gamecontrollerdb.txt` in the data folder or beside the program adds the layouts of gamepads the game doesn't know.

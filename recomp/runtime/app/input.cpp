@@ -388,7 +388,7 @@ bool Settings::load(const std::string& path) {
     sound.device = std::string(get("sound_device"));
     rom_dir = std::string(get("rom_dir"));
     pause_unfocused = flag("pause_unfocused", true);
-    pause_asleep = flag("pause_asleep", false);
+    pause_asleep = flag("pause_asleep", true);
     pause_controller_lost = flag("pause_controller_lost", false);
     // The DIP switches as the bank's byte (0x2c, or 44); anything else is MAME's default, 0.
     const auto bank = [&](std::string_view key) {

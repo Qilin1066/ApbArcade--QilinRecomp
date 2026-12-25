@@ -1067,7 +1067,7 @@ int main(int argc, char** argv) {
         app::Settings s;
         CHECK(!s.load(file) && s.first_start && !s.keep_file);
         CHECK(s.changed_from_defaults() == "none");
-        s.pause_asleep = s.pause_controller_lost = true;
+        s.pause_asleep = false, s.pause_controller_lost = true;
         s.sound.device = "A headset of mine";
         s.display.window_place = {-300, 40};
         s.display.window_maximized = true;
@@ -1076,10 +1076,10 @@ int main(int argc, char** argv) {
         fs::last_write_time(file, stamp);
         CHECK(s.save(file) && fs::last_write_time(file) == stamp);
         app::Settings back;
-        CHECK(back.load(file) && !back.first_start && back.pause_asleep && back.pause_controller_lost && back.display.window_maximized);
+        CHECK(back.load(file) && !back.first_start && !back.pause_asleep && back.pause_controller_lost && back.display.window_maximized);
         CHECK(back.display.window_place == std::pair(-300, 40));
         const std::string changed = back.changed_from_defaults();
-        CHECK(changed.find("pause_asleep = 1") != std::string::npos && changed.find("sound_device = (set)") != std::string::npos);
+        CHECK(changed.find("pause_asleep = 0") != std::string::npos && changed.find("sound_device = (set)") != std::string::npos);
         CHECK(changed.find("headset") == std::string::npos && changed.find("window_x") == std::string::npos);
         { std::ofstream out(file, std::ios::app); out << "# mine\n"; }
         back.sound.volume = 40;

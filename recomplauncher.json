@@ -199,7 +199,7 @@
       "label": "Pause when the computer sleeps",
       "in": "main",
       "defaults": {
-        "pause_asleep": "0"
+        "pause_asleep": "1"
       },
       "choices": [
         {

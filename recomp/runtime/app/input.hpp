@@ -152,7 +152,7 @@ struct Settings : ControlSettings {
     SoundSettings sound;
     std::string rom_dir;               // where the ROMs were last found (apb with no folder given uses it)
     bool pause_unfocused = true;       // the game pauses while another window is in front (off: it goes on, its controls resting)
-    bool pause_asleep = false;         // the menu opens over the paused game after the computer slept
+    bool pause_asleep = true;          // the menu opens over the paused game after the computer slept
     bool pause_controller_lost = false;   // and when a controller that was playing is disconnected
     std::uint8_t dsw0 = 0x00, dsw1 = 0x00;   // the cabinet's DIP switches (dip_settings); 0: MAME's defaults
     // load found the file there but couldn't read it: save leaves it alone
