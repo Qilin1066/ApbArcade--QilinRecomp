@@ -53,6 +53,7 @@
 
 #include "command_line.hpp"
 #include "crash.hpp"
+#include "device_lost.hpp"
 #include "game.hpp"
 #include "gfx.hpp"
 #include "input.hpp"
@@ -82,6 +83,7 @@
 #include <algorithm>
 #include <atomic>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <csignal>
 #include <cstdint>
@@ -428,6 +430,8 @@ int main(int argc, char** argv) {
     if (!saved.load(settings_path) && saved.keep_file)
         app::log("apb: can't read the settings in %s: the defaults are used, and the file is left as it is "
                  "(changes made in the menu last until APB closes)", settings_path.c_str());
+    if (saved.recovered) app::log("apb: %s was damaged: the settings of the last good start are used", settings_path.c_str());
+    else if (!saved.keep_file && !saved.first_start) app::keep_good_settings(settings_path);
     // What a report needs of the run, without its having to ask (no folder's or device's name).
     app::log("apb: %s, %d threads, %d MB of memory", SDL_GetPlatform(), SDL_GetNumLogicalCPUCores(), SDL_GetSystemRAM());
     app::log("apb: settings changed from the defaults: %s", saved.changed_from_defaults().c_str());
@@ -565,7 +569,8 @@ int main(int argc, char** argv) {
     config.window_width = static_cast<std::uint32_t>(pw);
     config.window_height = static_cast<std::uint32_t>(ph);
     std::string error;
-    auto renderer = gfx::Renderer::create(config, &error);
+    app::watch_session_end();   // signing out of Windows: ended as at the window's close
+    auto renderer = gfx::make_renewable(gfx::Renderer::create(config, &error));
     if (!renderer) fail(error, true);
 
     auto profiler = options.profile.empty() ? nullptr : std::make_unique<profile::Profiler>();
@@ -622,6 +627,8 @@ int main(int argc, char** argv) {
     if (!options.mute) {
         sound = std::make_unique<app::AudioOutput>(saved.sound.device);
         sound->set_volume(saved.sound.volume);
+        sound->set_latency(saved.sound.latency_ms);
+        sound->set_mono(saved.sound.mono);
         audio = std::make_unique<sys2::AudioWorker>([&](std::span<const std::int16_t> pcm) {
             // (On the worker's thread: its crashes and uncaught exceptions are reported too.)
             thread_local const bool reporting = (app::report_crashes_on_this_thread(), true);
@@ -679,6 +686,11 @@ int main(int argc, char** argv) {
         return "Audio device unavailable" + (reason.empty() ? std::string() : " (" + reason + ")") + "; retrying automatically";
     };
     if (sound && !sound->ok()) menu.notify(audio_unavailable());
+    if (saved.recovered) menu.notify("The settings file was damaged: the settings of the last good start are used");
+#if !defined(QILIN_IOS)
+    if (!app::last_crash().empty())
+        menu.notify("APB crashed the last time. For a report: apb.old.log in the data folder (Game page) says where.");
+#endif
     if (files_moved) menu.notify("Settings and high scores moved to the qilin/apb folder (Game page)");
     if (loaded_eeprom == persist::Eeprom::Loaded::backup) menu.notify("Recovered high scores and audits from the EEPROM backup");
     if (loaded_eeprom == persist::Eeprom::Loaded::invalid || loaded_eeprom == persist::Eeprom::Loaded::history) menu.notify(eeprom.error());
@@ -742,7 +754,10 @@ int main(int argc, char** argv) {
     // on the game's thread, and it can take a good part of a frame or more, so after a second, then twice
     // as long after each failure, to a minute; it was every second for the whole run.
     Uint64 audio_retry_at = 0, audio_retry_ms = 1000;
+#if !defined(QILIN_IOS) && !defined(__ANDROID__)   // (a phone or tablet: the app is told to pause, and the game with it)
     app::SleepWatch sleep_watch;
+    app::watch_screen_dark();
+#endif
     auto audio_state = sound ? sound->state() : app::AudioOutput::State::unavailable;
     // The window's events, a frame at a time: the controls', the menu's, apb's own.
     auto events = [&] {
@@ -827,6 +842,8 @@ int main(int argc, char** argv) {
 #endif
         if (sound) {
             sound->set_volume(input.settings.sound.volume);   // the menu's slider
+            sound->set_latency(input.settings.sound.latency_ms);
+            sound->set_mono(input.settings.sound.mono);
             sound->set_device(input.settings.sound.device);   // and its device (reopened with the next sound)
             if (SDL_GetTicks() >= audio_retry_at && !(SDL_WasInit(SDL_INIT_AUDIO) & SDL_INIT_AUDIO)) {
                 if (audio) audio->drain();
@@ -848,13 +865,61 @@ int main(int argc, char** argv) {
                 audio_state = state;
             }
         }
+#if !defined(QILIN_IOS) && !defined(__ANDROID__)
         if (sleep_watch.slept(app::asleep_ms()) && input.settings.pause_asleep && options.replay.empty())
             menu.pause_for("Paused: the computer slept.");
+        if (app::screen_went_dark() && input.settings.pause_asleep && options.replay.empty())
+            menu.pause_for("Paused: the screen was turned off.");
+#endif
         if (menu.quit_requested()) quit = true;
         if (!quit && app::host_quit_asked()) {
             app::log("apb: the system asks the game to end: the high scores and settings are saved");
             quit = true;
         }
+    };
+    // The graphics device was lost (its driver updated or reset, a card pulled out). The game stands
+    // still at this frame while another renderer is made, on the same card at first and after ten
+    // tries on any: the picture is made from the board's own memory, so nothing of it is lost.
+    gfx::LossWatch losses;
+    auto graphics_anew = [&](std::uint64_t frame) {
+        const std::string reason = renderer->lost_why(), card = renderer->device_label();
+        app::log("apb: %s: starting the graphics again", reason.c_str());
+        if (options.replay.empty() && !eeprom.save(machine.eeprom())) report_save_failure();
+        if (audio) {
+            audio->drain();
+            if (!sound->pause()) app::log("apb: audio pause: %s", SDL_GetError());
+        }
+        menu.let_go();
+        if (!losses.goes_on(std::chrono::steady_clock::now())) gfx::stop_run(reason + " It was the third time in ten minutes.");
+        std::string refused;
+        for (int tries = 0; !quit;) {
+#if defined(QILIN_IOS)
+            const bool may = !background;   // (no GPU work there)
+#else
+            constexpr bool may = true;
+#endif
+            if (may) {
+                if (renderer->renew(tries >= 10, &refused)) break;
+                if (++tries == 1) app::log("apb: not yet: %s", refused.c_str());
+                if (tries >= 90) gfx::stop_run(reason + " No graphics card could be started again: " + refused);
+            }
+            for (int k = 0; k < 10 && !quit; ++k) {   // a second, the window answering
+                SDL_Delay(100);
+                events();
+            }
+        }
+        if (quit) return;
+        if (!menu.take_up()) gfx::stop_run(reason + " The settings menu couldn't start again on the new device.");
+        app::log("apb: the graphics are back, on %s", renderer->device_name().c_str());
+        const std::string said = renderer->device_label() == card
+                                     ? "The graphics card's driver stopped and was started again. The game goes on where it was."
+                                     : "The graphics card stopped or is gone. Another one draws now, and the game goes on where it was.";
+        if (options.replay.empty() && !menu.is_open()) menu.pause_for(said);
+        else menu.notify(said);
+        menu.pause_frame_times();
+        lock_frames = -30;
+        paced_from = frame;
+        start = SDL_GetTicksNS();
     };
     // The controls change at vblank, live or replayed, and are recorded
     // there: a replay then gives every event of the frame (the ADC's
@@ -921,6 +986,7 @@ int main(int argc, char** argv) {
                 renderer->write_back_buffer(pixels.data());
                 menu.frame(away());
                 if (renderer->present()) start_over();
+                if (renderer->lost()) graphics_anew(frame);
             }
             if (away()) SDL_Delay(50);
             else if (!renderer->config().lock_to_display || !renderer->config().vsync) SDL_Delay(16);   // only a locked FIFO waits by itself
@@ -957,6 +1023,10 @@ int main(int argc, char** argv) {
                     if (renderer->present_again() && !presented_at) presented_at = SDL_GetTicksNS();
             }
             if (presented_at) start_over(), menu.frame_shown(presented_at);
+            if (renderer->lost()) {
+                graphics_anew(frame);
+                return;
+            }
             const auto now = SDL_GetTicksNS();
             start = now;   // so the clock takes over smoothly if the lock ends
             paced_from = frame + 1;
@@ -1005,6 +1075,7 @@ int main(int argc, char** argv) {
             shown = renderer->present();
         }
         if (shown) start_over(), menu.frame_shown(SDL_GetTicksNS());
+        if (renderer->lost()) graphics_anew(frame);
     };
     const auto limit = options.frames ? options.frames : ~0ull;
     const auto frames_to_run = options.replay.empty() ? limit : std::min<std::uint64_t>(limit, replay.duration());
@@ -1084,6 +1155,7 @@ int main(int argc, char** argv) {
     }
 #endif
     if (!input.settings.save(settings_path)) app::log("apb: couldn't write the settings to %s", settings_path.c_str());
+    app::host_quit_done();   // (all is written: Windows signing out needn't wait for the rest)
     input_owner.reset();
     renderer.reset();
 #if defined(QILIN_IOS)

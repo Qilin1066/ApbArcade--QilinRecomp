@@ -17,6 +17,7 @@
 
 #include <cstdio>
 #include <filesystem>
+#include <string>
 
 namespace qilin::app {
 // Once, at the start of main: Windows' unhandled-exception filter and the C library's abort,
@@ -38,6 +39,9 @@ const char* build_line();
 // becomes apb.old.log. False, with a line on stderr, if it can't be
 // written: the log is then stderr alone.
 bool open_log(const std::filesystem::path& folder);
+// The line the run before ended with in its log, where that was a crash ("exception C0000005 (...");
+// "" otherwise. From open_log on.
+const std::string& last_crash();
 // The log file, or null (not opened; the iPad).
 std::FILE* log_file();
 // A line, its newline added, to stderr and the log file.

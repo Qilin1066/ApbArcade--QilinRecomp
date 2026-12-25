@@ -1,6 +1,7 @@
 #include "crash.hpp"
 #include "path.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <csignal>
@@ -9,10 +10,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <fstream>
 #include <initializer_list>
 #include <memory>
 #include <new>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <thread>
 
@@ -179,12 +182,47 @@ void show_stop_reason(const char* why) {
         CloseHandle(box);
     }
 }
-void say_crash(const char* what) {
+void host_place(const void* address, char* out, std::size_t n);
+void say_line(const char* line) {
     for (std::FILE* out : {stderr, log_file()}) {   // (and into the log file)
         if (!out) continue;
-        std::fprintf(out, "%s\napb: crashed: %s\n", build, what);
+        std::fputs(line, out);
         std::fflush(out);
     }
+}
+// The calls that led to a crash, each as module+offset, from the unwind tables every x86-64
+// program has: a crash inside a driver or a library names only that, and not which of the game's
+// calls it was. (After GBTGhoulies--QilinRecomp's.)
+void say_calls([[maybe_unused]] const CONTEXT& from) {
+#if defined(_M_X64) || defined(__x86_64__)
+    CONTEXT c = from;
+    say_line("  called from:\n");
+    for (int k = 0; k < 24 && c.Rip; ++k) {
+        DWORD64 image = 0;
+        if (PRUNTIME_FUNCTION f = RtlLookupFunctionEntry(c.Rip, &image, nullptr)) {
+            void* handler = nullptr;
+            DWORD64 frame = 0;
+            RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, c.Rip, f, &c, &handler, &frame, nullptr);
+        } else if (k == 0) {   // a function without a frame, or a call to a bad address: its caller is on the stack
+            DWORD64 back = 0;
+            SIZE_T got = 0;
+            if (!ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(c.Rsp), &back, sizeof back, &got) || got != sizeof back) break;
+            c.Rip = back;
+            c.Rsp += 8;
+        } else {
+            break;
+        }
+        if (!c.Rip) break;
+        char where[384], line[400];
+        host_place(reinterpret_cast<const void*>(c.Rip), where, sizeof where);
+        std::snprintf(line, sizeof line, "    %s\n", where);
+        say_line(line);
+    }
+#endif
+}
+void say_crash(const char* what, const CONTEXT* from = nullptr) {
+    say_line((std::string(build) + "\napb: crashed: " + what + "\n").c_str());
+    if (from) say_calls(*from);
     show_stop_reason((std::string("APB crashed: ") + what).c_str());
 }
 
@@ -236,7 +274,7 @@ LONG WINAPI crashed(EXCEPTION_POINTERS* e) {
         } else {
             std::snprintf(what, sizeof what, "exception %08lX (%s) at %s", static_cast<unsigned long>(code), kind, where);
         }
-        say_crash(what);
+        say_crash(what, code == EXCEPTION_STACK_OVERFLOW ? nullptr : e->ContextRecord);   // (no room for the calls then)
     }
     return runtime_filter ? runtime_filter(e) : EXCEPTION_CONTINUE_SEARCH;
 }
@@ -379,9 +417,31 @@ void crashed(int sig, siginfo_t* info, void* context) {
 
 const char* build_line() { return build; }
 
+// A log's last crash, from its last 64 KB; "" where it has none.
+static std::string crash_in(const std::filesystem::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    if (!in) return {};
+    in.seekg(0, std::ios::end);
+    const auto size = static_cast<std::streamoff>(in.tellg());
+    in.seekg(std::max<std::streamoff>(0, size - 65536));
+    std::string found;
+    for (std::string line; std::getline(in, line);) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+        for (const std::string_view said : {"apb: crashed: ", "apb: stopped by an exception nobody caught"})
+            if (line.starts_with(said)) found = line.substr(said.starts_with("apb: crashed") ? said.size() : 5);
+    }
+    return found;
+}
+static std::string& last_crash_line() {
+    static std::string line;
+    return line;
+}
+const std::string& last_crash() { return last_crash_line(); }
+
 bool open_log(const std::filesystem::path& folder) {
     const std::filesystem::path file = folder / "apb.log";
     std::error_code ec;
+    last_crash_line() = crash_in(file);
     std::filesystem::rename(file, folder / "apb.old.log", ec);
 #if defined(_WIN32)
     std::FILE* f = _wfopen(file.c_str(), L"w");   // (by its wide name: a user's folder may be outside the code page)

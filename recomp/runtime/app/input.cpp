@@ -251,6 +251,22 @@ static std::map<std::string, std::string>& last_seen() {
     return files;
 }
 
+bool damaged_settings(std::string_view text) {
+    if (text.starts_with("\xff\xfe") || text.starts_with("\xfe\xff")) return false;   // (UTF-16, which has zeros)
+    return text.find_first_not_of(" \t\r\n") == std::string_view::npos || text.find(std::string_view("\0\0\0\0", 4)) != std::string_view::npos;
+}
+
+void keep_good_settings(const std::string& path) {
+    std::string text, kept;
+    {
+        const std::lock_guard lock(seen_mutex);
+        if (const auto at = last_seen().find(path); at != last_seen().end()) text = at->second;
+    }
+    if (damaged_settings(text)) return;
+    if (std::ifstream in(qilin::native_path(path + ".last"), std::ios::binary); in) kept.assign(std::istreambuf_iterator<char>(in), {});
+    if (kept != text) (void)persist::replace(path + ".last", text);
+}
+
 bool Settings::load(const std::string& path) {
     keep_file = first_start = false;
     const auto native = qilin::native_path(path);
@@ -284,6 +300,19 @@ bool Settings::load(const std::string& path) {
     {
         const std::lock_guard lock(seen_mutex);
         last_seen()[path] = text;
+    }
+    // Damaged (the power went as it was written, a disk that lost it: nothing, or zeros), every
+    // setting was at its default, the controls and the ROM folder too: the file as the last good
+    // start found it instead, the damaged one kept beside it. (After The Simpsons: Road Rage's.)
+    recovered = false;
+    if (damaged_settings(text)) {
+        std::string last;
+        if (std::ifstream good(qilin::native_path(path + ".last"), std::ios::binary); good) last.assign(std::istreambuf_iterator<char>(good), {});
+        if (!damaged_settings(last)) {
+            if (!text.empty()) (void)persist::replace(path + ".damaged", text);
+            text = std::move(last);
+            recovered = true;
+        }
     }
     // An editor's byte-order mark; a file saved as UTF-16 (Notepad's
     // "Unicode"), read as the UTF-8 it stands for; old Mac line ends (CR
@@ -380,12 +409,15 @@ bool Settings::load(const std::string& path) {
     display.window_height = static_cast<int>(std::clamp(num("window_height", 0), 0.0, 16384.0));
     if (display.window_width == 0 || display.window_height == 0) display.window_width = display.window_height = 0;
     display.window_maximized = flag("window_maximized", false);
+    display.menu_size = static_cast<int>(std::clamp(num("menu_size", 100), 75.0, 200.0));
     display.window_place.reset();
     // (Both or none, and within what a desktop of many displays has: anything else is "centred".)
     if (const double x = num("window_x", 1e9), y = num("window_y", 1e9); std::abs(x) <= 65536 && std::abs(y) <= 65536)
         display.window_place = {static_cast<int>(x), static_cast<int>(y)};
     sound.volume = static_cast<int>(std::clamp(num("volume", 100), 0.0, 100.0));
     sound.device = std::string(get("sound_device"));
+    sound.latency_ms = static_cast<int>(std::clamp(num("sound_latency", 0), 0.0, 200.0));
+    sound.mono = flag("mono", false);
     rom_dir = std::string(get("rom_dir"));
     pause_unfocused = flag("pause_unfocused", true);
     pause_asleep = flag("pause_asleep", true);
@@ -550,7 +582,9 @@ std::string Settings::text() const {
         out << "window_width = " << display.window_width << "\nwindow_height = " << display.window_height << '\n';
     if (display.window_place) out << "window_x = " << display.window_place->first << "\nwindow_y = " << display.window_place->second << '\n';
     if (display.window_maximized) out << "window_maximized = 1\n";
-    out << "volume = " << sound.volume << "\nsound_device = " << sound.device << '\n';
+    out << "menu_size = " << display.menu_size << '\n';
+    out << "volume = " << sound.volume << "\nsound_device = " << sound.device << "\nsound_latency = " << sound.latency_ms
+        << "\nmono = " << (sound.mono ? 1 : 0) << '\n';
     out << "rom_dir = " << rom_dir << '\n';
     out << "pause_unfocused = " << (pause_unfocused ? 1 : 0) << '\n';
     out << strf("pause_asleep = %d\npause_controller_lost = %d\n", pause_asleep ? 1 : 0, pause_controller_lost ? 1 : 0);

@@ -66,6 +66,10 @@ struct Config {
     // With no window: present also draws the picture a window this size
     // would show (scaling, effect), for read_output. 0: not drawn.
     uint32_t output_width = 0, output_height = 0;
+    // A renderer made in a lost one's place (Renderer::renew): only on the card of this label
+    // (Renderer::device_label; empty: any), and none that draws on the processor.
+    std::string only_card;
+    bool no_software = false;
 };
 
 // What a UI drawn over the window (the settings menu) needs to draw with
@@ -90,13 +94,15 @@ struct Image {  // 8-bit RGBA, rows top to bottom
     std::vector<uint8_t> rgba;
 };
 
-// A Vulkan failure the renderer can't go on from (the device lost: a driver
-// reset, a GPU removed; one that hasn't finished a frame in half a minute; or the
+// A Vulkan failure the renderer can't go on from (the device lost, a driver
+// reset or a GPU removed, unless make_renewable's renderer catches it; one that hasn't finished a frame in half a minute; or the
 // window's surface lost, and Config::create_surface asked for a new one in vain,
 // for half a minute) ends the program. The
 // handler, if set, runs first, on the thread that was presenting: to save what
 // must be kept and tell the player why.
 void set_fatal_handler(std::function<void(const std::string& message)> handler);
+// Ends the program that way, for one that gives up on a lost device.
+[[noreturn]] void stop_run(const std::string& message);
 
 // The renderer's lines for the log (the devices, layers, a lost surface): to this, if set, else to stderr.
 void set_log_handler(std::function<void(const std::string& line)> handler);
@@ -151,6 +157,8 @@ public:
     virtual const std::string& device_label() const = 0;
     virtual const std::string& driver() const = 0;
     virtual const std::string& refused_devices() const = 0;
+    // Why the device asked for by name (Config::gpu_name) isn't the one in use; "" if it is, or none was asked for.
+    virtual const std::string& not_chosen() const = 0;
     // The names of the Vulkan devices that can run the renderer, best first.
     virtual const std::vector<std::string>& devices() const = 0;
     virtual uint64_t frames_presented() const = 0;
@@ -181,7 +189,27 @@ public:
 
     // Validation messages of error severity so far (0 without the layers).
     virtual uint32_t validation_errors() const = 0;
+
+    // The graphics device was lost: from then on nothing is drawn, and what is read back is
+    // black, until renew has made another renderer. Only make_renewable's; any other ends the run.
+    [[nodiscard]] virtual bool lost() const { return false; }
+    // What the run would have ended with.
+    [[nodiscard]] virtual const std::string& lost_why() const {
+        static const std::string none;
+        return none;
+    }
+    // One try at it, on the card there was or on `any_card`: false, with the reason, where it
+    // isn't there (yet). The settings and the counts stay; the pictures don't, and the overlay
+    // has to be set again (whatever it had on the old device let go before).
+    virtual bool renew(bool any_card, std::string* error) {
+        (void)any_card, (void)error;
+        return false;
+    }
 };
+
+// `inner`, going on after its device is lost (renewable.cpp). `make` makes the next one; none given: Renderer::create.
+using RendererMaker = std::function<std::unique_ptr<Renderer>(const Config& config, std::string* error)>;
+std::unique_ptr<Renderer> make_renewable(std::unique_ptr<Renderer> inner, RendererMaker make = {});
 
 // Writes an image as a PNG (uncompressed). False if the file can't be written.
 bool write_png(const std::string& path, const Image& image);

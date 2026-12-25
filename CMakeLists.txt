@@ -296,7 +296,7 @@ else()
     target_link_libraries(qilin_volk PUBLIC Vulkan::Headers)
     target_compile_definitions(qilin_volk PUBLIC VK_NO_PROTOTYPES VOLK_NAMESPACE VK_USE_PLATFORM_METAL_EXT)
 endif()
-add_library(qilin_gfx STATIC recomp/runtime/gfx/renderer.cpp recomp/runtime/gfx/png.cpp)
+add_library(qilin_gfx STATIC recomp/runtime/gfx/renderer.cpp recomp/runtime/gfx/renewable.cpp recomp/runtime/gfx/png.cpp)
 target_include_directories(qilin_gfx PUBLIC recomp/runtime/gfx)
 target_link_libraries(qilin_gfx PUBLIC qilin_volk PRIVATE qilin_persistence qilin_warnings)
 if(QILIN_IOS)
@@ -508,6 +508,11 @@ if(SDL3_FOUND)
     add_test(NAME qilin_crash_report_memory COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=$<TARGET_FILE:qilin_crash_test>" -DMODE=memory "-DBUILD=APB QilinRecomp ${PROJECT_VERSION} ("
         "-DEXPECT=nobody caught: .*refused memory" "-DLOG_DIR=${CMAKE_CURRENT_BINARY_DIR}/crash_log_memory"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/check/crash_report.cmake")
+    # The computer signing out (played to the hidden window that hears of it), and the last run's crash told.
+    add_executable(qilin_host_test recomp/runtime/app/host_test.cpp)
+    target_link_libraries(qilin_host_test PRIVATE qilin_app qilin_warnings Threads::Threads)
+    add_test(NAME qilin_host_test COMMAND qilin_host_test "${CMAKE_CURRENT_BINARY_DIR}/host_test_log")
+    set_tests_properties(qilin_host_test PROPERTIES TIMEOUT 60)
     # The controls on SDL's virtual joysticks: a wheel and pedals (no window or device needed).
     add_executable(qilin_input_tests recomp/runtime/app/input_tests.cpp)
     target_link_libraries(qilin_input_tests PRIVATE qilin_app qilin_warnings)

@@ -105,12 +105,15 @@ struct DisplaySettings {
     int window_height = 0;      // 0: the largest whole multiple of the picture that fits
     std::optional<std::pair<int, int>> window_place{};   // its top left corner then; none: centred on its display
     bool window_maximized = false;
+    int menu_size = 100;        // percent: the menu, its notices and the frame times
 };
 
 // The sound (the menu's Game page).
 struct SoundSettings {
     int volume = 100;   // percent of the board's own level
     std::string device; // the playback device by its name; empty: the system's default (followed when it changes)
+    int latency_ms = 0; // more sound kept queued than the least that plays (AudioPacer), for a device that crackles
+    bool mono = false;  // both sides the same
 };
 
 struct ControlSettings {
@@ -159,6 +162,7 @@ struct Settings : ControlSettings {
     // (returns false), so this run's defaults never replace the player's settings.
     bool keep_file = false;
     bool first_start = false;          // load found no file: a new player (the menu's hint shows)
+    bool recovered = false;            // the file was damaged: load read the last good start's copy, <file>.last
     // The file's settings this version doesn't read (a newer version's), as name and value:
     // written back after its own, so they aren't lost.
     std::vector<std::pair<std::string, std::string>> other_lines;
@@ -175,6 +179,10 @@ struct Settings : ControlSettings {
 // it anew each time the menu closed), and one changed by someone else since it was last read or
 // written here (edited with the game open) is kept beside it as <file>.edited. Any thread's.
 bool save_settings_text(const std::string& path, const std::string& text, std::string* error = nullptr);
+// Whether a settings file's bytes are what a cut-short write leaves: nothing, or a run of zeros.
+[[nodiscard]] bool damaged_settings(std::string_view text);
+// The file as load just read it, kept as <file>.last: what load falls back on. Once at the start.
+void keep_good_settings(const std::string& path);
 
 class Input {
 public:

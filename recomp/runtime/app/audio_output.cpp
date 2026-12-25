@@ -161,6 +161,7 @@ bool AudioOutput::push(std::span<const std::int16_t> samples) {
 bool AudioOutput::queue(std::span<const std::int16_t> samples) {
     if (!stream_) return false;
     volume_ramp_.towards(static_cast<float>(volume_.load()) / 100.0f);
+    pacer_.set_more(latency_ms_.load() * static_cast<double>(sample_rate) / 1000);   // (changed in the menu, with playback paused: refilled to it)
     const int queued = SDL_GetAudioStreamQueued(stream_);
     if (queued < 0) return false;
     last_queued_ = queued;
@@ -181,10 +182,12 @@ bool AudioOutput::queue(std::span<const std::int16_t> samples) {
     // A disconnected/stalled device must not accumulate unlimited memory.
     // Report failure to the player instead of silently dropping game audio.
     if (queued > sample_rate * frame_size * 2) { SDL_SetError("Audio device stopped consuming samples"); return false; }
-    if (fade_left_ > 0 || !volume_ramp_.plain()) {
+    const bool mono = mono_.load();
+    if (fade_left_ > 0 || !volume_ramp_.plain() || mono) {
         faded_.assign(samples.begin(), samples.end());
         for (std::size_t i = 0; i + 1 < faded_.size(); i += 2) {
             float gain = volume_ramp_.next();
+            if (mono) faded_[i] = faded_[i + 1] = static_cast<std::int16_t>((faded_[i] + faded_[i + 1]) / 2);
             if (fade_left_ > 0) gain *= static_cast<float>(fade_frames - fade_left_--) / fade_frames;
             faded_[i] = static_cast<std::int16_t>(faded_[i] * gain);
             faded_[i + 1] = static_cast<std::int16_t>(faded_[i + 1] * gain);

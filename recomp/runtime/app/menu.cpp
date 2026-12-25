@@ -2,6 +2,7 @@
 #include "audio_output.hpp"
 #include "capture.hpp"
 #include "crash.hpp"
+#include "device_lost.hpp"
 #include "path.hpp"
 #include "persistence.hpp"
 #include <utility>
@@ -40,7 +41,9 @@ constexpr unsigned capture_frames = 4;      // F9: this many pictures in a row
 VkFormat window_format = VK_FORMAT_UNDEFINED;
 
 void check_vk(VkResult r) {
-    if (r != VK_SUCCESS) app::log("apb: Vulkan error %d in the menu", static_cast<int>(r));
+    if (r == VK_SUCCESS) return;
+    app::log("apb: Vulkan error %d in the menu", static_cast<int>(r));
+    if (r < 0) gfx::overlay_failed(static_cast<int>(r));
 }
 
 // A widget's label: beside it, as ImGui puts it, where the page is wide
@@ -165,6 +168,17 @@ Menu::Menu(SDL_Window* window, gfx::Renderer& renderer, Input& input, std::strin
     // (which can be a virtual pad, or a wheel's base).
     ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_AutoAll);
 
+    if (!start_drawing(o)) return;
+    ok_ = true;
+    // At the first start (no settings yet), and while there is something to look at there: it lay
+    // over the picture for eight seconds at every start.
+    if (input_.settings.first_start || input_.settings.keep_file || input_.devices().empty()) hint_until_ = SDL_GetTicks() + 8000;
+    app::log("apb: %s", hint_text);
+    // Steering by mouse or spinner: it's captured while playing.
+    SDL_SetWindowRelativeMouseMode(window_, input_.settings.steering == Steering::mouse);
+}
+
+bool Menu::start_drawing(const gfx::Overlay& o) {
     window_format = static_cast<VkFormat>(o.format);
     ImGui_ImplVulkan_InitInfo info{};
     info.ApiVersion = VK_API_VERSION_1_3;
@@ -182,14 +196,22 @@ Menu::Menu(SDL_Window* window, gfx::Renderer& renderer, Input& input, std::strin
     info.PipelineInfoMain.PipelineRenderingCreateInfo.colorAttachmentCount = 1;
     info.PipelineInfoMain.PipelineRenderingCreateInfo.pColorAttachmentFormats = &window_format;
     info.CheckVkResultFn = check_vk;
-    if (!ImGui_ImplVulkan_Init(&info)) return;
-    ok_ = true;
-    // At the first start (no settings yet), and while there is something to look at there: it lay
-    // over the picture for eight seconds at every start.
-    if (input_.settings.first_start || input_.settings.keep_file || input_.devices().empty()) hint_until_ = SDL_GetTicks() + 8000;
-    app::log("apb: %s", hint_text);
-    // Steering by mouse or spinner: it's captured while playing.
-    SDL_SetWindowRelativeMouseMode(window_, input_.settings.steering == Steering::mouse);
+    vulkan_backend_ = ImGui_ImplVulkan_Init(&info);
+    return vulkan_backend_;
+}
+
+// ImGui's textures are made again from its own copy of their texels: its
+// backend marks them as wanted as it lets them go.
+void Menu::let_go() {
+    renderer_.set_overlay({});
+    drawing_ = false;
+    if (vulkan_backend_) ImGui_ImplVulkan_Shutdown();
+    vulkan_backend_ = false;
+}
+
+bool Menu::take_up() {
+    gfx::Overlay o;
+    return !ok_ || vulkan_backend_ || (renderer_.overlay(o) && start_drawing(o));
 }
 
 // 1.25x, times the display's content scale: the display scale less the
@@ -205,6 +227,7 @@ void Menu::apply_scale() {
     if (scale < 1.0f) scale = 1.0f;
 #endif
     if (!(scale > 0.0f)) scale = 1.0f;
+    scale *= static_cast<float>(std::clamp(input_.settings.display.menu_size, 75, 200)) / 100.0f;   // the player's own
     if (scale == scale_) return;
     scale_ = scale;
     ImGuiStyle& style = ImGui::GetStyle();
@@ -216,7 +239,7 @@ void Menu::apply_scale() {
 
 Menu::~Menu() {
     renderer_.set_overlay({});
-    if (ok_) ImGui_ImplVulkan_Shutdown();
+    if (vulkan_backend_) ImGui_ImplVulkan_Shutdown();
     if (sdl_backend_) ImGui_ImplSDL3_Shutdown();
     if (ImGui::GetCurrentContext()) ImGui::DestroyContext();
 }
@@ -490,6 +513,7 @@ void Menu::frame(bool away) {
     const bool banner = now < banner_until_;
     const bool hint = !open_ && (now < hint_until_ || !notices_.empty() || banner);
     const bool times = !open_ && !away && input_.settings.display.performance_overlay;
+    if (!vulkan_backend_ || renderer_.lost()) return;   // (its device is gone: nothing to draw with until another is there)
     if (!ok_ || (!open_ && !hint && !times && !away) || (open_ && peek_)) {
         if (drawing_) {
             renderer_.set_overlay({});
@@ -513,6 +537,7 @@ void Menu::frame(bool away) {
         io.ConfigFlags = setting ? (io.ConfigFlags & ~nav) : (io.ConfigFlags | nav);
         if (!input_.focused()) io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad;   // nor while another window has the pad
     }
+    if (!menu_size_shown_) apply_scale();   // (its size set in the menu; between frames, once the slider is let go)
     ImGui_ImplVulkan_NewFrame();
     // SDL's ImGui backend shows the cursor again at every NewFrame: not while it is hidden for resting.
     if (idle_cursor_.hidden()) ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
@@ -762,6 +787,24 @@ void Menu::draw_frame_times() {
     ImGui::End();
 }
 
+// A question over the page, opened by ImGui::OpenPopup(title): true once, when `yes` is pressed.
+bool Menu::asked_first(const char* title, const char* question, const char* keep, const char* yes) {
+    bool agreed = false;
+    if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove)) return false;
+    ImGui::PushTextWrapPos(ImGui::GetFontSize() * 18.0f);   // (APB's own window is narrow)
+    ImGui::TextUnformatted(question);
+    ImGui::PopTextWrapPos();
+    if (ImGui::Button(keep) || ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false))
+        ImGui::CloseCurrentPopup();
+    ImGui::SetItemDefaultFocus();   // (the controller's first press changes nothing)
+    if (ImGui::Button(yes)) {
+        agreed = true;
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+    return agreed;
+}
+
 void Menu::controls_tab() {
     ImGui::SeparatorText("Controllers");
     if (input_.devices().empty()) ImGui::TextDisabled("None connected: the keyboard plays the cabinet.");
@@ -785,7 +828,10 @@ void Menu::controls_tab() {
     pedal_section();
     buttons_section();
     ImGui::Separator();
-    if (ImGui::Button("Back to the defaults")) {
+    // Asked first: one press put every control back, with no way to undo it.
+    if (ImGui::Button("Back to the defaults")) ImGui::OpenPopup("Controls back to the defaults?");
+    if (asked_first("Controls back to the defaults?", "Put every control back to its default? What you set, the wheel's and pedals' setup too, is lost.", "Keep mine",
+                    "Back to the defaults##yes")) {
         input_.settings.reset_controls();
         input_.stop_listening();
         input_.end_wheel_measurement();
@@ -1166,6 +1212,12 @@ void Menu::display_tab() {
     beside(ImGui::CalcTextSize("(when matched to the display; off: one frame more, steadier on a busy PC)").x);
     ImGui::TextDisabled("(when matched to the display; off: one frame more, steadier on a busy PC)");
     ImGui::Checkbox("Frame times (F3)", &d.performance_overlay);
+    {
+        // (Applied once the slider is let go: it would move under the mouse.)
+        int size = menu_size_shown_ ? menu_size_shown_ : d.menu_size;
+        if (ImGui::SliderInt(labelled("Menu size"), &size, 75, 200, "%d%%", ImGuiSliderFlags_AlwaysClamp)) menu_size_shown_ = size;
+        if (menu_size_shown_ && !ImGui::IsItemActive()) d.menu_size = std::exchange(menu_size_shown_, 0);
+    }
     if (changed) apply();
 
     ImGui::SeparatorText("Refresh rate");
@@ -1201,6 +1253,16 @@ void Menu::display_tab() {
     if (ImGui::Button("Look at the picture")) peek_ = true;
     beside(ImGui::CalcTextSize("(any key or button comes back)").x);
     ImGui::TextDisabled("(any key or button comes back)");
+    if (ImGui::Button("Picture back to the defaults")) ImGui::OpenPopup("Picture back to the defaults?");
+    if (asked_first("Picture back to the defaults?", "Put the picture's settings back to their defaults? The window, the display and the graphics device stay as they are.",
+                    "Keep mine", "Back to the defaults##yes")) {
+        const DisplaySettings usual;
+        d.scaling = usual.scaling, d.smooth = usual.smooth, d.effect = usual.effect, d.scanlines = usual.scanlines, d.mask = usual.mask;
+        d.vsync = usual.vsync, d.match_display = usual.match_display, d.low_latency = usual.low_latency, d.variable_refresh = usual.variable_refresh;
+        d.performance_overlay = usual.performance_overlay, d.menu_size = usual.menu_size;
+        original_display_ = false;
+        apply();
+    }
 
     ImGui::SeparatorText("Graphics device");
     const auto& devices = renderer_.devices();
@@ -1212,6 +1274,7 @@ void Menu::display_tab() {
         ImGui::EndCombo();
     }
     ImGui::TextDisabled("In use: %s. A change takes effect the next time the game starts.", renderer_.device_label().c_str());
+    if (!d.gpu.empty() && !renderer_.not_chosen().empty()) ImGui::TextWrapped("The one chosen at the start isn't in use: %s.", renderer_.not_chosen().c_str());
     if (!renderer_.refused_devices().empty()) ImGui::TextDisabled("Can't be used: %s", renderer_.refused_devices().c_str());
 }
 
@@ -1233,7 +1296,9 @@ void Menu::game_tab() {
     if (!input_.settings.pause_unfocused)
         ImGui::TextDisabled("The game and its sound go on behind other windows; the controls work when it's in front.");
 #endif
-    ImGui::Checkbox("Pause when the computer sleeps", &input_.settings.pause_asleep);
+#if !defined(QILIN_IOS) && !defined(__ANDROID__)
+    ImGui::Checkbox("Pause when the computer sleeps or its screen turns off", &input_.settings.pause_asleep);
+#endif
     // The playback device: the system's default (followed when it changes), or one by name.
     if (!sound_devices_loaded_) sound_devices_ = AudioOutput::playback_devices(), sound_devices_loaded_ = true;
     const bool unplugged = !sound.device.empty() && std::ranges::find(sound_devices_, sound.device) == sound_devices_.end();
@@ -1245,6 +1310,9 @@ void Menu::game_tab() {
         ImGui::EndCombo();
     }
     ImGui::TextDisabled("A device that isn't there (unplugged) plays on the system's default.");
+    ImGui::SliderInt(labelled("Extra sound latency"), &sound.latency_ms, 0, 200, "%d ms", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::TextDisabled("0 is the quickest. More if the sound crackles (a Bluetooth headset, a busy PC); the game adds some by itself for a while when it does.");
+    ImGui::Checkbox("Mono (both sides the same)", &sound.mono);
 
     ImGui::SeparatorText("The cabinet");
     ImGui::Checkbox("Self-test switch (F2)", &input_.test_switch);

@@ -163,6 +163,12 @@ int main(int argc, char** argv) {
         CHECK(pacer.update(0) < 0.9801 && pacer.resting_rate() >= 0.98);
         pacer.reset();
         CHECK(pacer.target() == 2 * f && pacer.resting_rate() == 1);
+        // The player's own share stays through a new device.
+        pacer.set_more(1000);
+        pacer.reset();
+        CHECK(pacer.target() == 2 * f + 1000);
+        pacer.set_more(0);
+        CHECK(pacer.target() == 2 * f);
         for (int i = 0; i < 2000; ++i) CHECK(pacer.update(20 * f) <= 1.02);
         CHECK(pacer.update(20 * f) > 1.0199);
     }
@@ -1071,6 +1077,8 @@ int main(int argc, char** argv) {
         s.sound.device = "A headset of mine";
         s.display.window_place = {-300, 40};
         s.display.window_maximized = true;
+        s.display.menu_size = 150;
+        s.sound.latency_ms = 60, s.sound.mono = true;
         CHECK(s.save(file));
         const auto stamp = fs::last_write_time(file) - std::chrono::hours(1);
         fs::last_write_time(file, stamp);
@@ -1085,6 +1093,21 @@ int main(int argc, char** argv) {
         back.sound.volume = 40;
         CHECK(back.save(file) && fs::exists(file + ".edited"));
         CHECK(!fs::exists(file + ".edited.edited"));
+        CHECK(back.display.menu_size == 150 && back.sound.latency_ms == 60 && back.sound.mono);
+        // A file the power went over (zeros, or nothing): the last good start's instead, once there is one.
+        CHECK(app::damaged_settings("") && app::damaged_settings(std::string(300, '\0')) && !app::damaged_settings("volume = 5\n") &&
+              !app::damaged_settings("\xff\xfev"));
+        app::Settings good;
+        CHECK(good.load(file) && !good.recovered && good.sound.volume == 40);
+        app::keep_good_settings(file);
+        for (const std::string& ruin : {std::string(), std::string(500, '\0')}) {
+            { std::ofstream out(file, std::ios::binary | std::ios::trunc); out << ruin; }
+            app::Settings again;
+            CHECK(again.load(file) && again.recovered && again.sound.volume == 40 && again.display.menu_size == 150);
+            app::keep_good_settings(file);   // (the damaged one isn't kept as good)
+        }
+        CHECK(fs::exists(file + ".damaged"));
+        CHECK(good.save(file) && good.load(file) && !good.recovered);
         fs::remove_all(dir);
     }
     // Controllers in Linux's own list of input devices (refused_pads).

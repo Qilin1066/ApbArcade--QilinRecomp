@@ -6,7 +6,9 @@
 #include <string>
 #include <vector>
 
+#include "device_lost.hpp"
 #include "gfx.hpp"
+#include "volk.h"
 
 using namespace qilin;
 
@@ -24,12 +26,129 @@ bool pixel_is(const gfx::Image& im, uint32_t x, uint32_t y, uint8_t r, uint8_t g
     const uint8_t* p = &im.rgba[(size_t(y) * im.width + x) * 4];
     return p[0] == r && p[1] == g && p[2] == b && p[3] == a;
 }
+
+// A renderer whose device goes when told to, for what follows a loss (renewable.cpp) without a card.
+struct Card final : gfx::Renderer {
+    static inline int alive = 0;
+    static inline bool losing = false;
+    explicit Card(const gfx::Config& c) : config_(c), label_(c.only_card.empty() && c.no_software ? "Another" : "First") { ++alive; }
+    ~Card() override { --alive; }
+    void use() {
+        if (!losing) return;
+        if (gfx::t_catches == gfx::Catches::none) ++failures;   // (it would end the run)
+        else throw gfx::DeviceLost{"gone"};
+    }
+    const std::string& device_name() const override { return label_; }
+    const std::string& device_label() const override { return label_; }
+    const std::string& driver() const override { return none_; }
+    const std::string& refused_devices() const override { return none_; }
+    const std::string& not_chosen() const override { return none_; }
+    const std::vector<std::string>& devices() const override { return devices_; }
+    const gfx::Config& config() const override { return config_; }
+    void clear(const gfx::Rect*, uint32_t, const float*) override { use(); }
+    void write_back_buffer(const uint32_t*) override { use(); }
+    bool present() override { return use(), ++frames_, true; }
+    bool present_again() override { return use(), true; }
+    void flush() override { use(); }
+    void resize_window(uint32_t w, uint32_t h) override { use(), config_.window_width = w, config_.window_height = h; }
+    void set_scaling(gfx::Scaling s, bool smooth) override { config_.scaling = s, config_.smooth = smooth; }
+    void set_effect(gfx::Effect e, float s, float m) override { config_.effect = e, config_.scanlines = s, config_.mask = m; }
+    void set_vsync(bool v) override { config_.vsync = v; }
+    void set_lock_to_display(bool l) override { config_.lock_to_display = l; }
+    void set_present(bool l, bool v) override { config_.low_latency = l, config_.variable_refresh = v; }
+    bool smooth_supported() const override { return true; }
+    uint64_t frames_presented() const override { return frames_; }
+    uint64_t frames_dropped() const override { return 0; }
+    uint32_t back_index() const override { return 0; }
+    uint32_t front_index() const override { return 1; }
+    gfx::Image read_front_buffer() override { return use(), gfx::Image{1, 1, {9, 9, 9, 9}}; }
+    gfx::Image read_back_buffer() override { return read_front_buffer(); }
+    gfx::Image read_output() override { return {}; }
+    bool overlay(gfx::Overlay&) const override { return true; }
+    void set_overlay(std::function<void(void*)>) override {}
+    uint32_t validation_errors() const override { return 0; }
+
+    gfx::Config config_;
+    std::string label_, none_;
+    std::vector<std::string> devices_{"First", "Another"};
+    uint64_t frames_ = 0;
+};
+
+void lost_without_a_card() {
+    gfx::Config c;
+    c.width = 4, c.height = 3;
+    int refusals = 0;
+    auto r = gfx::make_renewable(std::make_unique<Card>(c), [&](const gfx::Config& want, std::string* why) -> std::unique_ptr<gfx::Renderer> {
+        CHECK(Card::alive == 0);   // (a window has one surface at a time)
+        const int left = refusals;
+        refusals = std::max(0, left - 1);
+        if (left == 2) throw gfx::DeviceLost{"not yet"};
+        if (left == 1) return *why = "no card", nullptr;
+        return std::make_unique<Card>(want);
+    });
+    std::string why;
+    gfx::Overlay o;
+    CHECK(r->present() && r->present() && !r->lost() && r->overlay(o) && r->renew(false, &why));
+    Card::losing = true;
+    CHECK(!r->present() && r->lost() && r->lost_why() == "gone" && r->frames_presented() == 2 && !r->overlay(o));
+    // Nothing reaches the lost one: what is read is black, and settings are kept for the next.
+    r->write_back_buffer(nullptr), r->flush(), r->clear(nullptr, 0, nullptr);
+    CHECK(!r->present_again());
+    const gfx::Image black = r->read_front_buffer();
+    CHECK(black.width == 4 && black.height == 3 && black.rgba == std::vector<uint8_t>(48));
+    r->set_scaling(gfx::Scaling::fit, false), r->set_vsync(false), r->set_effect(gfx::Effect::crt, 2.0f, 0.5f), r->resize_window(70, 50);
+    CHECK(Card::alive == 1);   // (until renew: the menu's things on its device go first)
+    Card::losing = false;
+    refusals = 2;
+    CHECK(!r->renew(false, &why) && why == "not yet" && r->lost() && Card::alive == 0);
+    CHECK(!r->renew(false, &why) && why == "no card" && r->device_label() == "First");
+    CHECK(r->renew(false, &why) && !r->lost() && r->device_label() == "First" && r->config().only_card == "First");
+    const gfx::Config& now = r->config();
+    CHECK(now.scaling == gfx::Scaling::fit && !now.smooth && !now.vsync && now.effect == gfx::Effect::crt && now.scanlines == 1.0f && now.window_width == 70);
+    CHECK(r->present() && r->frames_presented() == 3 && r->read_front_buffer().rgba.size() == 4);
+    Card::losing = true;
+    r->flush();
+    Card::losing = false;
+    CHECK(r->lost() && r->renew(true, &why) && r->device_label() == "Another" && r->frames_presented() == 3);
+    r.reset();
+    CHECK(Card::alive == 0);
+
+    // The third loss in ten minutes ends the run.
+    using std::chrono::minutes;
+    const auto t = gfx::LossWatch::Time{} + std::chrono::hours(5);
+    gfx::LossWatch watch;
+    CHECK(watch.goes_on(t) && watch.goes_on(t + minutes(1)) && !watch.goes_on(t + minutes(2)));
+    CHECK(watch.goes_on(t + minutes(11)) && watch.goes_on(t + minutes(30)));
+}
+
+// A real card's, its driver made to say that the device is lost: the calls are volk's pointers,
+// loaded anew with the next device.
+void lost_on_a_card(const gfx::Config& c) {
+    std::string why;
+    auto r = gfx::make_renewable(gfx::Renderer::create(c, &why));
+    CHECK(r != nullptr);
+    if (!r) return;
+    std::vector<uint32_t> pixels(size_t(c.width) * c.height, 0xff102030u);
+    r->write_back_buffer(pixels.data());
+    CHECK(r->present());
+    const std::string card = r->device_label();
+    vkQueueSubmit2 = [](VkQueue, uint32_t, const VkSubmitInfo2*, VkFence) -> VkResult { return VK_ERROR_DEVICE_LOST; };
+    r->write_back_buffer(pixels.data());
+    CHECK(!r->present() && r->lost() && r->lost_why().find("DEVICE_LOST") != std::string::npos);
+    CHECK(r->renew(false, &why) && !r->lost() && r->device_label() == card);
+    if (r->lost()) return;
+    r->write_back_buffer(pixels.data());
+    CHECK(r->present() && r->frames_presented() == 2);
+    CHECK(pixel_is(r->read_front_buffer(), 3, 3, 0x10, 0x20, 0x30, 255));
+    CHECK(r->validation_errors() == 0);
+}
 }  // namespace
 
 int main(int argc, char** argv) {
     // Other programs' overlays are told from the driver's and the developer's layers, with or without a device.
     CHECK(gfx::overlay_layer("VK_LAYER_RTSS") && gfx::overlay_layer("VK_LAYER_VALVE_steam_overlay_64") && gfx::overlay_layer("VK_LAYER_OBS_HOOK"));
     CHECK(!gfx::overlay_layer("VK_LAYER_KHRONOS_validation") && !gfx::overlay_layer("VK_LAYER_NV_optimus") && !gfx::overlay_layer(""));
+    lost_without_a_card();
     if (failures) return 1;
     gfx::Config cfg;
     cfg.width = 64;
@@ -170,6 +289,7 @@ int main(int argc, char** argv) {
         CHECK(pixel_is(nearest, 39, 7, 0xd0, 0xd0, 0xd0, 255) || pixel_is(nearest, 39, 7, 0x80, 0x80, 0x80, 255));
     }
 
+    lost_on_a_card(cfg);
     if (failures) std::fprintf(stderr, "%d check(s) failed\n", failures);
     else std::printf("all renderer tests passed\n");
     return failures != 0;

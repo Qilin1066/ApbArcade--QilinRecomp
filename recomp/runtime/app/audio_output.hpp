@@ -29,12 +29,18 @@ public:
     static constexpr int max_extra = 4;
     static constexpr double max_correction = 0.02;
     // A new device: nothing learned.
-    void reset() { *this = AudioPacer{}; }
+    void reset() {
+        const double more = more_;
+        *this = AudioPacer{};
+        more_ = more;
+    }
+    // More to keep queued than that, by the player's choice (SoundSettings::latency_ms).
+    void set_more(double frames) { more_ = std::max(0.0, frames); }
     // Frames the device takes at once.
     void set_period(double frames) { period_ = std::max(0.0, frames); }
     [[nodiscard]] double period() const { return period_; }
     // The level to keep, before each push, and to reach before playing.
-    [[nodiscard]] double target() const { return std::max(2 * game_frame, period_ + game_frame) + extra_ * game_frame; }
+    [[nodiscard]] double target() const { return std::max(2 * game_frame, period_ + game_frame) + extra_ * game_frame + more_; }
     [[nodiscard]] int extra() const { return extra_; }
     // The device found the queue empty: refill to a higher level. Not after a stall
     // (`stalled`: no sound came for far longer than any late frame, as when the window
@@ -65,7 +71,7 @@ public:
 private:
     static constexpr double kp = 0.01, ki = kp * kp / 4, smoothing = 0.05;
     static constexpr int calm_pushes = 3600;   // a minute of game frames
-    double period_ = 0, level_ = -1, integral_ = 0;
+    double period_ = 0, level_ = -1, integral_ = 0, more_ = 0;
     int extra_ = 0, calm_ = 0;
 };
 
@@ -111,6 +117,10 @@ public:
     // The player's volume, 0 to 100 percent of the board's own level. From
     // any thread; the worker applies it to the stream with the next sound.
     void set_volume(int percent) { volume_.store(std::clamp(percent, 0, 100)); }
+    // This many milliseconds of sound more kept queued (0 to 200). From any thread; with the next sound.
+    void set_latency(int ms) { latency_ms_.store(std::clamp(ms, 0, 200)); }
+    // Both sides the same, for one ear or one loudspeaker. From any thread; with the next sound.
+    void set_mono(bool mono) { mono_.store(mono); }
     // The playback device by its name (empty: the system's default, followed
     // when it changes). From any thread; reopened on the worker's next sound.
     // A device by name that isn't there (unplugged) plays on the default.
@@ -161,7 +171,8 @@ private:
     std::atomic<bool> reopen_{false}, standing_in_{false};
     std::atomic<std::uint64_t> open_attempts_{0}, starvations_{0}, submitted_frames_{0}, queue_peak_{0};
     std::atomic<int> last_queued_{0}, frequency_ppm_{1000000}, period_frames_{0}, target_frames_{0}, extra_frames_{0};
-    std::atomic<int> volume_{100};
+    std::atomic<int> volume_{100}, latency_ms_{0};
+    std::atomic<bool> mono_{false};
     std::mutex device_mutex_;
     std::string device_;   // (device_mutex_)
     mutable std::mutex reason_mutex_;
@@ -187,6 +198,6 @@ private:
     // dry) fades in over its first frames: begun mid-waveform, it clicked.
     static constexpr int fade_frames = 256;   // 4.6 ms at the board's rate
     int fade_left_ = 0;
-    std::vector<std::int16_t> faded_;   // the samples with the fade and the volume in them
+    std::vector<std::int16_t> faded_;   // the samples with the fade, the volume and the mix to one channel in them
 };
 } // namespace qilin::app

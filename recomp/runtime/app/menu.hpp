@@ -92,6 +92,11 @@ public:
     void frame_shown(std::uint64_t presented_ns);
     void pause_frame_times() { last_frame_ns_ = 0; }
 
+    // The renderer's device was lost (gfx.hpp, Renderer::lost): what the menu has on it let go
+    // before another is made, and made again on that one (false: it can't be).
+    void let_go();
+    [[nodiscard]] bool take_up();
+
     void finish_pending_capture();
     // Waits for the settings and captures still being written (the files are written on a thread
     // of their own: a key in play, F3 or F11, or F9's capture no longer holds the game's frame for the disk).
@@ -111,6 +116,8 @@ private:
     void save();
     void draw_frame_times();
     void apply_scale();
+    bool start_drawing(const gfx::Overlay& o);   // ImGui's Vulkan backend, on the renderer's device
+    [[nodiscard]] static bool asked_first(const char* title, const char* question, const char* keep, const char* yes);
     bool take_capture_frame();
     void screenshot();                      // F12: the last picture as a PNG in the data folder's screenshots/
     [[nodiscard]] bool key_bound(int scancode) const;
@@ -140,6 +147,8 @@ private:
     bool finding_wheel_ = false;            // or the wheel is being looked for
     bool measuring_ = false;                // measuring the wheel's rotation...
     float scale_ = 0.0f;                    // the content scale the style is sized for
+    int menu_size_shown_ = 0;               // the size slider while it is held (0: not)
+    bool vulkan_backend_ = false;           // ImGui's Vulkan backend is up (not between let_go and take_up)
     bool sdl_backend_ = false;              // ImGui's SDL3 backend is up (shut down even if Vulkan's never was)
     std::vector<persist::EepromCopy> copies_;   // the Game page's list, read when the page first shows
     bool copies_loaded_ = false;

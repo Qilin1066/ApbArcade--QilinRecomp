@@ -11,6 +11,13 @@ namespace qilin::app {
 // (plus a constant). 0 where there is no such pair.
 [[nodiscard]] std::int64_t asleep_ms();
 
+// The screens went dark since last asked (Windows; false elsewhere). A laptop with "modern standby"
+// turns its screen off and goes on running programs for a while before it sleeps, if it does at
+// all: the game played on, unseen. Told by the system on a thread of its own, from
+// watch_screen_dark on. (After GBTGhoulies--QilinRecomp's.)
+void watch_screen_dark();
+[[nodiscard]] bool screen_went_dark();
+
 class SleepWatch {
 public:
     static constexpr std::int64_t least_ms = 2000;   // (the clocks tick apart by some milliseconds)
