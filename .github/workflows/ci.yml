@@ -139,7 +139,7 @@ jobs:
           lvp=/usr/lib/x86_64-linux-gnu/libvulkan_lvp.so
           test -f "$lvp"
           # (Warnings are the build job's: GCC's flow warnings under the sanitizers' instrumentation aren't ours.)
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DQILIN_SANITIZE=address,undefined \
+          bash tools/player-kit/try-again.sh cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DQILIN_SANITIZE=address,undefined \
             -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 \
             "-DQILIN_GRAPHICS_TEST_ENV=LD_PRELOAD=$(gcc-14 -print-file-name=libasan.so):$lvp"
       - name: Build

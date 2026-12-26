@@ -48,7 +48,7 @@ jobs:
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q ninja-build
           ndk="$(sed -nE 's/^ *NDK_VERSION: ([0-9.]+)$/\1/p' .github/workflows/android-apk.yml)"
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ndk" 'platforms;android-35' 'build-tools;35.0.0' > /dev/null
+          bash tools/player-kit/try-again.sh "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ndk" 'platforms;android-35' 'build-tools;35.0.0' > /dev/null
           echo "NDK=$ANDROID_HOME/ndk/$ndk" >> "$GITHUB_ENV"
       - name: The runtime, as a library the app can load
         run: |
