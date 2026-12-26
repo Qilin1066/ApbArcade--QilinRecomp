@@ -23,6 +23,7 @@
 #include <limits>
 #include <locale>
 #include <numbers>
+#include <random>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -411,7 +412,7 @@ int main(int argc, char** argv) {
     input.settings.buttons[1] = {};
 
     // The settings file keeps all of it.
-    const auto path = (std::filesystem::temp_directory_path() / "apb_input_test.ini").string();
+    const auto path = (std::filesystem::temp_directory_path() / (std::to_string(std::random_device{}()) + "-apb_input_test.ini")).string();
     input.settings.display = {gfx::Scaling::stretch, false, gfx::Effect::crt, 0.25f, 0.75f, false, true, true, "Monitor = 2", "Some GPU"};
     input.settings.display.performance_overlay = true;
     input.settings.sound.volume = 35;
@@ -488,7 +489,7 @@ int main(int argc, char** argv) {
     // a file held by a sync client or a cloud copy not downloaded): the defaults are used, and the
     // file is never replaced with them. One that isn't there at all is written as usual.
     {
-        const auto locked = std::filesystem::temp_directory_path() / "apb_input_test_locked.ini";
+        const auto locked = std::filesystem::temp_directory_path() / (std::to_string(std::random_device{}()) + "-apb_input_test_locked.ini");
         std::filesystem::remove_all(locked);
         std::filesystem::create_directories(locked);
         app::Settings unreadable;
@@ -606,7 +607,7 @@ int main(int argc, char** argv) {
     {
         // A wheel set up for limited rotation by an older version (a G920 at 900 degrees): no
         // longer supported, so steering goes back to the keys and gamepad, the angle to the default.
-        const auto old_path = (std::filesystem::temp_directory_path() / "apb_input_test_limited.ini").string();
+        const auto old_path = (std::filesystem::temp_directory_path() / (std::to_string(std::random_device{}()) + "-apb_input_test_limited.ini")).string();
         {
             std::ofstream old(old_path, std::ios::trunc);
             old << "steering = wheel\nwheel_axis = axis:0300abcd:0:0\nwheel_rotation = 900\nwheel_edge = 0.92\n"
@@ -1074,7 +1075,7 @@ int main(int argc, char** argv) {
     // The settings file: the same text isn't written again; one edited meanwhile is kept beside it.
     {
         namespace fs = std::filesystem;
-        const fs::path dir = fs::temp_directory_path() / "qilin-settings-text-test";
+        const fs::path dir = (fs::temp_directory_path() / "qilin-settings-text-test").concat("-" + std::to_string(std::random_device{}()));
         fs::remove_all(dir);
         fs::create_directories(dir);
         const std::string file = (dir / "apb.ini").string();

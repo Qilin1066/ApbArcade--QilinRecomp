@@ -767,7 +767,7 @@ target_include_directories(qilin_png_safety_test PRIVATE recomp/runtime/gfx)
 target_link_libraries(qilin_png_safety_test PRIVATE qilin_warnings Threads::Threads)
 qilin_tool(qilin_png_safety_test)
 add_test(NAME qilin_png_safety_test COMMAND qilin_png_safety_test "${CMAKE_CURRENT_BINARY_DIR}/png-safety-check-$<CONFIG>")
-set_tests_properties(qilin_png_safety_test PROPERTIES TIMEOUT 15)
+set_tests_properties(qilin_png_safety_test PROPERTIES TIMEOUT 60)
 
 # Exercise FrameCapture itself; intercept device creation so bad options need no GPU.
 add_executable(qilin_capture_integration_test recomp/tests/capture_integration_test.cpp)

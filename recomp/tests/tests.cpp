@@ -110,17 +110,18 @@ void test_rom_set() {
     CHECK(main[0x70000] == 1 && main[0x8ffff] == 1);
 
     // A directory without the files: every one is missing and loading says so.
-    const auto empty = std::filesystem::temp_directory_path() / "qilin-tests-no-roms";
+    const auto empty = (std::filesystem::temp_directory_path() / "qilin-tests-no-roms").concat("-" + std::to_string(std::random_device{}()));
     std::filesystem::create_directories(empty);
     for (const auto& c : rom::verify(empty)) {
         CHECK(c.status == rom::FileCheck::Status::missing);
     }
     const auto set = rom::RomSet::load(empty);
     CHECK(!set && set.error().find("0 of 36") != std::string::npos);
+    std::filesystem::remove_all(empty);
 
     // A file named in upper case counts as the one of that name (on Linux
     // too, where the file system tells them apart): here, too short.
-    const auto upper = std::filesystem::temp_directory_path() / "qilin-tests-upper-case-roms";
+    const auto upper = (std::filesystem::temp_directory_path() / "qilin-tests-upper-case-roms").concat("-" + std::to_string(std::random_device{}()));
     std::filesystem::remove_all(upper);
     std::filesystem::create_directories(upper);
     { std::ofstream(upper / "136051-2126.7L", std::ios::binary) << "abc"; }
@@ -132,7 +133,7 @@ void test_rom_set() {
     // ROM folders very deep in others, past Windows' 260 characters, named as the launcher names one
     // there (\\?\C:\...): the files are found, and a clone's parent set beside it.
     namespace fs = std::filesystem;
-    fs::path top = fs::absolute(fs::temp_directory_path() / "qilin-tests-deep-roms");
+    fs::path top = fs::absolute((fs::temp_directory_path() / "qilin-tests-deep-roms").concat("-" + std::to_string(std::random_device{}())));
 #if defined(_WIN32)
     top = fs::path(L"\\\\?\\" + top.make_preferred().native());
 #endif
@@ -1249,7 +1250,7 @@ void test_controls() {
 
 void test_movies_and_profiles() {
     namespace fs = std::filesystem;
-    const auto dir = fs::temp_directory_path() / "qilin-movie-tests";
+    const auto dir = (fs::temp_directory_path() / "qilin-movie-tests").concat("-" + std::to_string(std::random_device{}()));
     fs::remove_all(dir); fs::create_directories(dir);
     const auto utf8 = (dir / fs::path(u8"session-é.qir")).u8string();
     const std::string path(utf8.begin(), utf8.end());
@@ -1350,7 +1351,7 @@ void test_movies_and_profiles() {
 
 void test_wav_clock() {
     namespace fs = std::filesystem;
-    const auto path = (fs::temp_directory_path() / "qilin-clock-test.wav").string();
+    const auto path = (fs::temp_directory_path() / (std::to_string(std::random_device{}()) + "-qilin-clock-test.wav")).string();
     constexpr int input_count = 55931;
     std::vector<std::int16_t> pcm(input_count * 2);
     for (int i = 0; i < input_count; ++i) {
@@ -1523,7 +1524,7 @@ void test_window_and_card() {
 void test_persistence() {
     namespace fs = std::filesystem;
     using qilin::persist::Eeprom;
-    const auto dir = fs::temp_directory_path() / "qilin-persistence-tests";
+    const auto dir = (fs::temp_directory_path() / "qilin-persistence-tests").concat("-" + std::to_string(std::random_device{}()));
     fs::remove_all(dir);
     fs::create_directories(dir);
     const auto path = (dir / "eeprom.bin").string();
@@ -1849,7 +1850,7 @@ void test_persistence() {
     {
         // One copy of the game at a time on a data folder (apb.cpp): a second lock on it is refused while it's
         // held; let go, the lock file is gone on Windows (none left behind after a run) and it can be taken again.
-        const fs::path held = fs::temp_directory_path() / "qilin-persistence-lock-test";
+        const fs::path held = (fs::temp_directory_path() / "qilin-persistence-lock-test").concat("-" + std::to_string(std::random_device{}()));
         std::error_code ec;
         fs::remove_all(held, ec);
         fs::create_directories(held, ec);
@@ -1912,7 +1913,7 @@ void test_identify() {
     const std::array<std::string_view, 1> other_instead{"b.rom"};
     const std::array<rom::OtherSet, 1> others{{{"apbx", "APB - All Points Bulletin (rev X)", "X", other_files, other_instead}}};
 
-    const fs::path top = fs::temp_directory_path() / fs::path(u8"qilin-identify-\u00e9\u0142 [test]");
+    const fs::path top = (fs::temp_directory_path() / fs::path(u8"qilin-identify-\u00e9\u0142 [test]")).concat("-" + std::to_string(std::random_device{}()));
     fs::remove_all(top);
     fs::create_directories(top);
     int folders = 0;
@@ -2043,7 +2044,7 @@ void test_saves_and_dial() {
     using qilin::persist::Eeprom;
     // A frame's dial counts never wrap the 8-bit LETA counter the other way round.
     CHECK(qilin::controls::dial_step(300) == 127 && qilin::controls::dial_step(-300) == -127 && qilin::controls::dial_step(-5) == -5);
-    const auto dir = fs::temp_directory_path() / "qilin-wave-saves-tests";
+    const auto dir = (fs::temp_directory_path() / "qilin-wave-saves-tests").concat("-" + std::to_string(std::random_device{}()));
     fs::remove_all(dir);
     fs::create_directories(dir);
     const auto path = (dir / "eeprom.bin").string();
