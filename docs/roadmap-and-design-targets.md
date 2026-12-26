@@ -53,7 +53,6 @@ Enhancements are options in the settings file (and the menu), never mandatory; t
 
 ### Open work
 What the sister ports have and this one hasn't, and what each takes:
-- **Touch controls on Android and the iPad:** only a controller or keyboard plays there. Takes an overlay with a steering wheel or slider, the gas, the buttons and the coin, drawn in the menu's ImGui pass and fed to `Input` as another device, with sizes and places the player can move, and a phone to try it on.
 - **The menu in other languages:** the launcher has German, French, Spanish and Italian, the game's menu only English. Takes a table of the menu's strings with a lookup at each use, a language setting, and translations; the Android app's own screens first need their words moved from Java into `strings.xml`.
 - **Switchable present modes** (`VK_EXT_swapchain_maintenance1`): vsync turned on or off without a new swapchain. **Present fences** from the same extension: no wait for an idle device before a swapchain goes. Both save a hitch only at a change of size or setting.
 - **Brightness, contrast, gamma, saturation, an aid for colour blindness:** the plain picture is a blit; these need a shader pass there and SPIR-V made again.

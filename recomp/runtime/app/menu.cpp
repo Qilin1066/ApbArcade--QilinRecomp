@@ -14,6 +14,7 @@
 #include "imgui.h"
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_vulkan.h"
+#include "imgui_internal.h"
 
 #include <algorithm>
 #include <array>
@@ -37,16 +38,15 @@ namespace ImGui = qilin::widgets;   // (each text shown is said in the menu's la
 namespace {
 
 #if defined(QILIN_IOS)
-constexpr const char* hint_text = "Controller: Back + Start (keyboard: F1 or Esc): settings";
 constexpr const char* keys_text = "Controller: Back + Start (keyboard: F1 or Esc): this menu. LB / RB: its pages.";
 #elif defined(QILIN_MENU_HANDHELD)
-constexpr const char* hint_text = "Back (controller: Back + Start): settings";
 constexpr const char* keys_text = "Back (controller: Back + Start): this menu. Controller LB / RB: its pages.";
 #else
 constexpr const char* hint_text = "F1 or Esc (controller: Back + Start): settings";
 constexpr const char* keys_text = "F1 or Esc (controller: Back + Start): this menu. Page Up / Page Down (controller: LB / RB): its pages. F2: the self-test switch. F3: frame times. F9: capture frames for a report. F11 or Alt+Enter: full screen.";
 #endif
 #if defined(QILIN_MENU_HANDHELD)
+constexpr const char* hint_text = "Touch the screen for the controls; the cog at the top opens the settings (controller: Back + Start)";
 constexpr const char* close_label = "Close";
 #else
 constexpr const char* close_label = "Close (Esc)";
@@ -155,6 +155,15 @@ SDL_DisplayID display_named(const std::string& name) {
 }
 
 // The menu's style before scaling (there is one menu).
+// Rows a finger can hit.
+static void room_for_fingers(ImGuiStyle& style) {
+    style.FramePadding = ImVec2(8, 9);
+    style.ItemSpacing = ImVec2(8, 10);
+    style.TouchExtraPadding = ImVec2(4, 4);
+    style.GrabMinSize = 24;
+    style.ScrollbarSize = 18;
+}
+
 static ImGuiStyle& base_style() {
     static ImGuiStyle style;
     return style;
@@ -246,6 +255,11 @@ bool Menu::take_up() {
 // 1.25x, times the display's content scale: the display scale less the
 // pixel density the backend already applies (a Retina Mac's 2x is both).
 // Rebuilt from the unscaled style, so a move to another display rescales it.
+float Menu::touch_unit() const {
+    const float shown = SDL_GetWindowDisplayScale(window_), density = SDL_GetWindowPixelDensity(window_);
+    return shown > 0 && density > 0 ? shown / density : 1.0f;
+}
+
 void Menu::apply_scale() {
     float scale = SDL_GetWindowDisplayScale(window_);
     const float density = SDL_GetWindowPixelDensity(window_);
@@ -257,10 +271,12 @@ void Menu::apply_scale() {
 #endif
     if (!(scale > 0.0f)) scale = 1.0f;
     scale *= static_cast<float>(std::clamp(input_.settings.display.menu_size, 75, 200)) / 100.0f;   // the player's own
-    if (scale == scale_) return;
-    scale_ = scale;
+    const bool fingers = open_ && finger_menu_;
+    if (scale == scale_ && fingers == finger_scaled_) return;
+    scale_ = scale, finger_scaled_ = fingers;
     ImGuiStyle& style = ImGui::GetStyle();
     style = base_style();
+    if (fingers) room_for_fingers(style);
     style.ScaleAllSizes(1.25f * scale);
     style.FontScaleMain = 1.25f;
     style.FontScaleDpi = scale;
@@ -276,6 +292,11 @@ Menu::~Menu() {
 void Menu::set_open(bool open) {
     if (open == open_) return;
     open_ = open;
+    if (open) finger_menu_ = touch_last_ || (touch_device_ && input_.devices().empty());
+    touch_.release();
+    input_.set_touch({}, 0);
+    menu_touch_.cancel();
+    touch_try_until_ = 0;
     focus_next_ = open;  // (see draw: the window is focused at each visit's first frame)
     if (open && ok_) {
         // Keys and buttons released while the menu was shut never reached ImGui.
@@ -400,11 +421,31 @@ void Menu::take_written() {
 void Menu::handle(const SDL_Event& e) {
     idle_cursor_.event(e);
     if (e.type == SDL_EVENT_LOCALE_CHANGED && input_.settings.display.menu_language == 0) qilin::text::choose_language(0);
+    switch (e.type) {
+    case SDL_EVENT_FINGER_DOWN:
+    case SDL_EVENT_FINGER_MOTION:
+    case SDL_EVENT_FINGER_UP:
+    case SDL_EVENT_FINGER_CANCELED: finger(e); return;
+    // (SDL gives a finger as the mouse too: it would press everything twice.)
+    case SDL_EVENT_MOUSE_MOTION:
+        if (e.motion.which == SDL_TOUCH_MOUSEID) return;
+        break;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        if (e.button.which == SDL_TOUCH_MOUSEID) return;
+        break;
+    case SDL_EVENT_KEY_DOWN:
+    case SDL_EVENT_JOYSTICK_BUTTON_DOWN: touch_last_ = false; break;
+    default: break;
+    }
     const bool lost_focus = e.type == SDL_EVENT_WINDOW_FOCUS_LOST || e.type == SDL_EVENT_WILL_ENTER_BACKGROUND ||
                             e.type == SDL_EVENT_DID_ENTER_BACKGROUND;
     if (lost_focus) {
         menu_shortcut_.clear();
         preview_input_.clear();
+        touch_.release();
+        menu_touch_.cancel();
+        input_.set_touch({}, 0);
     }
     const bool sync_backend = e.type == SDL_EVENT_MOUSE_BUTTON_UP || e.type == SDL_EVENT_WINDOW_MOUSE_ENTER ||
                               e.type == SDL_EVENT_WINDOW_MOUSE_LEAVE || e.type == SDL_EVENT_WINDOW_FOCUS_GAINED ||
@@ -513,6 +554,197 @@ void Menu::handle(const SDL_Event& e) {
     }
 }
 
+void Menu::place_touch() {
+    int width = 0, height = 0;
+    if (!SDL_GetWindowSize(window_, &width, &height) || width <= 0 || height <= 0) return;
+    SDL_Rect safe{};
+    if (!SDL_GetWindowSafeArea(window_, &safe) || safe.w <= 0 || safe.h <= 0) safe = {0, 0, width, height};
+    const TouchSettings& s = input_.settings.touch;
+    touch_.place(touch_layout({static_cast<float>(safe.x), static_cast<float>(safe.y), static_cast<float>(safe.w), static_cast<float>(safe.h)},
+                              touch_unit(), s.size, s.left_handed));
+}
+
+void Menu::finger(const SDL_Event& e) {
+    // (A mouse as a finger, which SDL makes on phones; a laptop's touchpad; a pen, which is the mouse too.)
+    if (!ok_ || e.tfinger.touchID == SDL_MOUSE_TOUCHID || e.tfinger.touchID == SDL_PEN_TOUCHID) return;
+    if (const SDL_TouchDeviceType kind = SDL_GetTouchDeviceType(e.tfinger.touchID);
+        kind == SDL_TOUCH_DEVICE_INDIRECT_ABSOLUTE || kind == SDL_TOUCH_DEVICE_INDIRECT_RELATIVE) return;
+    int width = 0, height = 0;
+    if (!SDL_GetWindowSize(window_, &width, &height)) return;
+    const std::uint64_t id = e.tfinger.fingerID, now = SDL_GetTicks();
+    const float x = e.tfinger.x * static_cast<float>(width), y = e.tfinger.y * static_cast<float>(height);
+    const bool down = e.type == SDL_EVENT_FINGER_DOWN;
+    if (down) touch_last_ = true;
+    if (open_) {
+        if (peek_) {   // a touch comes back from looking at the picture, and presses nothing in the menu
+            if (down) peek_ = false;
+            return;
+        }
+        if (down && listening_button_ >= 0) {   // a control waits for a key or a button: a finger gives it up
+            input_.stop_listening();
+            listening_button_ = -1;
+            return;
+        }
+        if (down) menu_touch_.down(id, x, y, 10 * touch_unit(), now);
+        else if (e.type == SDL_EVENT_FINGER_MOTION) menu_touch_.move(id, x, y);
+        else if (e.type == SDL_EVENT_FINGER_UP) menu_touch_.up(id);
+        else menu_touch_.cancel();
+        return;
+    }
+    if (down) {
+        place_touch();
+        touch_.down(id, x, y, now);
+    } else if (e.type == SDL_EVENT_FINGER_MOTION) {
+        touch_.move(id, x, y);
+    } else {
+        touch_.up(id, e.type == SDL_EVENT_FINGER_UP, now);
+    }
+    if (touch_.take_settings()) toggle();
+    else input_.set_touch(touch_.state(), touch_.take_turn());
+}
+
+void Menu::menu_finger_input() {
+    menu_step_ = menu_touch_.step(SDL_GetTicks());
+    if (!menu_step_.pointer && !menu_step_.leave) return;
+    // (After the backend's own frame, which gives the mouse's place: the finger's is the one that counts.)
+    ImGuiIO& io = ImGui::GetIO();
+    io.AddMouseSourceEvent(ImGuiMouseSource_TouchScreen);
+    if (menu_step_.leave) {
+        io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+        return;
+    }
+    io.AddMousePosEvent(menu_step_.x, menu_step_.y);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, menu_step_.button);
+}
+
+void Menu::menu_finger_scroll() {
+    if (!menu_step_.scrolls) {
+        scroll_window_ = 0;
+        return;
+    }
+    if (!scroll_window_) {
+        // The window the finger began on, or the one around it that scrolls (a list is one of its own).
+        ImGuiWindow* on = nullptr;
+        ImGui::FindHoveredWindowEx(ImVec2(menu_step_.from_x, menu_step_.from_y), false, &on, nullptr);
+        while (on && on->ScrollMax.y <= 0 && (on->Flags & ImGuiWindowFlags_ChildWindow)) on = on->ParentWindow;
+        if (!on) return;
+        scroll_window_ = on->ID;
+    }
+    if (ImGuiWindow* on = ImGui::FindWindowByID(scroll_window_); on && menu_step_.scroll != 0)
+        ImGui::SetScrollY(on, std::clamp(on->Scroll.y - menu_step_.scroll, 0.0f, on->ScrollMax.y));
+}
+
+bool Menu::small_button(const char* label) const { return finger_menu_ ? ImGui::Button(label) : ImGui::SmallButton(label); }
+
+// White, on a darker edge so they show over a bright picture; what is held is lit.
+void Menu::draw_touch(ImDrawList* to, const TouchLayout& l, bool whole) const {
+    const float u = l.unit, solid = static_cast<float>(input_.settings.touch.opacity) / 100.0f;
+    const std::uint32_t pressed = touch_.pressed();
+    const auto ink = [&](float grey, float alpha) { return ImGui::GetColorU32(ImVec4(grey, grey, grey, alpha * solid)); };
+    const float words = std::min(1.0f, solid * 1.6f);   // (a good deal more solid than their buttons)
+    const auto held = [&](TouchKey k) { return ((pressed >> static_cast<unsigned>(k)) & 1u) != 0; };
+    // A word in the menu's language, no wider than its button.
+    const auto label = [&](const TouchSpot& s, const char* english, float size, ImVec4 colour) {
+        const std::string text = qilin::text::say(english);
+        ImFont* const font = touch_font_ ? touch_font_ : ImGui::GetFont();
+        ImVec2 box = font->CalcTextSizeA(size, FLT_MAX, 0.0f, text.c_str());
+        if (const float room = 2 * s.w - 8 * u; box.x > room) size *= room / box.x, box = font->CalcTextSizeA(size, FLT_MAX, 0.0f, text.c_str());
+        const ImVec2 from(std::round(s.x - box.x / 2), std::round(s.y - box.y / 2));
+        to->AddText(font, size, ImVec2(from.x + u, from.y + u), ImGui::GetColorU32(ImVec4(0, 0, 0, 0.7f * words)), text.c_str());
+        colour.w = words;
+        to->AddText(font, size, from, ImGui::GetColorU32(colour), text.c_str());
+    };
+    // Round, or a bar with round ends.
+    const auto plate = [&](const TouchSpot& s, ImVec4 fill, bool lit, float corner) {
+        const ImVec2 a(s.x - s.w, s.y - s.h), b(s.x + s.w, s.y + s.h);
+        fill.w *= solid;
+        to->AddRectFilled(a, b, ImGui::GetColorU32(fill), corner);
+        to->AddRect(a, b, ink(0, 0.55f), corner, 4.0f * u);
+        to->AddRect(a, b, ink(1, lit ? 1.0f : 0.85f), corner, 2.0f * u);
+    };
+    {   // the settings' cog
+        const auto& s = l.at(TouchKey::settings);
+        const float v = s.w / 18;   // (it doesn't shrink with the rest)
+        const bool lit = held(TouchKey::settings);
+        plate(s, lit ? ImVec4(1, 1, 1, 0.5f) : ImVec4(0, 0, 0, 0.35f), lit, s.w);
+        for (int k = 0; k < 8; ++k) {
+            const float angle = static_cast<float>(k) * 0.7853982f, c = std::cos(angle), n = std::sin(angle);
+            to->AddLine(ImVec2(s.x + c * 6 * v, s.y + n * 6 * v), ImVec2(s.x + c * 11 * v, s.y + n * 11 * v), ink(1, 1), 3.6f * v);
+        }
+        to->AddCircle(ImVec2(s.x, s.y), 6 * v, ink(1, 1), 0, 3.4f * v);
+    }
+    if (!whole) return;
+    struct Key {
+        TouchKey key;
+        const char* name;
+        ImVec4 colour;
+        float text;   // its height, where the button is `half` high
+        float half;
+    };
+    static const Key keys[] = {{TouchKey::siren, "Siren", ImVec4(0.45f, 0.68f, 1.0f, 1), 17, 34},
+                               {TouchKey::fire, "Fire", ImVec4(1.0f, 0.38f, 0.33f, 1), 17, 34},
+                               {TouchKey::coin, "Coin", ImVec4(1.0f, 0.85f, 0.3f, 1), 14, 16}};
+    for (const Key& k : keys) {
+        const auto& s = l.at(k.key);
+        const bool lit = held(k.key);
+        plate(s, lit ? ImVec4(k.colour.x, k.colour.y, k.colour.z, 0.75f) : ImVec4(0, 0, 0, 0.35f), lit, std::min(s.w, s.h));
+        label(s, k.name, k.text * s.h / k.half, lit ? ImVec4(1, 1, 1, 1) : k.colour);
+    }
+    {   // the pedal fills from the foot as far as it is pressed
+        const auto& s = l.at(TouchKey::gas);
+        const float corner = 14 * u, far = static_cast<float>(touch_.state().gas);
+        plate(s, ImVec4(0, 0, 0, 0.35f), far > 0, corner);
+        if (far > 0) to->AddRectFilled(ImVec2(s.x - s.w, s.y + s.h - 2 * s.h * far), ImVec2(s.x + s.w, s.y + s.h), ink(1, 0.5f), corner);
+        label(s, "Gas", 24 * u, ImVec4(1, 1, 1, 1));
+    }
+    // The wheel, turned as far as the finger has carried it: its rim, three spokes and a mark at its top.
+    const auto& w = l.wheel;
+    const float faint = touch_.steering() ? 1.0f : 0.7f, rim = w.w - 9 * u;
+    const ImVec2 middle(w.x, w.y);
+    to->AddCircleFilled(middle, w.w, ink(0, 0.3f * faint));
+    const double turn = touch_.angle() * 6.283185307179586;
+    const auto way = [&](double angle, float far) {   // (from the top, clockwise)
+        return ImVec2(w.x + static_cast<float>(std::sin(turn + angle)) * far, w.y - static_cast<float>(std::cos(turn + angle)) * far);
+    };
+    for (const double spoke : {1.5707963267948966, 3.141592653589793, 4.71238898038469}) {
+        to->AddLine(way(spoke, 16 * u), way(spoke, rim - 15 * u), ink(0, 0.55f * faint), 11 * u);
+        to->AddLine(way(spoke, 16 * u), way(spoke, rim - 15 * u), ink(1, 0.75f * faint), 8 * u);
+    }
+    to->AddCircle(middle, rim, ink(0, 0.55f * faint), 0, 18 * u);
+    to->AddCircle(middle, rim, ink(1, 0.75f * faint), 0, 14 * u);
+    to->AddCircleFilled(middle, 16 * u, ink(1, 0.75f * faint));
+    to->AddLine(way(0, rim - 7 * u), way(0, rim + 7 * u), ImGui::GetColorU32(ImVec4(1.0f, 0.38f, 0.33f, faint * words)), 9 * u);
+}
+
+void Menu::touch_section() {
+    TouchSettings& s = input_.settings.touch;
+    ImGui::SeparatorText("Controls on the screen");
+    static constexpr const char* shown[] = {"On phones and tablets, when touched", "Always", "Off"};
+    int show = static_cast<int>(s.mode);
+    if (ImGui::Combo(labelled("Show them"), &show, shown, 3)) s.mode = static_cast<TouchMode>(show);
+    if (touch_device_ && s.mode != TouchMode::always)
+        ImGui::TextDisabled("%s", s.mode == TouchMode::off ? "(touch the screen for the settings button alone)" : "(gone while a controller is connected)");
+    if (s.mode == TouchMode::off || (!touch_device_ && s.mode != TouchMode::always)) return;
+    ImGui::TextWrapped("Turn the wheel with your thumb and take hold again, as often as you like: it has no end. The higher your other thumb is on "
+                       "the gas, the further it is pressed. Slide from it onto Siren or Fire to hold both.");
+    bool trying = false;
+    const auto slider = [&](const char* label, int* value, int least, int most) {
+        ImGui::SliderInt(labelled(label), value, least, most, "%d%%", ImGuiSliderFlags_AlwaysClamp);
+        trying |= ImGui::IsItemActive();
+    };
+    slider("Their size", &s.size, TouchSettings::size_least, TouchSettings::size_most);
+    slider("How solid they are", &s.opacity, TouchSettings::opacity_least, 100);
+    ImGui::SliderInt(labelled("How quickly the wheel turns"), &s.wheel, TouchSettings::wheel_least, TouchSettings::wheel_most, "%d%%", ImGuiSliderFlags_AlwaysClamp);
+    trying |= ImGui::Checkbox("Left-handed (steer on the right)", &s.left_handed);
+    // Shown over the menu while they change.
+    const std::uint64_t now = SDL_GetTicks();
+    if (trying) touch_try_until_ = now + 1200;
+    if (now < touch_try_until_) {
+        place_touch();
+        draw_touch(ImGui::GetForegroundDrawList(), touch_.layout(), true);
+    }
+}
+
 void Menu::notify(std::string text) {
     // Gone from the window in five seconds, a long one after the time to read it; kept in the log (apb.log) for
     // a bug report: a recovered EEPROM, an audio outage, a controller lost.
@@ -541,11 +773,20 @@ void Menu::frame(bool away) {
         }
     }
     away = away && !open_;
+    // The controls on the screen: by themselves on a phone or tablet while no controller is connected, elsewhere
+    // only where the settings ask for them.
+    if (ok_ && (touch_device_ || input_.settings.touch.mode == TouchMode::always || touch_.show() != TouchControls::Show::none)) {
+        place_touch();
+        touch_.update(input_.settings.touch.mode, touch_device_, !input_.devices().empty(), now);
+        if (!open_) input_.set_touch(touch_.state(), touch_.take_turn());
+    }
+    const bool touch = touch_.show() != TouchControls::Show::none && (!open_ || peek_) && !away;
+    if (touch_.show() == TouchControls::Show::all) hint_until_ = 0;   // (it has done its work, and lay over the buttons)
     const bool banner = now < banner_until_;
     const bool hint = !open_ && (now < hint_until_ || !notices_.empty() || banner);
     const bool times = !open_ && !away && input_.settings.display.performance_overlay;
     if (!vulkan_backend_ || renderer_.lost()) return;   // (its device is gone: nothing to draw with until another is there)
-    if (!ok_ || (!open_ && !hint && !times && !away) || (open_ && peek_)) {
+    if (!ok_ || (!open_ && !hint && !times && !away && !touch) || (open_ && peek_ && !touch)) {
         if (drawing_) {
             renderer_.set_overlay({});
             drawing_ = false;
@@ -557,6 +798,17 @@ void Menu::frame(bool away) {
             if (ImDrawData* data = ImGui::GetDrawData()) ImGui_ImplVulkan_RenderDrawData(data, static_cast<VkCommandBuffer>(cmd));
         });
         drawing_ = true;
+    }
+    // The controls alone, and nothing about them changed: what was drawn last is drawn again.
+    TouchPicture picture;
+    if (touch && !open_ && !hint && !times)
+        picture = {touch_.layout(), touch_.show(), touch_.pressed(), touch_.state().gas, touch_.angle(), touch_.steering(), input_.settings.touch.opacity};
+    if (picture.show != TouchControls::Show::none && picture == touch_drawn_) return;
+    touch_drawn_ = picture;
+    if ((touch || touch_try_until_) && !touch_font_) {
+        auto* const fonts = ImGui::GetIO().Fonts;
+        if (fonts->Fonts.empty()) fonts->AddFontDefault();   // (the menu's stays the first)
+        touch_font_ = fonts->AddFontDefaultVector();
     }
     // While a control is being set, the press is that control and not the
     // menu's own (Space or a controller's A would press "Set" again, and the
@@ -574,10 +826,13 @@ void Menu::frame(bool away) {
     if (idle_cursor_.hidden()) ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
     else ImGui::GetIO().ConfigFlags &= ~ImGuiConfigFlags_NoMouseCursorChange;
     ImGui_ImplSDL3_NewFrame();
+    menu_finger_input();
     if (peek_ || preview_input_.waiting())
         ImGui::GetIO().BackendFlags &= ~ImGuiBackendFlags_HasGamepad;
     ImGui::NewFrame();
-    draw(away, hint, times);
+    menu_finger_scroll();
+    if (touch) draw_touch(ImGui::GetBackgroundDrawList(), touch_.layout(), touch_.show() == TouchControls::Show::all);
+    if (!open_ || !peek_) draw(away, hint, times);
     ImGui::Render();
     if (close_asked_) {
         close_asked_ = false;
@@ -845,7 +1100,8 @@ bool Menu::asked_first(const char* title, const char* question, const char* keep
 
 void Menu::controls_tab() {
     ImGui::SeparatorText("Controllers");
-    if (input_.devices().empty()) ImGui::TextDisabled("None connected: the keyboard plays the cabinet.");
+    if (input_.devices().empty()) ImGui::TextDisabled("%s", touch_device_ ? "None connected: touch the screen in the game to play with the controls drawn on it."
+                                                                             : "None connected: the keyboard plays the cabinet.");
     for (const std::string& name : input_.refused_pads())
         ImGui::TextWrapped("%s is connected, but this account may not read it: the steam-devices package has the rules that allow it.", name.c_str());
     ImGui::Checkbox("Pause when a controller is disconnected", &input_.settings.pause_controller_lost);
@@ -862,6 +1118,7 @@ void Menu::controls_tab() {
         if (persist::replace(output, input_.diagnostics(), &error)) notify("Controller report saved: " + output);
         else notify(error);
     }
+    touch_section();
     steering_section();
     pedal_section();
     buttons_section();
@@ -1124,13 +1381,13 @@ void Menu::buttons_section() {
             if (listening_button_ == i) ImGui::TextColored(ImVec4(1, 0.8f, 0.2f, 1), "Press it... (Esc: cancel)");
             else if (!row(i).empty()) ImGui::TextUnformatted(row(i).describe().c_str());
             ImGui::TableNextColumn();
-            if (ImGui::SmallButton("Set")) {
+            if (small_button("Set")) {
                 listening_button_ = i;
                 finding_wheel_ = false;
                 input_.listen(Input::Listen::button);
             }
             ImGui::SameLine();
-            if (ImGui::SmallButton("Clear")) row(i) = {};
+            if (small_button("Clear")) row(i) = {};
             ImGui::PopID();
         }
         ImGui::EndTable();

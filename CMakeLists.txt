@@ -533,6 +533,10 @@ if(SDL3_FOUND)
         endforeach()
         target_compile_definitions(qilin_menu_layout_phone_test PRIVATE QILIN_MENU_HANDHELD=1)
     endif()
+    # The controls on a phone's screen and the menu under a finger: no window needed.
+    add_executable(qilin_touch_test recomp/runtime/app/touch_test.cpp)
+    target_link_libraries(qilin_touch_test PRIVATE qilin_warnings)
+    add_test(NAME qilin_touch_test COMMAND qilin_touch_test)
     # The controls on SDL's virtual joysticks: a wheel and pedals (no window or device needed).
     add_executable(qilin_input_tests recomp/runtime/app/input_tests.cpp)
     target_link_libraries(qilin_input_tests PRIVATE qilin_app qilin_warnings)

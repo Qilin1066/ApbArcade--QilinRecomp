@@ -760,10 +760,7 @@ int main(int argc, char** argv) {
         return true;
     });
     for (const auto& d : input.devices()) menu.notify("Controller: " + d.name);
-#if defined(QILIN_IOS)
-    // iPadOS: nothing on the screen plays the game.
-    if (input.devices().empty()) menu.notify("Connect a controller to play (a keyboard works too)");
-#else
+#if !defined(QILIN_MENU_HANDHELD)   // (a phone or tablet has the controls on its screen: the menu's hint says so)
     if (input.devices().empty()) menu.notify("No controller found yet (the keyboard works)");
     for (const std::string& name : input.refused_pads())
         menu.notify(name + " is connected, but this account may not read it: the steam-devices package has the rules that allow it");

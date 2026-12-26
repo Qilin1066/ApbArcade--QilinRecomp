@@ -74,6 +74,10 @@ struct MenuLayoutTest {
         io.DisplaySize = ImVec2(screen.w, screen.h);
         base_style() = ::ImGui::GetStyle();
         ImGuiStyle& style = ::ImGui::GetStyle();
+#if defined(QILIN_MENU_HANDHELD)
+        menu.finger_menu_ = true;
+        room_for_fingers(style);
+#endif
         style.ScaleAllSizes(1.25f * screen.dpi);
         style.FontScaleMain = 1.25f, style.FontScaleDpi = screen.dpi;
         menu.scale_ = screen.dpi;
@@ -144,6 +148,8 @@ struct MenuLayoutTest {
         page("Controls", tab(0));
         page("Controls, back to the defaults", press_on(0, "Back to the defaults"));
         asked("the controls");
+        input.settings.touch.mode = TouchMode::always;
+        page("Controls, on the screen", {});
         const Binding axis{Binding::Kind::axis, "g", "Thrustmaster T818 Direct Drive", 0, 0};
         c.steering = Steering::wheel, c.wheel_axis = c.pedal_axis = axis;
         c.buttons[0] = {Binding::Kind::key, "", "", SDL_SCANCODE_LSHIFT, 0};

@@ -17,6 +17,7 @@
 #include "gfx.hpp"
 #include "idle_cursor.hpp"
 #include "input.hpp"
+#include "menu_touch.hpp"
 #include "persistence.hpp"
 
 #include <SDL3/SDL.h>
@@ -32,6 +33,9 @@
 #if (defined(QILIN_IOS) || defined(__ANDROID__)) && !defined(QILIN_MENU_HANDHELD)
 #define QILIN_MENU_HANDHELD 1
 #endif
+
+struct ImDrawList;
+struct ImFont;
 
 namespace qilin::app {
 
@@ -120,6 +124,40 @@ private:
     void pedal_section();
     void buttons_section();
     void game_tab();
+    // Fingers: the controls drawn on the screen (touch_controls.hpp), and the menu itself (menu_touch.hpp).
+    void finger(const SDL_Event& e);
+    void place_touch();             // the layout for the window as it is now
+    [[nodiscard]] float touch_unit() const;   // a 160th of an inch, in the window's units
+    void menu_finger_input();       // the menu's finger to ImGui, before its frame
+    void menu_finger_scroll();      // and what it scrolls, in it
+    void draw_touch(ImDrawList* to, const TouchLayout& l, bool whole) const;
+    void touch_section();
+    bool small_button(const char* label) const;
+    // What was last drawn while nothing but the controls was: the same again isn't.
+    struct TouchPicture {
+        TouchLayout layout;
+        TouchControls::Show show = TouchControls::Show::none;
+        std::uint32_t pressed = 0;
+        double gas = 0, angle = 0;
+        bool steering = false;
+        int opacity = 0;
+        bool operator==(const TouchPicture&) const = default;
+    };
+    TouchControls touch_;
+    ImFont* touch_font_ = nullptr;   // one that is sharp at any size
+    TouchPicture touch_drawn_;
+    MenuTouch menu_touch_;
+    MenuTouch::Step menu_step_;
+    unsigned scroll_window_ = 0;     // the ImGui window the finger scrolls (its id; 0: none yet)
+#if defined(QILIN_MENU_HANDHELD)
+    const bool touch_device_ = true;
+#else
+    const bool touch_device_ = false;
+#endif
+    bool touch_last_ = false;        // the player's last input was a finger's, not a controller's
+    bool finger_menu_ = false;       // the menu was opened by one: laid out for fingers until it closes
+    bool finger_scaled_ = false;     // the style is
+    std::uint64_t touch_try_until_ = 0;   // the controls shown over the menu while their settings change
     void save();
     void draw(bool away, bool hint, bool times);
     void draw_frame_times();

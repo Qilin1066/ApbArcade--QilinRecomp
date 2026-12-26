@@ -442,6 +442,12 @@ bool Settings::load(const std::string& path) {
     sound.latency_ms = static_cast<int>(std::clamp(num("sound_latency", 0), 0.0, 200.0));
     sound.mono = flag("mono", false);
     rom_dir = std::string(get("rom_dir"));
+    const auto shown = word("touch_controls");
+    touch.mode = shown == "always" ? TouchMode::always : shown == "off" ? TouchMode::off : TouchMode::automatic;
+    touch.size = static_cast<int>(std::clamp(num("touch_size", 100), double(TouchSettings::size_least), double(TouchSettings::size_most)));
+    touch.opacity = static_cast<int>(std::clamp(num("touch_opacity", 60), double(TouchSettings::opacity_least), 100.0));
+    touch.wheel = static_cast<int>(std::clamp(num("touch_wheel", 100), double(TouchSettings::wheel_least), double(TouchSettings::wheel_most)));
+    touch.left_handed = flag("touch_left_handed", false);
     pause_unfocused = flag("pause_unfocused", true);
     pause_asleep = flag("pause_asleep", true);
     pause_controller_lost = flag("pause_controller_lost", false);
@@ -506,6 +512,7 @@ void Settings::reset_controls() {
     ControlSettings defaults;
     defaults.moza_sdk = std::move(moza_sdk);
     static_cast<ControlSettings&>(*this) = std::move(defaults);
+    touch = {};
 }
 
 void Settings::remember_controls() {
@@ -612,6 +619,9 @@ std::string Settings::text() const {
     out << "volume = " << sound.volume << "\nsound_device = " << sound.device << "\nsound_latency = " << sound.latency_ms
         << "\nmono = " << (sound.mono ? 1 : 0) << '\n';
     out << "rom_dir = " << rom_dir << '\n';
+    out << "touch_controls = " << (touch.mode == TouchMode::always ? "always" : touch.mode == TouchMode::off ? "off" : "auto") << '\n';
+    out << strf("touch_size = %d\ntouch_opacity = %d\ntouch_wheel = %d\ntouch_left_handed = %d\n", touch.size, touch.opacity, touch.wheel,
+                touch.left_handed ? 1 : 0);
     out << "pause_unfocused = " << (pause_unfocused ? 1 : 0) << '\n';
     out << strf("pause_asleep = %d\npause_controller_lost = %d\n", pause_asleep ? 1 : 0, pause_controller_lost ? 1 : 0);
     out << strf("dsw0 = 0x%02x\ndsw1 = 0x%02x\n", static_cast<unsigned>(dsw0), static_cast<unsigned>(dsw1));
@@ -939,7 +949,8 @@ void Input::handle(const SDL_Event& e) {
         }
         break;
     case SDL_EVENT_MOUSE_MOTION:
-        if (playing && std::isfinite(e.motion.xrel)) mouse_dx_ += e.motion.xrel;
+        // (A finger is SDL's mouse too: it has the wheel on the screen.)
+        if (playing && e.motion.which != SDL_TOUCH_MOUSEID && std::isfinite(e.motion.xrel)) mouse_dx_ += e.motion.xrel;
         break;
     case SDL_EVENT_KEY_DOWN:
         if (playing && !e.key.repeat) quick_keys_.push_back(static_cast<int>(e.key.scancode));
@@ -1100,10 +1111,10 @@ void Input::apply(sys2::Inputs& in) {
 
     // IN0, active low: siren/start, fire and the self-test switch.
     unsigned in0 = 0xffff;
-    const bool b1_raw = key_down(SDL_SCANCODE_LCTRL, 0) || key_down(SDL_SCANCODE_Z, 0) || pad(SDL_GAMEPAD_BUTTON_SOUTH) || bound(Button::one);
-    const bool b2 = key_down(SDL_SCANCODE_LALT, 1) || key_down(SDL_SCANCODE_X, 1) || pad(SDL_GAMEPAD_BUTTON_EAST) || bound(Button::two);
+    const bool b1_raw = key_down(SDL_SCANCODE_LCTRL, 0) || key_down(SDL_SCANCODE_Z, 0) || pad(SDL_GAMEPAD_BUTTON_SOUTH) || bound(Button::one) || touch_.siren;
+    const bool b2 = key_down(SDL_SCANCODE_LALT, 1) || key_down(SDL_SCANCODE_X, 1) || pad(SDL_GAMEPAD_BUTTON_EAST) || bound(Button::two) || touch_.fire;
     const bool b3 = key_down(SDL_SCANCODE_SPACE, 2) || key_down(SDL_SCANCODE_C, 2) || pad(SDL_GAMEPAD_BUTTON_WEST) || bound(Button::three);
-    const bool c1 = key_down(SDL_SCANCODE_5, 3) || bound(Button::coin_left);
+    const bool c1 = key_down(SDL_SCANCODE_5, 3) || bound(Button::coin_left) || touch_.coin;
     const bool c2 = key_down(SDL_SCANCODE_6, 4) || bound(Button::coin_right);
     const bool c3 = key_down(SDL_SCANCODE_9, 5) || bound(Button::service);
     // Held when play resumed: ignored until released (bit per control).
@@ -1141,6 +1152,7 @@ void Input::apply(sys2::Inputs& in) {
     }
     for (const auto& d : devices_)
         if (trigger_from(d)) target = std::max(target, SDL_GetGamepadAxis(d.gamepad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) * 0x3f / 32767);
+    target = std::max(target, static_cast<int>(std::lround(touch_.gas * 0x3f)));
     pedal_ = target > pedal_ ? std::min(target, pedal_ + 8) : std::max(target, pedal_ - 8);
     travel = std::max(travel, pedal_ / 63.0);
     last_pedal = reading ? travel : 0;   // the menu's meter shows it while the game rests
@@ -1189,13 +1201,19 @@ void Input::apply(sys2::Inputs& in) {
             mouse_carry_ += mouse_dx_ * settings.mouse_counts;
         counts += controls::dial_counts(mouse_carry_);
     }
+    // The wheel on the screen: a turn of it is a turn of the cabinet's (160 counts), times the player's own measure.
+    if (touch_turned_ != 0) {
+        touch_carry_ += touch_turned_ * controls::WheelSettings{}.counts_per_turn * settings.touch.wheel / 100.0;
+        counts += controls::dial_counts(touch_carry_);
+    }
+    touch_turned_ = 0;
     mouse_dx_ = 0;
     last_counts = reading ? static_cast<int>(std::clamp<int64_t>(counts, std::numeric_limits<int>::min(),
                                                                  std::numeric_limits<int>::max())) : 0;
     if (!live) {   // the cabinet's controls rest; resuming rebases the wheel (reset_motion)
         counts = 0;
         stick_.reset();
-        mouse_carry_ = 0;
+        mouse_carry_ = touch_carry_ = 0;
         pedal_ = 0;
     }
     in.leta[0] = static_cast<std::uint8_t>(in.leta[0] + controls::dial_step(counts));

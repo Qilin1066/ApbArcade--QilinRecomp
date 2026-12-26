@@ -131,6 +131,19 @@ int main(int argc, char** argv) {
         CHECK(!settings.profiles.contains("active-wheel") && settings.profiles.contains("other-wheel"));
         CHECK(!settings.pause_unfocused && settings.sound.volume == 65 && settings.moza_sdk == "custom-sdk.dll");
     }
+    // The controls on the screen: written and read back, back to the defaults with the rest of the controls.
+    {
+        app::Settings settings;
+        settings.touch = {app::TouchMode::always, 120, 45, 150, true};
+        CHECK(settings.text().find("touch_controls = always\ntouch_size = 120\ntouch_opacity = 45\ntouch_wheel = 150\ntouch_left_handed = 1\n") != std::string::npos);
+        const auto file = (std::filesystem::temp_directory_path() / (std::to_string(std::random_device{}()) + "-apb_input_test_touch.ini")).string();
+        CHECK(settings.save(file));
+        app::Settings read;
+        CHECK(read.load(file) && read.touch == settings.touch);
+        std::filesystem::remove(file);
+        read.reset_controls();
+        CHECK(read.touch == app::TouchSettings{});
+    }
     // The menu's keys and the controller chord (menu_shortcut.hpp): Escape and Back (Android's
     // Back gesture reaches the game as AC_BACK) open it; Back and Start together, once a press,
     // on one controller; Start alone closes an open menu; a chord refused while not allowed
@@ -282,6 +295,21 @@ int main(int argc, char** argv) {
     CHECK(input.last_counts >= 479 && input.last_counts <= 480);
     frame(input, in);
     CHECK(input.last_counts == 0);
+
+    // The controls on the screen: half a turn is half the cabinet's 160 counts, once; the gun and the gas while held.
+    {
+        const auto resting = in.in0;
+        const auto foot_off = in.adc[1];
+        input.set_touch({false, true, false, 1.0}, 0.5);
+        frame(input, in);
+        CHECK(input.last_counts == 80);
+        CHECK(in.in0 != resting && in.adc[1] != foot_off);
+        for (int i = 0; i < 30; ++i) frame(input, in);
+        CHECK(input.last_counts == 0);
+        input.set_touch({}, 0);
+        for (int i = 0; i < 60; ++i) frame(input, in);
+        CHECK(in.in0 == resting && in.adc[1] == foot_off);
+    }
 
     // Calibration continues through the seam while paused; resuming must
     // not transfer any of those menu movements to the cabinet's dial.

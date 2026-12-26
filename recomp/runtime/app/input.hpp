@@ -12,6 +12,7 @@
 #include "moza.hpp"
 #include "gfx.hpp"
 #include "system2_machine.hpp"
+#include "touch_controls.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -160,6 +161,7 @@ struct Settings : ControlSettings {
     void reset_controls();
     DisplaySettings display;
     SoundSettings sound;
+    TouchSettings touch;               // the controls on the screen
     std::string rom_dir;               // where the ROMs were last found (apb with no folder given uses it)
     bool pause_unfocused = true;       // the game pauses while another window is in front (off: it goes on, its controls resting)
     bool pause_asleep = true;          // the menu opens over the paused game after the computer slept
@@ -202,6 +204,9 @@ public:
     void handle(const SDL_Event& e);
     // Once a frame, at vblank: the board's inputs from the devices.
     void apply(sys2::Inputs& in);
+    // The controls on the screen, as the fingers have them now (touch_controls.hpp), and how far they turned the
+    // wheel since the last call, in turns.
+    void set_touch(const TouchState& held, double turned) { touch_ = held, touch_turned_ += turned; }
     // The settings changed (the menu): rebuilds what depends on them.
     void configure();
 
@@ -304,6 +309,8 @@ private:
     std::vector<std::string> refused_;
     [[maybe_unused]] Uint64 refused_at_ = 0;   // (Linux only)
     double mouse_dx_ = 0, mouse_carry_ = 0;
+    TouchState touch_;
+    double touch_turned_ = 0, touch_carry_ = 0;
     int pedal_ = 0;   // the keys' and trigger's pedal, 0..0x3f, moved 8 a frame
 
     Listen listen_ = Listen::none;

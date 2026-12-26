@@ -106,7 +106,7 @@ public final class LauncherActivity extends Activity {
         help.setText("Setup help");
         view.addView(help);
         help.setOnClickListener(v -> message("APB Arcade",
-            "Import your own extracted APB ROM set. Connect a game controller to play."));
+            "Import your own extracted APB ROM set. Play it by touch or with a game controller."));
         log = new Button(this); log.setText("Save troubleshooting log"); log.setAllCaps(false); view.addView(log);
         log.setOnClickListener(v -> {
             if (!logFile().isFile()) { message("No log yet", "Start the game first."); return; }
