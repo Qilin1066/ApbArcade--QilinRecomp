@@ -11,6 +11,11 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 ## [Unreleased]
 
+- The launcher's download line and building time are wholly in German, French, Spanish and Italian: the time left and the seconds were in English.
+- "The image is damaged" is said only when the image is. A full drive or a folder that can't be written to is named for what it is.
+- Windows: when the connection breaks off during an update or another download, the launcher goes on from there. It took what had come for the whole file, refused it and began again from the start.
+- The folder of an update that was cut off (over 1 GB, beside the game's) goes at a later start, once the game's own files are whole. It stayed for good.
+- An update that is cut off (the power, Task Manager) always leaves a "Play ..." file to start. In one short moment there was none.
 - Sound on a headset whose microphone is in use (Bluetooth "hands-free", as during a call) and on other devices with a low sample rate no longer has a harsh hiss and whistling in the treble. Every other device plays exactly what it did.
 - RecompLauncher's save backups and cloud saves take in the high scores of the other ROM sets too (revisions 1 to 6, German and French).
 - Android: a phone whose battery ends, or that restarts, just after the game was built or copied no longer leaves half a game that counts as ready and ends as it starts. The app sees that it isn't whole and offers to build it.
