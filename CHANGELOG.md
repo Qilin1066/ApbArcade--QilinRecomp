@@ -11,6 +11,9 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 ## [Unreleased]
 
+- The settings menu, its notices and its questions speak German, French, Spanish and Italian as well as English: your system's language, or the one you choose under "The menu's language" on the Game page. If a wording reads wrong in your language, tell us and it is corrected.
+- Long texts and buttons in the settings menu stay inside the window, on small screens too.
+- Phones and tablets: the settings menu leaves out what only a computer has (full screen, the choice of display, variable refresh, function keys, MOZA's Windows software).
 - Phones and tablets: the hint at the start and the list of keys name what a phone has (Back, a controller's Back + Start) instead of F1 and F11. Back opens the menu and no longer also leaves the game.
 - Steam Deck: in game mode the game starts full screen. Its small window was enlarged and blurred.
 - When the game stops with an error, the launcher offers "Save crash report": one file with the logs and your newest F9 capture, to send with a report. Nothing is sent by itself.

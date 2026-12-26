@@ -430,6 +430,9 @@ bool Settings::load(const std::string& path) {
     if (display.window_width == 0 || display.window_height == 0) display.window_width = display.window_height = 0;
     display.window_maximized = flag("window_maximized", false);
     display.menu_size = static_cast<int>(std::clamp(num("menu_size", 100), 75.0, 200.0));
+    display.menu_language = 0;   // ("system", or a language it doesn't have)
+    for (std::size_t i = 0; i < menu_languages.size(); ++i)
+        if (get("menu_language") == menu_languages[i]) display.menu_language = static_cast<int>(i) + 1;
     display.window_place.reset();
     // (Both or none, and within what a desktop of many displays has: anything else is "centred".)
     if (const double x = num("window_x", 1e9), y = num("window_y", 1e9); std::abs(x) <= 65536 && std::abs(y) <= 65536)
@@ -603,6 +606,9 @@ std::string Settings::text() const {
     if (display.window_place) out << "window_x = " << display.window_place->first << "\nwindow_y = " << display.window_place->second << '\n';
     if (display.window_maximized) out << "window_maximized = 1\n";
     out << "menu_size = " << display.menu_size << '\n';
+    out << "menu_language = "
+        << (display.menu_language >= 1 && display.menu_language <= static_cast<int>(menu_languages.size())
+                ? menu_languages[static_cast<std::size_t>(display.menu_language - 1)] : "system") << '\n';
     out << "volume = " << sound.volume << "\nsound_device = " << sound.device << "\nsound_latency = " << sound.latency_ms
         << "\nmono = " << (sound.mono ? 1 : 0) << '\n';
     out << "rom_dir = " << rom_dir << '\n';

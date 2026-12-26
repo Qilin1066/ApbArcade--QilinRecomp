@@ -89,6 +89,9 @@ inline constexpr std::array<DipSetting, 8> dip_settings{{
                                 {0xc0, "3 to start, 1 to continue"}, {0x80, "3 to start, 2 to continue"}}}, 4},
 }};
 
+// menu_language's names in the settings file (menu_text.hpp's languages).
+inline constexpr std::array<const char*, 5> menu_languages{"english", "german", "french", "spanish", "italian"};
+
 // How the game is shown (the menu's Display tab).
 struct DisplaySettings {
     gfx::Scaling scaling = gfx::Scaling::integer;
@@ -109,6 +112,7 @@ struct DisplaySettings {
     std::optional<std::pair<int, int>> window_place{};   // its top left corner then; none: centred on its display
     bool window_maximized = false;
     int menu_size = 100;        // percent: the menu, its notices and the frame times
+    int menu_language = 0;      // the menu's own words: 0 the system's language, else 1 + its place in menu_languages
 };
 
 // The sound (the menu's Game page).

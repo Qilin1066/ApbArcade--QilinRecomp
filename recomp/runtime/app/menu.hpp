@@ -27,6 +27,12 @@
 #include <string>
 #include <vector>
 
+// A phone or tablet: the menu without what only a computer has (a window, screens to choose, F keys).
+// Defined by hand too, to draw that menu in a test (menu_layout_test.cpp).
+#if (defined(QILIN_IOS) || defined(__ANDROID__)) && !defined(QILIN_MENU_HANDHELD)
+#define QILIN_MENU_HANDHELD 1
+#endif
+
 namespace qilin::app {
 
 // The connected display with this name, or 0.
@@ -103,6 +109,7 @@ public:
     void wait_for_files() { files_.wait(); }
 
 private:
+    friend struct MenuLayoutTest;
     qilin::MenuShortcut menu_shortcut_;
     qilin::MenuPreviewInput preview_input_;
     bool original_display_ = false;
@@ -114,10 +121,11 @@ private:
     void buttons_section();
     void game_tab();
     void save();
+    void draw(bool away, bool hint, bool times);
     void draw_frame_times();
     void apply_scale();
     bool start_drawing(const gfx::Overlay& o);   // ImGui's Vulkan backend, on the renderer's device
-    [[nodiscard]] static bool asked_first(const char* title, const char* question, const char* keep, const char* yes);
+    [[nodiscard]] bool asked_first(const char* title, const char* question, const char* keep, const char* yes);
     bool take_capture_frame();
     void screenshot();                      // F12: the last picture as a PNG in the data folder's screenshots/
     [[nodiscard]] bool key_bound(int scancode) const;

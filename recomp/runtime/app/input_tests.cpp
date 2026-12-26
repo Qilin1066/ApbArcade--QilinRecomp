@@ -1087,7 +1087,7 @@ int main(int argc, char** argv) {
         s.sound.device = "A headset of mine";
         s.display.window_place = {-300, 40};
         s.display.window_maximized = true;
-        s.display.menu_size = 150;
+        s.display.menu_size = 150, s.display.menu_language = 3;
         s.sound.latency_ms = 60, s.sound.mono = true;
         CHECK(s.save(file));
         const auto stamp = fs::last_write_time(file) - std::chrono::hours(1);
@@ -1103,7 +1103,7 @@ int main(int argc, char** argv) {
         back.sound.volume = 40;
         CHECK(back.save(file) && fs::exists(file + ".edited"));
         CHECK(!fs::exists(file + ".edited.edited"));
-        CHECK(back.display.menu_size == 150 && back.sound.latency_ms == 60 && back.sound.mono);
+        CHECK(back.display.menu_size == 150 && back.display.menu_language == 3 && back.sound.latency_ms == 60 && back.sound.mono);
         // A file the power went over (zeros, or nothing): the last good start's instead, once there is one.
         CHECK(app::damaged_settings("") && app::damaged_settings(std::string(300, '\0')) && !app::damaged_settings("volume = 5\n") &&
               !app::damaged_settings("\xff\xfev"));

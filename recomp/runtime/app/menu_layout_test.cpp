@@ -1,0 +1,192 @@
+// The settings menu's pages drawn (nowhere: no window, no graphics card) in its five languages at a
+// phone's, a tablet's and a computer's size: no row wider than the window, no window past the screen's
+// edge or under a phone's cutout. A failure names the size, the language and the page. Built twice:
+// qilin_menu_layout_phone_test has QILIN_MENU_HANDHELD, a phone's or tablet's pages.
+#include "menu.cpp"
+
+#include <cstring>
+#include <functional>
+#include <memory>
+
+#include <imgui_internal.h>
+
+namespace qilin::app {
+
+// The renderer, as far as the menu asks it: names, and nothing to draw on.
+class NoRenderer final : public gfx::Renderer {
+public:
+    const std::string& device_name() const override { return name_; }
+    const gfx::Config& config() const override { return config_; }
+    void clear(const gfx::Rect*, uint32_t, const float[4]) override {}
+    void write_back_buffer(const uint32_t*) override {}
+    bool present() override { return true; }
+    void resize_window(uint32_t, uint32_t) override {}
+    void set_scaling(gfx::Scaling, bool) override {}
+    void set_effect(gfx::Effect, float, float) override {}
+    void set_vsync(bool) override {}
+    void set_lock_to_display(bool) override {}
+    void set_present(bool, bool) override {}
+    bool present_again() override { return true; }
+    bool smooth_supported() const override { return true; }
+    const std::string& device_label() const override { return name_; }
+    const std::string& driver() const override { return driver_; }
+    const std::string& refused_devices() const override { return refused_; }
+    const std::string& not_chosen() const override { return not_chosen_; }
+    const std::vector<std::string>& devices() const override { return devices_; }
+    uint64_t frames_presented() const override { return 0; }
+    uint32_t back_index() const override { return 0; }
+    uint32_t front_index() const override { return 1; }
+    void flush() override {}
+    gfx::Image read_front_buffer() override { return {}; }
+    gfx::Image read_back_buffer() override { return {}; }
+    gfx::Image read_output() override { return {}; }
+    bool overlay(gfx::Overlay&) const override { return false; }
+    void set_overlay(std::function<void(void*)>) override {}
+    uint32_t validation_errors() const override { return 0; }
+
+private:
+    gfx::Config config_;
+    std::string name_ = "NVIDIA GeForce RTX 4070 SUPER", driver_ = "NVIDIA 591.44", refused_ = "Intel HD Graphics 4000 (no Vulkan 1.3)",
+                not_chosen_ = "it isn't there";
+    std::vector<std::string> devices_{name_, "AMD Radeon RX 9070 XT"};
+};
+
+struct Screen {
+    const char* name;
+    float w, h;  // what the system leaves free (a phone's cutout taken off)
+    float dpi;
+};
+
+struct MenuLayoutTest {
+    int failures = 0, drawn = 0;
+
+    void run(const Screen& screen, unsigned language) {
+        NoRenderer renderer;
+        Input input;
+        input.settings.display.menu_language = static_cast<int>(language);
+        Menu menu(nullptr, renderer, input, "C:/Users/Player/Saved Games/qilin/apb/apb.ini");
+        qilin::text::choose_language(language);  // (without a window the menu doesn't)
+        IMGUI_CHECKVERSION();
+        ::ImGui::CreateContext();
+        ImGuiIO& io = ::ImGui::GetIO();
+        io.IniFilename = nullptr, io.LogFilename = nullptr;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        io.DisplaySize = ImVec2(screen.w, screen.h);
+        base_style() = ::ImGui::GetStyle();
+        ImGuiStyle& style = ::ImGui::GetStyle();
+        style.ScaleAllSizes(1.25f * screen.dpi);
+        style.FontScaleMain = 1.25f, style.FontScaleDpi = screen.dpi;
+        menu.scale_ = screen.dpi;
+        menu.sound_devices_loaded_ = menu.copies_loaded_ = menu.pending_restore_checked_ = true;
+        menu.sound_devices_ = {"Headphones (WH-1000XM5)"};
+        menu.eeprom_path = "C:/Users/Player/Saved Games/qilin/apb/apb.eeprom";
+        menu.copies_ = {{"a", "2026-12-24 18:03:22"}, {"b", "2026-12-23 21:15:02"}};
+        menu.speed_note = "Locking didn't hold: this display took 59.9 frames a second, not 60.10. The exact speed is used.";
+
+        // A few frames (a window's size settles over two), then every window's.
+        const auto page = [&](const char* name, const std::function<void()>& before, bool away = false, bool hint = false, bool times = false) {
+            for (int frame = 0; frame < 6; ++frame) {
+                io.DeltaTime = 1.0f / 60;
+                ::ImGui::NewFrame();
+                if (frame == 1 && before) before();
+                menu.draw(away, hint, times);
+                ::ImGui::Render();
+                if (auto* textures = ::ImGui::GetDrawData()->Textures)
+                    for (ImTextureData* t : *textures)
+                        if (t->Status != ImTextureStatus_OK) t->SetTexID(ImTextureID(1)), t->SetStatus(t->Status == ImTextureStatus_WantDestroy ? ImTextureStatus_Destroyed : ImTextureStatus_OK);
+            }
+            ++drawn;
+            const auto fail = [&](const ImGuiWindow& w, const char* what, float is, float room) {
+                std::printf("FAIL %s, %s, %s: %s %s (%.0f of %.0f)\n", screen.name, qilin::text::kLanguages[language - 1].name, name, w.Name, what, double(is), double(room));
+                ++failures;
+            };
+            for (const ImGuiWindow* w : ::ImGui::GetCurrentContext()->Windows) {
+                if (!w->Active || w->Hidden) continue;
+                if (w->ContentSize.x > w->WorkRect.GetWidth() + 1) fail(*w, "has a row wider than it", w->ContentSize.x, w->WorkRect.GetWidth());
+                if (w->Flags & ImGuiWindowFlags_ChildWindow || w->Size.x < 60) continue;
+                if (w->Pos.x < -0.5f || w->Pos.x + w->Size.x > screen.w + 0.5f) fail(*w, "is past the screen's side", w->Pos.x + w->Size.x, screen.w);
+                if (w->Pos.y < -0.5f || w->Pos.y + w->Size.y > screen.h + 0.5f) fail(*w, "is past the screen's top or foot", w->Pos.y + w->Size.y, screen.h);
+            }
+        };
+        const auto tab = [](int index) {
+            return [index] {
+                auto& bars = ::ImGui::GetCurrentContext()->TabBars;
+                for (int b = 0; b < bars.GetMapSize(); ++b)
+                    if (auto* bar = bars.TryGetMapData(b); bar && index < bar->Tabs.Size) ::ImGui::TabBarQueueFocus(bar, &bar->Tabs[index]);
+            };
+        };
+        // Pressed as by a click: `label` on the menu, or on page `index`.
+        const auto press = [](const char* label) {
+            return [label] { ::ImGui::ActivateItemByID(::ImGui::FindWindowByName("Settings")->GetID(qilin::widgets::named(label).c_str())); };
+        };
+        const auto press_on = [](int index, const char* label) {
+            return [index, label] {
+                auto& bars = ::ImGui::GetCurrentContext()->TabBars;
+                for (int b = 0; b < bars.GetMapSize(); ++b)
+                    if (auto* bar = bars.TryGetMapData(b); bar && index < bar->Tabs.Size)
+                        ::ImGui::ActivateItemByID(ImHashStr(qilin::widgets::named(label).c_str(), 0, bar->Tabs[index].ID));
+            };
+        };
+        const auto asked = [&](const char* what) {
+            if (::ImGui::GetCurrentContext()->OpenPopupStack.Size != 1) std::printf("FAIL the question didn't open: %s\n", what), ++failures;
+            else ::ImGui::ClosePopupToLevel(0, false);
+        };
+        menu.hint_until_ = SDL_GetTicks() + 60000;
+        page("the hint", {}, false, true);
+        menu.hint_until_ = 0;
+        menu.notices_.push_back({"Xbox Wireless Controller is connected, but this account may not read it: the steam-devices package has the rules that allow it", SDL_GetTicks() + 60000});
+        page("a notice", {}, false, true);
+        page("another window in front", {}, true);
+        page("frame times", {}, false, false, true);
+        menu.open_ = true;
+        menu.paused_why_ = "The graphics card's driver stopped and was started again. The game goes on where it was.";
+        ControlSettings& c = input.settings;
+        page("Controls", tab(0));
+        page("Controls, back to the defaults", press_on(0, "Back to the defaults"));
+        asked("the controls");
+        const Binding axis{Binding::Kind::axis, "g", "Thrustmaster T818 Direct Drive", 0, 0};
+        c.steering = Steering::wheel, c.wheel_axis = c.pedal_axis = axis;
+        c.buttons[0] = {Binding::Kind::key, "", "", SDL_SCANCODE_LSHIFT, 0};
+        c.buttons[1] = c.buttons[5] = {Binding::Kind::hat, "g", axis.name, 0, SDL_HAT_RIGHT};
+        page("Controls, a wheel", {});
+        c.moza_angle = menu.measuring_ = true;
+        page("Controls, a MOZA wheel measured", {});
+        menu.measuring_ = c.moza_angle = false, c.steering = Steering::mouse, menu.listening_button_ = 2;
+        page("Controls, a mouse", {});
+        page("Display", tab(1));
+        page("Display, back to the defaults", press_on(1, "Picture back to the defaults"));
+        asked("the picture");
+        input.settings.display.gpu = "AMD Radeon RX 9070 XT", input.settings.display.match_display = true;
+        input.settings.display.effect = gfx::Effect::crt;
+        page("Display, a cabinet's screen", {});
+        page("Game", tab(2));
+        menu.pending_restore_ = "a", menu.restore_note_ = "Nothing will be put back: the present high scores stay.";
+        input.settings.sound.device = "Speakers (Realtek High Definition Audio)", input.settings.pause_unfocused = false;
+        page("Game, all its lists", [&] {
+            for (const char* list : {"DIP switches (the operator's coin and game settings)", "Earlier high scores"}) press_on(2, list)();
+        });
+        page("Quit?", press("Quit the game"));
+        asked("quit");
+        ::ImGui::DestroyContext();
+    }
+};
+
+}  // namespace qilin::app
+
+int main() {
+    SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");  // (no sound device is asked for)
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
+    using qilin::app::Screen;
+#if defined(QILIN_MENU_HANDHELD)
+    // A 2400x1080 phone with its cutout at the left, a 4:3 tablet with its bar at the top, a small tablet.
+    constexpr Screen kScreens[] = {{"phone", 2280, 1080, 2.75f}, {"tablet", 2048, 1488, 2.0f}, {"small tablet", 1280, 800, 1.33f}};
+#else
+    // The game's own upright window, a handheld computer, a large monitor at 150%.
+    constexpr Screen kScreens[] = {{"768x1024", 768, 1024, 1.0f}, {"1280x800", 1280, 800, 1.0f}, {"4K", 3840, 2160, 1.5f}};
+#endif
+    qilin::app::MenuLayoutTest test;
+    for (const Screen& screen : kScreens)
+        for (unsigned language = 1; language <= qilin::text::kLanguages.size(); ++language) test.run(screen, language);
+    std::printf("%s: %d pages drawn\n", test.failures ? "FAILED" : "ok", test.drawn);
+    return test.failures ? 1 : 0;
+}
