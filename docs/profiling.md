@@ -24,6 +24,10 @@ The report is opt-in. Disabled timing scopes do not read the clock. Reports repl
 
 These are CPU/wall-clock measurements, not GPU timestamp queries or physical input-to-photon latency. Overlapping stages must not be summed as a frame cost. Pause/menu redraws are excluded from presentation-stage sampling; entering/resuming a pause resets frame-interval measurement. Headless reports have no window, presentation or physical controller measurements. PNG/hash/WAV/recording work can change throughput; compare runs with the same options and warm up the machine first.
 
+## Where a start's time goes: `QILIN_START_STEPS`
+
+`QILIN_START_STEPS=1` has the log say each step of the start as it is reached (the window system, the settings and the ROMs, the window, the graphics card, the board and its saved scores, the first picture handed over; `start_steps.hpp`), with the milliseconds since the program began and since the step before (on Windows its loading by the system included). Unset, a step costs one test. The first start after the computer's is the slow one: the files aren't in the system's memory yet.
+
 ## Development measurement, 20 November 2026
 
 Sequential Release runs of 6,000 seeded frames, without frame hashing or input recording:

@@ -61,6 +61,7 @@
 #include "host_quit.hpp"
 #include "menu.hpp"
 #include "picture_rate.hpp"
+#include "start_began.hpp"
 #include "persistence.hpp"
 #include "screen_rest.hpp"
 #include "sleep_watch.hpp"
@@ -430,6 +431,7 @@ static int run(int argc, char** argv) {
 #else
 int main(int argc, char** argv) {
 #endif
+    qilin::start_began();
     const CommandLine command_line(argc, argv);
     argc = command_line.count(); argv = command_line.values();
 #if !defined(_WIN32) && !defined(QILIN_IOS)
@@ -542,6 +544,7 @@ int main(int argc, char** argv) {
         if (!saved.save(settings_path)) app::log("apb: couldn't write the settings to %s", settings_path.c_str());
     }
 
+    qilin::start_step("the window system, the settings and the game's ROMs");
     mark_start(qilin::native_path(data_folder()));   // (before anything of Vulkan is loaded)
     gfx::load_driver_ahead();
     // The window: the cabinet's monitor turned upright, scaled by a whole
@@ -643,7 +646,9 @@ int main(int argc, char** argv) {
     config.window_height = static_cast<std::uint32_t>(ph);
     std::string error;
     app::watch_session_end();   // signing out of Windows: ended as at the window's close
+    qilin::start_step("the window");
     auto renderer = gfx::make_renewable(gfx::Renderer::create(config, &error));
+    qilin::start_step("the graphics card");
     if (!renderer) fail(error, true);
 
     auto profiler = options.profile.empty() ? nullptr : std::make_unique<profile::Profiler>();
@@ -695,6 +700,10 @@ int main(int argc, char** argv) {
 
     // Sound: the board's chips, queued to the chosen playback device (or the default). No
     // device is not an error; the game runs silent, with a note.
+    qilin::start_step("the board and its saved scores");
+    auto first_shown = [seen = false](bool shown) mutable {
+        if (shown && !std::exchange(seen, true)) qilin::start_step("the first picture handed over");
+    };
     std::unique_ptr<app::AudioOutput> sound;
     std::unique_ptr<sys2::AudioWorker> audio;
     if (!options.mute) {
@@ -1079,6 +1088,7 @@ int main(int argc, char** argv) {
             {
                 profile::Scope measured(profiler.get(), profile::Stage::present);
                 if (renderer->present()) presented_at = SDL_GetTicksNS();
+                first_shown(presented_at != 0);
                 for (int i = 1; i < repeats; ++i)
                     if (renderer->present_again() && !presented_at) presented_at = SDL_GetTicksNS();
             }
@@ -1134,6 +1144,7 @@ int main(int argc, char** argv) {
             profile::Scope measured(profiler.get(), profile::Stage::present);
             shown = renderer->present();
         }
+        first_shown(shown);
         if (shown) start_over(), menu.frame_shown(SDL_GetTicksNS());
         if (renderer->lost()) graphics_anew(frame);
     };
