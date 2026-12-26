@@ -11,6 +11,10 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 ## [Unreleased]
 
+### Added
+
+- Android: the app speaks German, French, Spanish and Italian as well as English: your phone's language, or the one chosen for the app in Android's settings.
+
 - Phones and tablets: play without a controller. Touch the screen and the cabinet's wheel, gas, siren, gun and coin are drawn on it: turn the wheel with one thumb, press the gas with the other. Their size, how solid they are, a left-handed layout and turning them off are in the settings menu, which a finger now scrolls and presses.
 - The settings menu, its notices and its questions speak German, French, Spanish and Italian as well as English: your system's language, or the one you choose under "The menu's language" on the Game page. If a wording reads wrong in your language, tell us and it is corrected.
 - Long texts and buttons in the settings menu stay inside the window, on small screens too.

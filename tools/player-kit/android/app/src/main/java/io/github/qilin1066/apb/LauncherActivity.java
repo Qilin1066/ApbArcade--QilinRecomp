@@ -76,61 +76,61 @@ public final class LauncherActivity extends Activity {
         int pad = Math.round(20 * getResources().getDisplayMetrics().density);
         view.setPadding(pad, pad, pad, pad);
         TextView name = new TextView(this);
-        name.setText(title()); name.setTextSize(28);
+        name.setText(Say.it(this, title())); name.setTextSize(28);
         name.setTypeface(null, android.graphics.Typeface.BOLD); view.addView(name);
         TextView notice = new TextView(this);
-        notice.setText("Experimental Android build\nAndroid 13+ · ARM64 · Vulkan 1.3");
+        notice.setText(Say.it(this, "Experimental Android build\nAndroid 13+ · ARM64 · Vulkan 1.3"));
         notice.setTextSize(14); notice.setPadding(0, 8, 0, pad); view.addView(notice);
         status = new TextView(this); status.setTextSize(18);
         status.setTypeface(null, android.graphics.Typeface.BOLD); view.addView(status);
         TextView instruction = new TextView(this);
-        instruction.setText("Select the folder containing all 36 extracted files from your APB ROM set. "
-            + "APB Arcade copies that folder and builds the game on this device.");
+        instruction.setText(Say.it(this, "Select the folder containing all 36 extracted files from your APB ROM set. "
+            + "APB Arcade copies that folder and builds the game on this device."));
         instruction.setPadding(0, 8, 0, 12); view.addView(instruction);
         choose = new Button(this); choose.setAllCaps(false); view.addView(choose);
         choose.setOnClickListener(v -> pick(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), IMPORT));
-        play = new Button(this); play.setText("Play"); play.setAllCaps(false); view.addView(play);
+        play = new Button(this); play.setText(Say.it(this, "Play")); play.setAllCaps(false); view.addView(play);
         play.setOnClickListener(v -> {
             if (DeviceBuild.ready(this)) startGame(80);
             else buildGame();
         });
-        stop = new Button(this); stop.setText("Stop"); stop.setAllCaps(false); view.addView(stop);
+        stop = new Button(this); stop.setText(Say.it(this, "Stop")); stop.setAllCaps(false); view.addView(stop);
         stop.setOnClickListener(v -> {
             if (work == null) return;
             stopping = true;
             stop.setEnabled(false);
-            status.setText("Stopping…");
+            status.setText(Say.it(this, "Stopping…"));
             work.interrupt();
         });
         Button help = new Button(this);
-        help.setText("Setup help");
+        help.setText(Say.it(this, "Setup help"));
         view.addView(help);
         help.setOnClickListener(v -> message("APB Arcade",
             "Import your own extracted APB ROM set. Play it by touch or with a game controller."));
-        log = new Button(this); log.setText("Save troubleshooting log"); log.setAllCaps(false); view.addView(log);
+        log = new Button(this); log.setText(Say.it(this, "Save troubleshooting log")); log.setAllCaps(false); view.addView(log);
         log.setOnClickListener(v -> {
             if (!logFile().isFile()) { message("No log yet", "Start the game first."); return; }
             pick(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain")
                 .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE, logFile().getName()), EXPORT_LOG);
         });
-        backUp = new Button(this); backUp.setText("Back up saves"); backUp.setAllCaps(false); view.addView(backUp);
+        backUp = new Button(this); backUp.setText(Say.it(this, "Back up saves")); backUp.setAllCaps(false); view.addView(backUp);
         backUp.setOnClickListener(v -> {
             if (SaveBackup.saved(getFilesDir()) == null) { message("No saves yet", "No high scores have been saved on this device."); return; }
             pick(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/zip")
                 .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE, "APB saves.zip"), BACK_UP);
         });
-        restore = new Button(this); restore.setText("Restore saves"); restore.setAllCaps(false); view.addView(restore);
-        restore.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("Restore saves")
-            .setMessage("Choose a zip made with \"Back up saves\". Its high scores take the place of the ones on this device, which are kept beside them.")
-            .setPositiveButton("Choose", (d, w) -> pick(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
+        restore = new Button(this); restore.setText(Say.it(this, "Restore saves")); restore.setAllCaps(false); view.addView(restore);
+        restore.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle(Say.it(this, "Restore saves"))
+            .setMessage(Say.it(this, "Choose a zip made with \"Back up saves\". Its high scores take the place of the ones on this device, which are kept beside them."))
+            .setPositiveButton(Say.it(this, "Choose"), (d, w) -> pick(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
                 .addCategory(Intent.CATEGORY_OPENABLE), RESTORE))
-            .setNegativeButton("Cancel", null).show());
-        remove = new Button(this); remove.setText("Remove the game from this device…"); remove.setAllCaps(false); view.addView(remove);
-        remove.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("Remove the game?")
-            .setMessage("The ROM set's copy and the build are taken off this device. The saves are kept: "
-                + "choose the ROM folder again to play on where you were.")
-            .setPositiveButton("Remove", (d, w) -> removeGame())
-            .setNegativeButton("Cancel", null).show());
+            .setNegativeButton(Say.it(this, "Cancel"), null).show());
+        remove = new Button(this); remove.setText(Say.it(this, "Remove the game from this device…")); remove.setAllCaps(false); view.addView(remove);
+        remove.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle(Say.it(this, "Remove the game?"))
+            .setMessage(Say.it(this, "The ROM set's copy and the build are taken off this device. The saves are kept: "
+                + "choose the ROM folder again to play on where you were."))
+            .setPositiveButton(Say.it(this, "Remove"), (d, w) -> removeGame())
+            .setNegativeButton(Say.it(this, "Cancel"), null).show());
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
         scroll.addView(view); setContentView(scroll);
         // Android 15 draws apps under the status bar, the navigation bar and a camera's cut-out.
@@ -213,13 +213,13 @@ public final class LauncherActivity extends Activity {
             }
         }, thread);
         update();
-        status.setText(what);
+        status.setText(Say.it(this, what));
         work.start();
     }
     private void say(String what) {
         runOnUiThread(() -> {
             if (work == null || stopping) return;
-            status.setText(what);
+            status.setText(Say.it(this, what));
             WorkService.say(what);
         });
     }
@@ -240,7 +240,7 @@ public final class LauncherActivity extends Activity {
         new Thread(() -> {
             String result;
             try {
-                DeviceBuild.selfTest(this, value -> runOnUiThread(() -> status.setText(value)));
+                DeviceBuild.selfTest(this, value -> runOnUiThread(() -> status.setText(Say.it(this, value))));
                 result = "SELFTEST OK\n";
             } catch (Exception e) {
                 result = "SELFTEST FAILED: " + e + "\n";
@@ -250,7 +250,7 @@ public final class LauncherActivity extends Activity {
                     java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
             } catch (IOException ignored) {}
             String shown = result.trim();
-            runOnUiThread(() -> { building = false; update(); status.setText(shown); });
+            runOnUiThread(() -> { building = false; update(); status.setText(Say.it(this, shown)); });
         }, "self-test").start();
     }
     // The newer of the build's log and the game's: the build's is there after every build, and
@@ -282,10 +282,10 @@ public final class LauncherActivity extends Activity {
         remove.setVisibility(imported ? android.view.View.VISIBLE : android.view.View.GONE);
         boolean ready = imported && DeviceBuild.ready(this), away = !imported && storageAway();
         if (away) choose.setEnabled(false);
-        status.setText(!supported ? VulkanSupport.status(vulkan)
-            : ready ? "Ready to play" : imported ? "Ready to build on this device" : away ? STORAGE_AWAY : "Choose your ROM folder to get started");
-        choose.setText(imported ? "Change game folder" : "Choose game folder");
-        play.setText(ready ? "Play" : "Build game");
+        status.setText(Say.it(this, !supported ? VulkanSupport.status(vulkan)
+            : ready ? "Ready to play" : imported ? "Ready to build on this device" : away ? STORAGE_AWAY : "Choose your ROM folder to get started"));
+        choose.setText(Say.it(this, imported ? "Change game folder" : "Choose game folder"));
+        play.setText(Say.it(this, ready ? "Play" : "Build game"));
         play.setEnabled(supported && imported);
     }
     private void removeGame() {
@@ -293,7 +293,7 @@ public final class LauncherActivity extends Activity {
         if (gameRunning()) { message("The game is still open", "Quit it first, then remove it."); return; }
         copying = true;
         update();
-        status.setText("Removing the game…");
+        status.setText(Say.it(this, "Removing the game…"));
         new Thread(() -> {
             Exception failed = null;
             try {
@@ -336,7 +336,7 @@ public final class LauncherActivity extends Activity {
         if (copying || building) return;
         play.setEnabled(false);
         if (looks > 0 && gameRunning()) {
-            status.setText("The last game is still ending…");
+            status.setText(Say.it(this, "The last game is still ending…"));
             waiting = () -> startGame(looks - 1);
             play.postDelayed(waiting, 100);
             return;
@@ -358,7 +358,7 @@ public final class LauncherActivity extends Activity {
             else unseen = new String[] { title, text };
             return;
         }
-        new AlertDialog.Builder(this).setTitle(title).setMessage(text).setPositiveButton("OK", null).show();
+        new AlertDialog.Builder(this).setTitle(Say.it(this, title)).setMessage(Say.it(this, text)).setPositiveButton("OK", null).show();
     }
     private long copyTree(Uri tree, String id, File into, long copied) throws IOException {
         // An APB ROM set is under 2 MB; every revision side by side, well under 64.
@@ -391,8 +391,8 @@ public final class LauncherActivity extends Activity {
             return;
         }
         update();
-        status.setText(request == EXPORT_LOG ? "Exporting log…"
-            : request == BACK_UP ? "Backing up your saves…" : "Restoring your saves…");
+        status.setText(Say.it(this, request == EXPORT_LOG ? "Exporting log…"
+            : request == BACK_UP ? "Backing up your saves…" : "Restoring your saves…"));
         new Thread(() -> {
             try {
                 if (request == EXPORT_LOG) {
