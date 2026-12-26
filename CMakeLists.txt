@@ -476,11 +476,11 @@ if(SDL3_FOUND)
     qilin_launcher_program(IMGUI_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui
                            LIBRARIES qilin_imgui qilin_volk SDL3::SDL3 Threads::Threads)
     # The controls (any wheel, pedals, gamepads, mice) and the settings menu.
-    add_library(qilin_app STATIC recomp/runtime/app/audio_output.cpp recomp/runtime/app/capture.cpp recomp/runtime/app/crash.cpp recomp/runtime/app/host_quit.cpp recomp/runtime/app/input.cpp recomp/runtime/app/sleep_watch.cpp recomp/runtime/app/menu.cpp recomp/runtime/app/moza.cpp)
+    add_library(qilin_app STATIC host/src/thread_priority.cpp host/src/thread_priority_desktop.cpp recomp/runtime/app/audio_output.cpp recomp/runtime/app/capture.cpp recomp/runtime/app/crash.cpp recomp/runtime/app/host_quit.cpp recomp/runtime/app/input.cpp recomp/runtime/app/sleep_watch.cpp recomp/runtime/app/menu.cpp recomp/runtime/app/moza.cpp)
     if(QILIN_IOS)
         target_sources(qilin_app PRIVATE recomp/runtime/app/ios.cpp)   # iPadOS: start-up, the window, the self test
     endif()
-    target_include_directories(qilin_app PUBLIC recomp/runtime/app)
+    target_include_directories(qilin_app PUBLIC recomp/runtime/app host/include)
     target_compile_definitions(qilin_app PRIVATE QILIN_APP_VERSION="${PROJECT_VERSION}")
     target_link_libraries(qilin_app PUBLIC qilin_board qilin_gfx qilin_imgui qilin_persistence qilin_input_movie qilin_profile SDL3::SDL3 PRIVATE qilin_warnings ${CMAKE_DL_LIBS})
     # Compile and link the entire player on every platform without ROMs.
@@ -825,3 +825,11 @@ target_include_directories(qilin_tool_files_test PRIVATE tools/common)
 target_link_libraries(qilin_tool_files_test PRIVATE qilin_runtime qilin_persistence qilin_warnings)
 qilin_tool(qilin_tool_files_test)
 add_test(NAME qilin_tool_files_test COMMAND qilin_tool_files_test "${CMAKE_CURRENT_BINARY_DIR}/tool-files-check-$<CONFIG>")
+
+# The threads a picture waits for, ahead of the rest (host/include/qilin/host/thread_priority.hpp).
+add_executable(qilin_thread_priority_test host/tests/thread_priority_test.cpp host/src/thread_priority.cpp)
+target_include_directories(qilin_thread_priority_test PRIVATE host/include)
+target_link_libraries(qilin_thread_priority_test PRIVATE qilin_warnings Threads::Threads ${CMAKE_DL_LIBS})
+add_test(NAME qilin_thread_priority_test COMMAND qilin_thread_priority_test)
+add_test(NAME qilin_thread_priority_off_test COMMAND qilin_thread_priority_test off)
+set_tests_properties(qilin_thread_priority_off_test PROPERTIES ENVIRONMENT "QILIN_PRIORITY=normal")

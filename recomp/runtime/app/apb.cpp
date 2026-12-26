@@ -73,11 +73,15 @@
 #include "audio_output.hpp"
 #include "system2_machine.hpp"
 #include "system2_video.hpp"
+#include "qilin/host/thread_priority.hpp"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
 #if defined(__ANDROID__)
 #include <SDL3/SDL_main.h>
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 #endif
 
 #if defined(QILIN_IOS)
@@ -274,13 +278,16 @@ void add_controller_layouts(const std::string& folder) {
 // don't keep the game's threads waiting for their turn: a frame's work is
 // under a millisecond, but at normal priority the game's thread, woken from
 // its pacing sleep, or the audio worker can wait behind them for tens of
-// milliseconds. From GBTGhoulies--QilinRecomp. Nothing elsewhere.
+// milliseconds. From GBTGhoulies--QilinRecomp. Elsewhere the calling thread
+// alone, which runs the game (thread_priority.hpp).
 void run_above_background() {
 #if defined(_WIN32)
-    const char* e = SDL_getenv("QILIN_PRIORITY");
-    if (e && std::string_view(e) == "normal") return;
+    if (!host::priorities_raised()) return;
     if (!SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS))
         app::log("apb: the process's priority stays normal (error %lu)", static_cast<unsigned long>(GetLastError()));
+#else
+    host::raise_through_desktop();  // (Linux: where the player has no right to one)
+    host::raise_this_thread(host::ThreadRole::game);
 #endif
 }
 
@@ -725,7 +732,11 @@ int main(int argc, char** argv) {
             // The mixer above the game's own threads: it runs the sound chips a frame at a time, and the device
             // plays what it has made. At the game's priority it waited its turn with the game thread and the
             // drivers' threads, and a late batch ran the device's queue dry (a click, then a refill).
+#if defined(__ANDROID__)   // (SDL leaves the priority alone here)
+            thread_local const bool raised = host::priorities_raised() && setpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)), -16) == 0;
+#else
             thread_local const bool raised = SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_HIGH);
+#endif
             (void)raised;
             return sound->push(pcm);
         }, profiler.get());
@@ -1083,6 +1094,7 @@ int main(int argc, char** argv) {
         if (quit) throw game::Stop{game::Stop::frames, "closed"};
         { profile::Scope measured(profiler.get(), profile::Stage::upload); renderer->write_back_buffer(pixels.data()); }
         { profile::Scope measured(profiler.get(), profile::Stage::ui); menu.frame(); }
+        host::report_game_work(static_cast<std::int64_t>(frame_ns));   // (Android: what this frame took of its time)
         // Pace to the board's clock: frame n is due n frame-times after the
         // start. Falling more than a few frames behind restarts the count,
         // rather than racing to catch up.
