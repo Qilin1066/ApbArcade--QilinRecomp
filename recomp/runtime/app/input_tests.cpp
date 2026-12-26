@@ -1283,11 +1283,11 @@ int main(int argc, char** argv) {
     {
         using qilin::app::PauseRest;
         constexpr uint64_t kSecond = 1'000'000'000;
-        PauseRest rest;
-        CHECK(!rest.may(500 * kSecond, 0, false));
-        CHECK(!rest.may(600 * kSecond, 0, true) && !rest.may(659 * kSecond, 0, true) && rest.may(660 * kSecond, 0, true));
-        CHECK(!rest.may(661 * kSecond, 661 * kSecond, true) && !rest.may(720 * kSecond, 661 * kSecond, true) && rest.may(721 * kSecond, 661 * kSecond, true));
-        CHECK(!rest.may(722 * kSecond, 661 * kSecond, false) && !rest.may(723 * kSecond, 661 * kSecond, true));
+        PauseRest pause;
+        CHECK(!pause.may(500 * kSecond, 0, false));
+        CHECK(!pause.may(600 * kSecond, 0, true) && !pause.may(659 * kSecond, 0, true) && pause.may(660 * kSecond, 0, true));
+        CHECK(!pause.may(661 * kSecond, 661 * kSecond, true) && !pause.may(720 * kSecond, 661 * kSecond, true) && pause.may(721 * kSecond, 661 * kSecond, true));
+        CHECK(!pause.may(722 * kSecond, 661 * kSecond, false) && !pause.may(723 * kSecond, 661 * kSecond, true));
     }
     SDL_Quit();
     if (failures) {
