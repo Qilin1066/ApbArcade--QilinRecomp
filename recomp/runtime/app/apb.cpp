@@ -598,6 +598,13 @@ int main(int argc, char** argv) {
     }
     if (placed) SDL_SetWindowPosition(window, saved.display.window_place->first, saved.display.window_place->second);
     else SDL_SetWindowPosition(window, static_cast<int>(SDL_WINDOWPOS_CENTERED_DISPLAY(display)), static_cast<int>(SDL_WINDOWPOS_CENTERED_DISPLAY(display)));
+#if defined(__linux__) && !defined(__ANDROID__)
+    // Steam's game mode (gamescope) shows every window over the whole screen: a smaller one was drawn
+    // small and enlarged, blurred.
+    const char* const desktop = SDL_getenv("XDG_CURRENT_DESKTOP");
+    const char* const gamescope = SDL_getenv("GAMESCOPE_WAYLAND_DISPLAY");
+    if ((desktop && std::string_view(desktop) == "gamescope") || (gamescope && *gamescope)) saved.display.fullscreen = true;
+#endif
     if (saved.display.fullscreen && !SDL_SetWindowFullscreen(window, true)) {
         app::log("apb: full screen: %s", SDL_GetError());
         saved.display.fullscreen = false;   // (as the window is: the menu's box and the next start say so)
