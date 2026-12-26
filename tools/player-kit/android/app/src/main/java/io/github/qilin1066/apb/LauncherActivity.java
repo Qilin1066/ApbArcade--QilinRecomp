@@ -36,7 +36,7 @@ public final class LauncherActivity extends Activity {
             return text + " Choose the folder holding the 36 files of your APB ROM set, not a folder of many games.";
         return text;
     }
-    private Button play, choose, log, backUp, restore, stop;
+    private Button play, choose, log, backUp, restore, remove, stop;
     private boolean copying, building;
     private Thread work;                  // the copy or build going on, for Stop
     private volatile boolean stopping;
@@ -124,6 +124,12 @@ public final class LauncherActivity extends Activity {
             .setMessage("Choose a zip made with \"Back up saves\". Its high scores take the place of the ones on this device, which are kept beside them.")
             .setPositiveButton("Choose", (d, w) -> pick(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
                 .addCategory(Intent.CATEGORY_OPENABLE), RESTORE))
+            .setNegativeButton("Cancel", null).show());
+        remove = new Button(this); remove.setText("Remove the game from this device…"); remove.setAllCaps(false); view.addView(remove);
+        remove.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("Remove the game?")
+            .setMessage("The ROM set's copy and the build are taken off this device. The saves are kept: "
+                + "choose the ROM folder again to play on where you were.")
+            .setPositiveButton("Remove", (d, w) -> removeGame())
             .setNegativeButton("Cancel", null).show());
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
         scroll.addView(view); setContentView(scroll);
@@ -268,11 +274,12 @@ public final class LauncherActivity extends Activity {
         choose.setEnabled(!copying && !building);
         stop.setVisibility(work != null ? android.view.View.VISIBLE : android.view.View.GONE);
         stop.setEnabled(!stopping);
-        for (Button button : new Button[] { log, backUp, restore }) button.setEnabled(!copying && !building);
+        for (Button button : new Button[] { log, backUp, restore, remove }) button.setEnabled(!copying && !building);
         if (copying || building) { play.setEnabled(false); return; }  // (its progress stays shown)
         int vulkan = vulkanVersion();
         boolean supported = VulkanSupport.enough(vulkan);
         boolean imported = complete(gameFolder(this));
+        remove.setVisibility(imported ? android.view.View.VISIBLE : android.view.View.GONE);
         boolean ready = imported && DeviceBuild.ready(this), away = !imported && storageAway();
         if (away) choose.setEnabled(false);
         status.setText(!supported ? VulkanSupport.status(vulkan)
@@ -280,6 +287,28 @@ public final class LauncherActivity extends Activity {
         choose.setText(imported ? "Change game folder" : "Choose game folder");
         play.setText(ready ? "Play" : "Build game");
         play.setEnabled(supported && imported);
+    }
+    private void removeGame() {
+        if (building || copying) return;
+        if (gameRunning()) { message("The game is still open", "Quit it first, then remove it."); return; }
+        copying = true;
+        update();
+        status.setText("Removing the game…");
+        new Thread(() -> {
+            Exception failed = null;
+            try {
+                DeviceBuild.removeGame(this, importDestination(this));
+            } catch (Exception e) {
+                failed = e;
+            }
+            Exception result = failed;
+            runOnUiThread(() -> {
+                copying = false;
+                update();
+                if (current != null && current != this) current.update();
+                if (result != null) message("Could not remove the game", explain(result));
+            });
+        }, "game-remove").start();
     }
     private void buildGame() {
         if (building || copying) return;

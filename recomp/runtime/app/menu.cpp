@@ -33,7 +33,16 @@ namespace qilin::app {
 
 namespace {
 
+#if defined(__ANDROID__)
+constexpr const char* hint_text = "Back (controller: Back + Start): settings";
+constexpr const char* keys_text = "Back (controller: Back + Start): this menu. Controller LB / RB: its pages.";
+#elif defined(QILIN_IOS)
+constexpr const char* hint_text = "Controller: Back + Start (keyboard: F1 or Esc): settings";
+constexpr const char* keys_text = "Controller: Back + Start (keyboard: F1 or Esc): this menu. LB / RB: its pages.";
+#else
 constexpr const char* hint_text = "F1 or Esc (controller: Back + Start): settings";
+constexpr const char* keys_text = "F1 or Esc (controller: Back + Start): this menu. Page Up / Page Down (controller: LB / RB): its pages. F2: the self-test switch. F3: frame times. F9: capture frames for a report. F11 or Alt+Enter: full screen.";
+#endif
 constexpr std::uint64_t banner_ms = 6000;   // how long a capture's file name shows
 constexpr unsigned capture_frames = 4;      // F9: this many pictures in a row
 
@@ -170,6 +179,10 @@ Menu::Menu(SDL_Window* window, gfx::Renderer& renderer, Input& input, std::strin
 
     if (!start_drawing(o)) return;
     ok_ = true;
+#if defined(__ANDROID__)
+    // The phone's Back opens and closes the menu, as Escape does, and doesn't also leave the game.
+    SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
+#endif
     // At the first start (no settings yet), and while there is something to look at there: it lay
     // over the picture for eight seconds at every start.
     if (input_.settings.first_start || input_.settings.keep_file || input_.devices().empty()) hint_until_ = SDL_GetTicks() + 8000;
@@ -844,7 +857,7 @@ void Menu::controls_tab() {
         input_.configure();
     }
     ImGui::TextDisabled("Escape, F1, F2, F3, F9 and F11 are kept for the program.");
-    ImGui::TextDisabled("F1 or Esc (controller: Back + Start): this menu. Page Up / Page Down (controller: LB / RB): its pages. F2: the self-test switch. F3: frame times. F9: capture frames for a report. F11 or Alt+Enter: full screen.");
+    ImGui::TextDisabled("%s", keys_text);
 }
 
 void Menu::steering_section() {

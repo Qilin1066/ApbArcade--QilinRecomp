@@ -89,6 +89,8 @@ write_game_txt() {
         printf 'step.1={qilin} lift {input} --out {gen}\n'
         printf 'step.2={qilin} lift {input} --cpu sound --out {gen}/sound\n'
         printf 'compile_memory_mb=1200\nbuild_space_mb=1024\ncache_mb=1024\nrun_args={input}\n'
+        # "Save crash report" once the game stopped with an error, with its newest F9 capture (its data folder's).
+        printf 'crash_report=1\ncrash_captures=captures\n'
         printf 'old_files=%s\n' "$(old_files)"
         printf 'compiler=%s\n' "$3"
         if [ -n "${4:-}" ]; then printf 'compiler_args=%s\n' "$4"; fi
