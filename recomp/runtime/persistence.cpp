@@ -645,8 +645,7 @@ std::vector<std::string> copy_names(const std::string& eeprom_path) {
     std::vector<std::string> names;
     std::error_code ec;
     for (std::filesystem::directory_iterator it(native_path(history_folder(eeprom_path)), ec), end; !ec && it != end; it.increment(ec)) {
-        const auto name = it->path().filename().u8string();
-        std::string text(name.begin(), name.end());
+        std::string text = utf8_path(it->path().filename());
         std::error_code inspect;
         if (copy_time(text) && it->is_regular_file(inspect) && it->file_size(inspect) == std::tuple_size_v<Eeprom::Bytes> && !inspect)
             names.push_back(std::move(text));

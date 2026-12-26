@@ -47,6 +47,10 @@ int main(int argc, char** argv) {
     if (!readonly) return 1;
     (void)std::fputs("cannot write", readonly);
     if (qilin::tools::finish_tool_file(readonly,"read-only output")) return 1;
+#ifdef _WIN32
+    // Half a UTF-16 pair in a name (Windows allows it): shown with U+FFFD, not an exception.
+    if (qilin::utf8_path(fs::path(L"odd\xD83D.zip")) != "odd\xEF\xBF\xBD.zip" || qilin::utf8_path(fs::path(L"\xD83D\xDE00")) != "\xF0\x9F\x98\x80") return 1;
+#endif
 #ifndef _WIN32
     if (fs::exists("/dev/full") && qilin::tools::write_wav("/dev/full", {},32000)) return 1;
 #endif

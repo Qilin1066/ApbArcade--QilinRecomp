@@ -27,6 +27,9 @@
 namespace qilin::profile { class Profiler; }
 namespace qilin::app {
 
+// A text file of the player's as UTF-8: Notepad's "Unicode" (UTF-16, either order) converted, a UTF-8 mark dropped.
+[[nodiscard]] std::string text_as_utf8(std::string text);
+
 // Where a control comes from.
 struct Binding {
     enum class Kind { none, key, button, axis, hat };

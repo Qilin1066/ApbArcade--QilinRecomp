@@ -482,6 +482,8 @@ int main(int argc, char** argv) {
         CHECK(old_mac.load(wide_path) && old_mac.sound.volume == 42 && !old_mac.display.vsync && old_mac.display.fullscreen);
         std::filesystem::remove(wide_path);
     }
+    // Another file of the player's (gamecontrollerdb.txt), by its mark.
+    CHECK(app::text_as_utf8(std::string("\xFF\xFE" "a\0\xE9\0", 6)) == "a\xC3\xA9" && app::text_as_utf8("\xEF\xBB\xBF" "a") == "a" && app::text_as_utf8("a") == "a");
     // A settings file that is there but can't be read (here a folder in its place; for a player,
     // a file held by a sync client or a cloud copy not downloaded): the defaults are used, and the
     // file is never replaced with them. One that isn't there at all is written as usual.

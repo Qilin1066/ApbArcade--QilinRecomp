@@ -172,6 +172,11 @@ bool bindable_key(int key) {
 
 }  // namespace
 
+std::string text_as_utf8(std::string text) {
+    if (text.starts_with("\xef\xbb\xbf")) return text.erase(0, 3);
+    return from_utf16(text);
+}
+
 // ---- Bindings ---------------------------------------------------------------
 
 std::string Binding::text() const {
@@ -333,8 +338,7 @@ bool Settings::load(const std::string& path) {
     // An editor's byte-order mark; a file saved as UTF-16 (Notepad's
     // "Unicode"), read as the UTF-8 it stands for; old Mac line ends (CR
     // alone) as lines, where they were one line with only its first setting.
-    if (text.starts_with("\xef\xbb\xbf")) text.erase(0, 3);
-    else text = from_utf16(text);
+    text = text_as_utf8(std::move(text));
     for (std::size_t at = 0; (at = text.find('\r', at)) != std::string::npos; ++at)
         if (at + 1 >= text.size() || text[at + 1] != '\n') text[at] = '\n';
     std::istringstream lines(text);

@@ -27,6 +27,8 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 - Android: when the game is opened from the recent apps after it was removed, or after an update that needs a new build, the app's own screen comes up and says what to do. An error in Android's own words came up instead.
 - Android: when the device doesn't give the app its shared storage, the app says that your game is on it. It asked for the game again, as if you had never added it.
 - Android: when an SD card or a USB drive is taken out during a copy, the app says in plain words what to do.
+- Windows: a file whose name holds half a character (Windows allows it, other programs rarely make one) no longer ends the program when it lies among the ROM sets.
+- A `gamecontrollerdb.txt` saved in Windows' Notepad as "Unicode" is read. No layout was found in it, and one saved as "UTF-8 with BOM" lost its first.
 
 ## [0.28.1] - 2026-12-25
 

@@ -245,7 +245,13 @@ void add_controller_layouts(const std::string& folder) {
     for (const std::string& place : places) {
         const std::string file = place + "gamecontrollerdb.txt";
         if (place.empty() || !SDL_GetPathInfo(file.c_str(), nullptr)) continue;
-        const int count = SDL_AddGamepadMappingsFromFile(file.c_str());
+        // Read here, as the settings are: saved by Notepad as "Unicode" (UTF-16) SDL finds no layout in it, and
+        // a UTF-8 mark at its beginning loses the first one.
+        size_t size = 0;
+        void* const bytes = SDL_LoadFile(file.c_str(), &size);
+        const std::string text = bytes ? app::text_as_utf8({static_cast<const char*>(bytes), size}) : std::string();
+        SDL_free(bytes);
+        const int count = !bytes ? -1 : text.empty() ? 0 : SDL_AddGamepadMappingsFromIO(SDL_IOFromConstMem(text.data(), text.size()), true);
         if (count < 0) app::log("apb: %s can't be read (SDL: %s)", file.c_str(), SDL_GetError());
         else app::log("apb: %s: %d controller layouts for this system", file.c_str(), count);
     }
