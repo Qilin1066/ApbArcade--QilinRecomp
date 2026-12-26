@@ -207,6 +207,8 @@ find_package(Python3 COMPONENTS Interpreter QUIET)
 # The shell scripts (the build script, the packaging and checks) parsed by sh and bash: bash once
 # failed to parse a quote inside ${...} that sh took (Simpsons Road Rage's build script).
 if(Python3_Interpreter_FOUND)
+    # The headers a kit gives the player's compiler: every one the lifted code reads, and no other.
+    add_test(NAME qilin_kit_headers_test COMMAND Python3::Interpreter -B ${CMAKE_CURRENT_SOURCE_DIR}/tools/player-kit/check-kit-includes.py)
     add_test(NAME qilin_shell_syntax_test COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tools/check/shell_syntax_test.py)
     set_tests_properties(qilin_shell_syntax_test PROPERTIES SKIP_RETURN_CODE 77)
 endif()
@@ -649,8 +651,8 @@ elseif(QILIN_PLAYER_KIT)
     install(TARGETS qilin RUNTIME DESTINATION kit COMPONENT apb)
     install(FILES "${kit_archive}" DESTINATION kit/lib COMPONENT apb)
     install(FILES "${kit_dir}/build-flags.txt" DESTINATION kit COMPONENT apb)
-    file(GLOB kit_headers recomp/runtime/*.hpp recomp/runtime/game/*.hpp third_party/mame-tms5220/*.h third_party/mame-tms5220/*.hxx)
-    install(FILES ${kit_headers} DESTINATION kit/include COMPONENT apb)
+    include(${CMAKE_SOURCE_DIR}/tools/player-kit/kit-headers.cmake)
+    qilin_install_kit_headers(apb)
 endif()
 
 if(QILIN_GEN_DIR AND QILIN_SOUND_GEN_DIR)
