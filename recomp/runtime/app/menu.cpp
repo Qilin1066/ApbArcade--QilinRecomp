@@ -5,6 +5,7 @@
 #include "device_lost.hpp"
 #include "menu_language.hpp"
 #include "menu_widgets.hpp"
+#include "pad_words.hpp"
 #include "path.hpp"
 #include "persistence.hpp"
 #include <utility>
@@ -821,6 +822,7 @@ void Menu::frame(bool away) {
         if (!input_.focused()) io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad;   // nor while another window has the pad
     }
     if (!menu_size_shown_) apply_scale();   // (its size set in the menu; between frames, once the slider is let go)
+    qilin::text::name_buttons();
     ImGui_ImplVulkan_NewFrame();
     // SDL's ImGui backend shows the cursor again at every NewFrame: not while it is hidden for resting.
     if (idle_cursor_.hidden()) ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
