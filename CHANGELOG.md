@@ -11,29 +11,26 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 ## [Unreleased]
 
-- Windows: the start is a little shorter. The graphics driver is loaded while the window is made, not after it (0.13 s on the computer this was measured on).
-- The launcher's download line and building time are wholly in German, French, Spanish and Italian: the time left and the seconds were in English.
-- "The image is damaged" is said only when the image is. A full drive or a folder that can't be written to is named for what it is.
-- Windows: when the connection breaks off during an update or another download, the launcher goes on from there. It took what had come for the whole file, refused it and began again from the start.
-- An update that was cut off is finished at a later start, once the new version's own files are seen to be whole, and its folder (over 1 GB, beside the game's) goes. The old launcher stayed with the new version, and the folder stayed for good.
-- An update that is cut off (the power, Task Manager) always leaves a "Play ..." file to start. In one short moment there was none.
-- Sound on a headset whose microphone is in use (Bluetooth "hands-free", as during a call) and on other devices with a low sample rate no longer has a harsh hiss and whistling in the treble. Every other device plays exactly what it did.
+- Sound: on a Bluetooth headset whose microphone is in use, and other devices of a low sample rate, music and voices no longer have a harsh hiss or ringing over them. Every other device sounds exactly as before.
+- After later updates the game is built again only when its code has changed. This update builds it once more.
+- The launcher's download line and building time are wholly in German, French, Spanish and Italian. The time left was in English.
+- The launcher calls a disc image damaged only when it is. A full drive or a folder that can't be written to is named for what it is.
+- Windows: a download or update in the launcher that breaks off goes on where it stopped. It began again from the start.
+- The launcher finishes an update that was cut off (a power cut, say) the next time you start it, and its leftover folder of over 1 GB is removed. A "Play ..." file to start is always there.
+- Windows: the game starts a little sooner.
+- Windows: a message about scores another program has in use names every file, and one in a very deep folder is waited for too.
+- Windows: the game starts from a ROM folder very deep inside others (paths of more than 260 characters), and finds the parent set beside a clone's there.
+- Windows: a file with half a character in its name (rare) no longer ends the program when it lies among the ROM sets.
+- Linux: building the game takes less time and much less room.
+- Android: a phone that goes off or restarts just after the game was built or copied no longer leaves half a game that counts as ready. The app sees that it isn't whole and offers to build it.
+- Android: when memory is short and Android ends a part of the build, that part is started again, up to twice, instead of the whole build stopping. After that the app says that memory ran out.
+- Android: a copy or a build that was cut off is told of when you next open the app, with what to do. So is what went wrong with a build while the screen was closed.
+- Android: Play pressed right after leaving the game, or twice, works. The new game could be closed together with the last one.
+- Android: plain messages, with what to do, when the game has to be built first, when an SD card or USB drive is taken out during a copy, and when the phone doesn't give the app its storage. In that case the app asked for the game again; it now says that your game is still there.
+- Android: after later updates of the app only what they changed is compiled again, not all of the game. The compiled files stay on the phone for this.
+- Android: more of the game's files are compiled at once where the phone's memory allows, with two of its cores left free. Many phones compiled only one or two at a time.
 - RecompLauncher's save backups and cloud saves take in the high scores of the other ROM sets too (revisions 1 to 6, German and French).
-- Android: a phone whose battery ends, or that restarts, just after the game was built or copied no longer leaves half a game that counts as ready and ends as it starts. The app sees that it isn't whole and offers to build it.
-- Android: a build goes on by itself when Android ends one of its programs because memory is short: the program is started again up to two more times. After that the app says that memory ran out.
-- Android: when the app was closed or the phone restarted in the middle of a copy or a build, the app says so the next time you open it, and what to do. What went wrong with a build that ended while the screen was closed is no longer lost.
-- Windows: a message about scores another program has in use names every file, and one deep inside folders is waited for too.
-- Windows: the game starts from a ROM folder very deep inside others (paths of more than 260 characters), and finds the parent set beside a clone's there. It looked in the wrong place.
-- Android: Play pressed right after leaving the game waits until the last game has ended, and then starts. The new game could end together with the old one. A second tap on Play while the game's screen opens no longer closes the game.
-- Android: when the game is opened from the recent apps after it was removed, or after an update that needs a new build, the app's own screen comes up and says what to do. An error in Android's own words came up instead.
-- Android: when the device doesn't give the app its shared storage, the app says that your game is on it. It asked for the game again, as if you had never added it.
-- Android: when an SD card or a USB drive is taken out during a copy, the app says in plain words what to do.
-- Windows: a file whose name holds half a character (Windows allows it, other programs rarely make one) no longer ends the program when it lies among the ROM sets.
-- A `gamecontrollerdb.txt` saved in Windows' Notepad as "Unicode" is read. No layout was found in it, and one saved as "UTF-8 with BOM" lost its first.
-- Android: after an update of the app, only the files the update changed are compiled again, from the first update after this one. Every update built all of the game anew, also when nothing in it had changed. The compiled files stay in the app's own storage for this.
-- Android: building the game uses more of the phone's processor. The app counted 1.2 GB of memory for each compiler, where most of this game's files need a few hundred MB, so many phones compiled only one or two files at a time. Each file now counts by its own size, two of the cores stay free, and the largest go first.
-- Linux: building the game takes less time and much less room. The bundled compiler wrote debug information nobody uses into every compiled file. The game is built again once after this update.
-- After an update the game is compiled again only when the update changed something its code is made of. The downloads also held headers that code never reads, and a change in one of those had all of it compiled anew. After this update it is built once more.
+- A `gamecontrollerdb.txt` saved in Windows' Notepad is read in full. One saved as "Unicode" gave no layouts, one saved as "UTF-8 with BOM" lost its first.
 
 ## [0.28.1] - 2026-12-25
 
