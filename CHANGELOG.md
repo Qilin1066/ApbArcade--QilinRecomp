@@ -27,7 +27,7 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 - "Room on the disk" in the launcher also shows the download itself and what updates that didn't finish left beside it, which can be removed there.
 - The launcher's line on which file to choose is in German, French, Spanish and Italian too.
 - Windows: the game starts a little sooner.
-- Windows: a message about scores another program has in use names every file, and one in a very deep folder is waited for too.
+- Windows: when another program has several files of your scores in use, the message names them. Of more than three it names two and says how many more there are. One in a very deep folder is waited for too.
 - Windows: the game starts from a ROM folder very deep inside others (paths of more than 260 characters), and finds the parent set beside a clone's there.
 - Windows: a file with half a character in its name (rare) no longer ends the program when it lies among the ROM sets.
 - Linux: building the game takes less time and much less room.
