@@ -29,6 +29,8 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 - Android: when an SD card or a USB drive is taken out during a copy, the app says in plain words what to do.
 - Windows: a file whose name holds half a character (Windows allows it, other programs rarely make one) no longer ends the program when it lies among the ROM sets.
 - A `gamecontrollerdb.txt` saved in Windows' Notepad as "Unicode" is read. No layout was found in it, and one saved as "UTF-8 with BOM" lost its first.
+- Android: after an update of the app, only the files the update changed are compiled again, from the first update after this one. Every update built all of the game anew, also when nothing in it had changed. The compiled files stay in the app's own storage for this.
+- Android: building the game uses more of the phone's processor. The app counted 1.2 GB of memory for each compiler, where most of this game's files need a few hundred MB, so many phones compiled only one or two files at a time. Each file now counts by its own size, two of the cores stay free, and the largest go first.
 
 ## [0.28.1] - 2026-12-25
 
