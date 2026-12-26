@@ -60,7 +60,9 @@
 #include "text.hpp"
 #include "host_quit.hpp"
 #include "menu.hpp"
+#include "picture_rate.hpp"
 #include "persistence.hpp"
+#include "screen_rest.hpp"
 #include "sleep_watch.hpp"
 #include "writes_under_way.hpp"
 #include "identify.hpp"
@@ -1018,6 +1020,7 @@ int main(int argc, char** argv) {
             lock_frames = -30;   // measuring starts half a second in, once the swapchain is rebuilt
         }
         renderer->set_lock_to_display(repeats > 0);
+        app::ask_picture_rate(60);  // (the board's 60.1)
         // The menu pauses the game: the same frame, the menu over it, until it closes.
         // Paused too while another window is in front, unless the player turned that off
         // (the Game page; always with the app in the background).
@@ -1046,6 +1049,7 @@ int main(int argc, char** argv) {
             if (away()) SDL_Delay(50);
             else if (!renderer->config().lock_to_display || !renderer->config().vsync) SDL_Delay(16);   // only a locked FIFO waits by itself
             events();
+            app::rest_screen(true);
             // Keeps the menu's meters live. Into a copy: the board's inputs
             // change only at vblank (on_vblank), where a recording takes
             // them, so the frame that resumes runs with the inputs recorded
@@ -1058,6 +1062,7 @@ int main(int argc, char** argv) {
             start = SDL_GetTicksNS();
         }
         if (paused) {
+            app::rest_screen(false);
             menu.pause_frame_times();
             lock_frames = -30;
             if (profiler) profiler->reset_interval();

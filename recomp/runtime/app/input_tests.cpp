@@ -6,6 +6,7 @@
 #include "audio_output.hpp"
 #include "linux_pads.hpp"
 #include "menu.hpp"
+#include "pause_rest.hpp"
 #include "sleep_watch.hpp"
 
 #include <SDL3/SDL.h>
@@ -1277,6 +1278,16 @@ int main(int argc, char** argv) {
         CHECK(loudness(12000, 0) > 0.15);      // (0.35, less the silence it starts with)
         CHECK(loudness(1000, 16000) > 0.15);
         CHECK(loudness(12000, 16000) < 0.02);
+    }
+    // When the screen may go off while the game waits (pause_rest.hpp).
+    {
+        using qilin::app::PauseRest;
+        constexpr uint64_t kSecond = 1'000'000'000;
+        PauseRest rest;
+        CHECK(!rest.may(500 * kSecond, 0, false));
+        CHECK(!rest.may(600 * kSecond, 0, true) && !rest.may(659 * kSecond, 0, true) && rest.may(660 * kSecond, 0, true));
+        CHECK(!rest.may(661 * kSecond, 661 * kSecond, true) && !rest.may(720 * kSecond, 661 * kSecond, true) && rest.may(721 * kSecond, 661 * kSecond, true));
+        CHECK(!rest.may(722 * kSecond, 661 * kSecond, false) && !rest.may(723 * kSecond, 661 * kSecond, true));
     }
     SDL_Quit();
     if (failures) {

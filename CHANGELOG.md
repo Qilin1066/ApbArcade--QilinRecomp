@@ -31,6 +31,8 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 - Android: more of the game's files are compiled at once where the phone's memory allows, with two of its cores left free. Many phones compiled only one or two at a time.
 - RecompLauncher's save backups and cloud saves take in the high scores of the other ROM sets too (revisions 1 to 6, German and French).
 - A `gamecontrollerdb.txt` saved in Windows' Notepad is read in full. One saved as "Unicode" gave no layouts, one saved as "UTF-8 with BOM" lost its first.
+- The screen may turn off, as in other programs, once the game has been paused and untouched for a minute: its menu is open or it waits behind another window. The game kept it lit, on a phone until the battery was empty. The game and its sound wait where they were.
+- Android: the phone's screen is asked for the rate of the game's pictures. A 90 Hz screen can then show each for the same time, and one at 120 Hz needn't refresh twice for each.
 
 ## [0.28.1] - 2026-12-25
 
