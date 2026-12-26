@@ -11,6 +11,7 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 ## [Unreleased]
 
+- The settings menu and the hint at the start call Back and Start by the names on your controller: View and Menu, or Create and Options, instead of an Xbox 360 controller's.
 - Android: the app speaks German, French, Spanish and Italian as well as English: your phone's language, or the one chosen for the app in Android's settings.
 - Phones and tablets: play without a controller. Touch the screen and the cabinet's wheel, gas, siren, gun and coin are drawn on it: turn the wheel with one thumb, press the gas with the other. Their size, how solid they are, a left-handed layout and turning them off are in the settings menu, which a finger now scrolls and presses.
 - The settings menu, its notices and its questions speak German, French, Spanish and Italian as well as English: your system's language, or the one you choose under "The menu's language" on the Game page. If a wording reads wrong in your language, tell us and it is corrected.
@@ -28,6 +29,7 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 - The launcher finishes an update that was cut off (a power cut, say) the next time you start it, and its leftover folder of over 1 GB is removed. A "Play ..." file to start is always there.
 - The launcher waits longer for an antivirus that is still reading the game it has just built, and tries once more when one is in the way, where the build used to fail.
 - The launcher says so when its folder is on a drive that was taken out during a build, or when the drive with the temporary files is the full one.
+- Linux, Steam Deck, Mac and Android: on a device busy with other programs the game's work goes first, as it already did on Windows. On Android the system is also told how much time the game's pictures need, so that it gives them fast enough processor cores.
 - Building leaves less on the disk: the recompiled code goes once the game is built (not on a Mac), and on Linux no second copy of it stays in your home folder.
 - "Room on the disk" in the launcher also shows the download itself and what updates that didn't finish left beside it, which can be removed there.
 - The launcher's line on which file to choose is in German, French, Spanish and Italian too.

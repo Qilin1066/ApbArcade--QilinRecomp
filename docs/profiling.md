@@ -56,3 +56,7 @@ The profile/report context includes actual GPU/display/window/vsync/display-lock
 Reports now count intervals above 25 and 50 ms and retain the longest 32, with the game frame at the end of each interval and the simulation wall time inside that gap. Compare that frame during input replay to distinguish a repeatable game workload from presentation, USB/driver or OS stalls. Pauses reset interval measurement. These thresholds flag long gaps around this game's 16.64 ms period, not a universal display-latency standard. Recording itself adds I/O; it has a separate timing stage. A follow-up replay with profiling but no new recording can help isolate that overhead.
 
 The development measurements above establish simulation headroom, not a result on the user's GTX 1080 Ti, display or physical wheel. Those require the actual-machine report and observations. Do not interpret mock-driver or virtual-wheel tests as hardware certification.
+
+## Priority
+
+The game goes ahead of other programs, so that a busy machine doesn't hold its frames up. On Windows the process runs at above-normal priority. Elsewhere the game's thread is raised (`host/src/thread_priority.cpp`): on Linux nice -10 where the user's limits allow it, or else through the desktop (RealtimeKit); on macOS and iPadOS the class for what the user waits for; on Android the priority of the system's own drawing, with a performance hint session told at each frame what its work took. `QILIN_PRIORITY=normal` leaves all that to the system.
