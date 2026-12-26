@@ -112,6 +112,9 @@ void set_log_handler(std::function<void(const std::string& line)> handler);
 // Renderer::create, while no other thread runs: it sets environment variables the Vulkan loader reads).
 bool overlay_layer(const std::string& name);
 void leave_out_overlays();
+// The graphics driver loaded on a thread of its own from here on, while the window is made (driver_ahead.hpp): after
+// the decision about other programs' layers. The renderer waits for it.
+void load_driver_ahead();
 
 class Renderer {
 public:

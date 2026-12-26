@@ -541,6 +541,7 @@ int main(int argc, char** argv) {
     }
 
     mark_start(qilin::native_path(data_folder()));   // (before anything of Vulkan is loaded)
+    gfx::load_driver_ahead();
     // The window: the cabinet's monitor turned upright, scaled by a whole
     // number, on the display it was last on; or full screen there.
     constexpr int width = sys2::Frame::height, height = sys2::Frame::width;   // 384 x 512 after ROT270

@@ -40,6 +40,7 @@
 #include "show_watch.hpp"
 #include "surface_tries.hpp"
 #include "volk.h"
+#include "driver_ahead.hpp"
 
 // Vulkan structures are zero-initialised by naming only their sType
 // (VkFoo f{VK_STRUCTURE_TYPE_FOO}), which -Wextra would flag in GCC and Clang.
@@ -472,6 +473,7 @@ private:
 };
 
 bool VulkanRenderer::create_instance(std::string* error) {
+    qilin::driver_ahead::wait();
 #if defined(QILIN_IOS)
     volkInitializeCustom(moltenvk_loader());   // MoltenVK, linked in: nothing to look for
 #else
@@ -1711,5 +1713,7 @@ std::unique_ptr<Renderer> Renderer::create(const Config& config, std::string* er
     if (!r->init(config, error ? error : &local)) return nullptr;
     return r;
 }
+
+void load_driver_ahead() { qilin::driver_ahead::begin(); }
 
 }  // namespace qilin::gfx
