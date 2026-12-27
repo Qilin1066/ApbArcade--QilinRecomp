@@ -19,7 +19,8 @@ layout(push_constant) uniform Push {
 vec4 shown(vec3 c) {
     if ((push.flags & 2u) != 0u) {
         const vec4 from = vec4(c, 1.0);
-        c = pow(clamp(vec3(dot(push.red, from), dot(push.green, from), dot(push.blue, from)), 0.0, 1.0), vec3(push.gamma));
+        c = clamp(vec3(dot(push.red, from), dot(push.green, from), dot(push.blue, from)), 0.0, 1.0);
+        if (push.gamma != 1.0) c = pow(c, vec3(push.gamma));
     }
     return vec4(c, 1.0);
 }
