@@ -68,13 +68,20 @@ const uint32_t crt_frag[] = {
 const uint32_t sharp_bilinear_frag[] = {
 #include "shaders/sharp_bilinear.frag.spv.inc"
 };
+const uint32_t plain_frag[] = {
+#include "shaders/plain.frag.spv.inc"
+};
 
 // The push constants of shaders/common.glsl.
 struct PresentPush {
     float source_w, source_h, output_w, output_h;
     float scanlines, mask;
     uint32_t flags;
+    float unused;
+    float colours[3][4];
+    float gamma;
 };
+static_assert(sizeof(PresentPush) == 84);
 
 std::function<void(const std::string&)>& fatal_handler() {
     static std::function<void(const std::string&)> handler;
@@ -210,6 +217,18 @@ void wait_fence(VkDevice device, VkFence fence) {
 }
 
 // Whether memory was refused by a device that is still there.
+bool ran_out(VkResult r);
+// Memory asked for again for a second when there is none: another program starting takes it for a moment.
+template <class Allocate>
+VkResult when_memory_is_short(const Allocate& allocate) {
+    VkResult r = allocate();
+    for (int k = 0; k < 20 && ran_out(r); ++k) {
+        if (k == 0) say("qilin: Vulkan: the graphics card has no memory left just now: asked again for a second");
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        r = allocate();
+    }
+    return r;
+}
 bool ran_out(VkResult r) { return (r == VK_ERROR_OUT_OF_DEVICE_MEMORY || r == VK_ERROR_OUT_OF_HOST_MEMORY) && !on_lost_device(); }
 
 // QILIN_LOSE_DEVICE=FRAME[,FRAME...]: a lost device pretended as these frames are presented, counted
@@ -336,6 +355,7 @@ public:
         config_.scanlines = std::clamp(scanlines, 0.0f, 1.0f);
         config_.mask = std::clamp(mask, 0.0f, 1.0f);
     }
+    void set_colours(const PlayerColours& colours) override { config_.colours = colours; }
     const std::vector<std::string>& devices() const override { return devices_; }
     const std::string& device_label() const override { return device_label_; }
     const std::string& driver() const override { return driver_; }
@@ -459,7 +479,7 @@ private:
     VkPipelineLayout pipeline_layout_ = VK_NULL_HANDLE;
     VkDescriptorPool descriptor_pool_ = VK_NULL_HANDLE;
     std::vector<VkDescriptorSet> frame_sets_;   // one per frame buffer, reading it
-    VkPipeline pixel_art_ = VK_NULL_HANDLE, crt_ = VK_NULL_HANDLE, sharp_bilinear_ = VK_NULL_HANDLE;
+    VkPipeline pixel_art_ = VK_NULL_HANDLE, crt_ = VK_NULL_HANDLE, sharp_bilinear_ = VK_NULL_HANDLE, plain_ = VK_NULL_HANDLE;
     VkFormat pipeline_format_ = VK_FORMAT_UNDEFINED;
     VkFormat output_format_ = VK_FORMAT_UNDEFINED;   // what the picture is drawn into: the window's format, or output_'s
     Target output_;                                  // no window: the picture a window would show (Config::output_width)
@@ -797,7 +817,7 @@ Target VulkanRenderer::create_target(VkFormat format, VkImageUsageFlags usage, V
     VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     alloc.allocationSize = req.size;
     alloc.memoryTypeIndex = memory_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    check(vkAllocateMemory(device_, &alloc, nullptr, &t.memory), "vkAllocateMemory");
+    check(when_memory_is_short([&] { return vkAllocateMemory(device_, &alloc, nullptr, &t.memory); }), "vkAllocateMemory");
     check(vkBindImageMemory(device_, t.image, t.memory, 0), "vkBindImageMemory");
     VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     view.image = t.image;
@@ -1116,9 +1136,11 @@ void VulkanRenderer::draw_picture(Target& frame, VkImage image, VkImageView view
     const int32_t x = (window_w - w) / 2, y = (window_h - h) / 2;
     // Whole multiples are pixel-exact (a plain blit); other scales, if smooth, go through sharp bilinear.
     const bool exact = w % int32_t(config_.width) == 0 && h % int32_t(config_.height) == 0;
+    const Colours colours = colours_of(config_.colours);
     const VkPipeline effect = config_.effect == Effect::pixel_art ? pixel_art_
                               : config_.effect == Effect::crt     ? crt_
                               : !exact && config_.smooth          ? sharp_bilinear_
+                              : colours.own                       ? plain_
                                                                   : VK_NULL_HANDLE;
     if (effect) {
         // The effect's shader draws the picture into its rectangle, black
@@ -1147,8 +1169,9 @@ void VulkanRenderer::draw_picture(Target& frame, VkImage image, VkImageView view
         vkCmdBindPipeline(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, effect);
         const auto which = uint32_t(&frame - color_.data());
         vkCmdBindDescriptorSets(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout_, 0, 1, &frame_sets_[which], 0, nullptr);
-        const PresentPush push{float(config_.width), float(config_.height), float(w), float(h), config_.scanlines, config_.mask,
-                               config_.upright_tube ? 1u : 0u};
+        PresentPush push{float(config_.width), float(config_.height), float(w), float(h), config_.scanlines, config_.mask,
+                         (config_.upright_tube ? 1u : 0u) | (colours.own ? 2u : 0u), 0, {}, colours.power};
+        std::memcpy(push.colours, colours.rows, sizeof push.colours);
         vkCmdPushConstants(cmd_, pipeline_layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, &push);
         vkCmdDraw(cmd_, 3, 1, 0, 0);
         if (overlay_) overlay_(cmd_);   // sets its own viewport and scissor
@@ -1310,7 +1333,7 @@ VkBuffer VulkanRenderer::host_buffer(VkBufferUsageFlags usage, VkDeviceSize byte
     VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     alloc.allocationSize = req.size;
     alloc.memoryTypeIndex = memory_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-    check(vkAllocateMemory(device_, &alloc, nullptr, memory), "vkAllocateMemory");
+    check(when_memory_is_short([&] { return vkAllocateMemory(device_, &alloc, nullptr, memory); }), "vkAllocateMemory");
     check(vkBindBufferMemory(device_, buffer, *memory, 0), "vkBindBufferMemory");
     return buffer;
 }
@@ -1447,6 +1470,7 @@ void VulkanRenderer::create_pipelines() {
     pixel_art_ = build(pixel_art_frag, sizeof pixel_art_frag);
     crt_ = build(crt_frag, sizeof crt_frag);
     sharp_bilinear_ = build(sharp_bilinear_frag, sizeof sharp_bilinear_frag);
+    plain_ = build(plain_frag, sizeof plain_frag);
     vkDestroyShaderModule(device_, vert, nullptr);
     pipeline_format_ = output_format_;
 }
@@ -1455,7 +1479,8 @@ void VulkanRenderer::destroy_pipelines() {
     if (pixel_art_) vkDestroyPipeline(device_, pixel_art_, nullptr);
     if (crt_) vkDestroyPipeline(device_, crt_, nullptr);
     if (sharp_bilinear_) vkDestroyPipeline(device_, sharp_bilinear_, nullptr);
-    pixel_art_ = crt_ = sharp_bilinear_ = VK_NULL_HANDLE;
+    if (plain_) vkDestroyPipeline(device_, plain_, nullptr);
+    pixel_art_ = crt_ = sharp_bilinear_ = plain_ = VK_NULL_HANDLE;
     pipeline_format_ = VK_FORMAT_UNDEFINED;
 }
 

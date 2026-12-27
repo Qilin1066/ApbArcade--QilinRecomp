@@ -11,6 +11,19 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 ## [Unreleased]
 
+- Colours on the Display page: brightness, contrast, gamma and saturation, and an aid for eyes that see red, green or blue weakly.
+- Sound: mute, which keeps your volume, also on a key or controller button of your choice; the balance between left and right; and a night mode that makes loud moments quieter and quiet ones louder.
+- "Test the controllers" on the Controls page shows each controller's sticks, triggers, buttons, axes and battery as you move them.
+- "Least delay" on the Display page sets everything for the shortest delay with one click.
+- The frame times (F3) say what holds the frame rate back: the graphics card, the processor or the display.
+- Phones and tablets: the controls drawn on the screen can be moved to where your thumbs are, and on Android the phone's motor can answer each press.
+- A controller without triggers, such as a single Joy-Con held sideways, has the gas on its right shoulder button; one without a Back button has the coin on its left one.
+- The settings menu, open and left alone, is drawn only a few times a second.
+- The window closes at once when you quit; what is still to be saved is saved behind it.
+- A settings file cut short by a power failure is taken from the last good copy, instead of leaving the missing settings at their defaults.
+- A short lack of graphics memory, as when another program starts, no longer ends the game while it starts or its graphics are made again.
+- A page for when something is wrong: `docs/troubleshooting.md`.
+
 ## [0.29.0] - 2026-12-27
 
 - The settings menu and the hint at the start call Back and Start by the names on your controller: View and Menu, or Create and Options, instead of an Xbox 360 controller's.

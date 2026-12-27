@@ -306,6 +306,10 @@ target_link_libraries(qilin_gfx PUBLIC qilin_volk PRIVATE qilin_persistence qili
 if(QILIN_IOS)
     target_sources(qilin_gfx PRIVATE recomp/runtime/gfx/moltenvk.cpp)
 endif()
+# Mono, balance and night mode on the finished mix.
+add_executable(qilin_audio_shape_test recomp/runtime/app/audio_shape_test.cpp)
+target_link_libraries(qilin_audio_shape_test PRIVATE qilin_warnings)
+add_test(NAME qilin_audio_shape_test COMMAND qilin_audio_shape_test)
 add_executable(qilin_gfx_tests recomp/runtime/gfx/gfx_tests.cpp)
 target_link_libraries(qilin_gfx_tests PRIVATE qilin_gfx qilin_warnings)
 add_test(NAME qilin_gfx_tests COMMAND qilin_gfx_tests)

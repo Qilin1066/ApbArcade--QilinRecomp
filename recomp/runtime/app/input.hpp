@@ -114,6 +114,16 @@ struct DisplaySettings {
     bool window_maximized = false;
     int menu_size = 100;        // percent: the menu, its notices and the frame times
     int menu_language = 0;      // the menu's own words: 0 the system's language, else 1 + its place in menu_languages
+    // The player's own colours, in percent (gfx::PlayerColours), and the aid for eyes that see a colour weakly.
+    static constexpr int brightness_least = 50, brightness_most = 150, gamma_least = 50, gamma_most = 200, saturation_most = 200;
+    int brightness = 100, contrast = 100, gamma = 100, saturation = 100;
+    gfx::ColourAid colour_aid = gfx::ColourAid::off;
+    // `original`: the cabinet's own (the aid stays: it is for the player's eyes).
+    [[nodiscard]] gfx::PlayerColours colours(bool original = false) const {
+        if (original) return {.colour_aid = colour_aid};
+        return {static_cast<float>(brightness - 100) / 100.0f, static_cast<float>(contrast) / 100.0f, static_cast<float>(saturation) / 100.0f,
+                static_cast<float>(gamma) / 100.0f, colour_aid};
+    }
 };
 
 // The sound (the menu's Game page).
@@ -122,11 +132,15 @@ struct SoundSettings {
     std::string device; // the playback device by its name; empty: the system's default (followed when it changes)
     int latency_ms = 0; // more sound kept queued than the least that plays (AudioPacer), for a device that crackles
     bool mono = false;  // both sides the same
+    bool muted = false; // silent, the volume kept
+    bool night = false; // loud moments quieter, quiet ones louder
+    int balance = 0;    // -100 (left only) to 100 (right only)
 };
 
 struct ControlSettings {
     std::array<Binding, 6> buttons;    // each besides the built-in keys and gamepad buttons
     std::array<Binding, 3> drive;      // steer left, steer right, gas (Drive), besides the built-in ones
+    Binding mute;                      // the player's own key or button for the sound (none built in)
     Steering steering = Steering::keys_and_pad;
     Binding wheel_axis;
     controls::WheelSettings wheel;
@@ -190,6 +204,8 @@ struct Settings : ControlSettings {
 bool save_settings_text(const std::string& path, const std::string& text, std::string* error = nullptr);
 // Whether a settings file's bytes are what a cut-short write leaves: nothing, or a run of zeros.
 [[nodiscard]] bool damaged_settings(std::string_view text);
+// Whether one this program wrote ends early, where the last good start's (`last`) didn't.
+[[nodiscard]] bool settings_cut_short(std::string_view text, std::string_view last);
 // The file as load just read it, kept as <file>.last: what load falls back on. Once at the start.
 void keep_good_settings(const std::string& path);
 
@@ -207,6 +223,10 @@ public:
     // The controls on the screen, as the fingers have them now (touch_controls.hpp), and how far they turned the
     // wheel since the last call, in turns.
     void set_touch(const TouchState& held, double turned) { touch_ = held, touch_turned_ += turned; }
+    // The player's key or button for the sound was pressed in the game since the last call.
+    bool take_mute() { return std::exchange(mute_pressed_, false); }
+    // Anything held on a controller or the keyboard (an open menu goes on being drawn).
+    [[nodiscard]] bool anything_held() const;
     // The settings changed (the menu): rebuilds what depends on them.
     void configure();
 
@@ -312,6 +332,8 @@ private:
     TouchState touch_;
     double touch_turned_ = 0, touch_carry_ = 0;
     int pedal_ = 0;   // the keys' and trigger's pedal, 0..0x3f, moved 8 a frame
+
+    bool mute_held_ = true, mute_pressed_ = false;   // (held as play began: not pressed)
 
     Listen listen_ = Listen::none;
     std::optional<Binding> heard_;

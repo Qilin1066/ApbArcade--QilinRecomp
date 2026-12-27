@@ -53,6 +53,7 @@ struct Card final : gfx::Renderer {
     void resize_window(uint32_t w, uint32_t h) override { use(), config_.window_width = w, config_.window_height = h; }
     void set_scaling(gfx::Scaling s, bool smooth) override { config_.scaling = s, config_.smooth = smooth; }
     void set_effect(gfx::Effect e, float s, float m) override { config_.effect = e, config_.scanlines = s, config_.mask = m; }
+    void set_colours(const gfx::PlayerColours& c) override { config_.colours = c; }
     void set_vsync(bool v) override { config_.vsync = v; }
     void set_lock_to_display(bool l) override { config_.lock_to_display = l; }
     void set_present(bool l, bool v) override { config_.low_latency = l, config_.variable_refresh = v; }
@@ -215,7 +216,7 @@ int main(int argc, char** argv) {
     std::vector<uint32_t> art(16 * 12);
     for (uint32_t y = 0; y < 12; ++y)
         for (uint32_t x = 0; x < 16; ++x) art[y * 16 + x] = x >= 8 ? 0xff808080u : (x + y < 10 ? 0xffd0d0d0u : 0xff200040u);
-    auto look = [&](gfx::Effect effect, bool fit = false, bool smooth = true) {
+    auto look = [&](gfx::Effect effect, bool fit = false, bool smooth = true, const gfx::PlayerColours& colours = {}) {
         gfx::Config c;
         c.width = 16;
         c.height = 12;
@@ -226,6 +227,7 @@ int main(int argc, char** argv) {
         c.upright_tube = true;
         if (fit) c.scaling = gfx::Scaling::fit;   // 4.67 times: not whole, so sharp bilinear (smooth) or nearest
         c.smooth = smooth;
+        c.colours = colours;
         std::string why;
         auto renderer = gfx::Renderer::create(c, &why);
         CHECK(renderer != nullptr);
@@ -287,6 +289,28 @@ int main(int argc, char** argv) {
     if (nearest.width == 80) {
         // Smooth off: nearest pixel, no blend anywhere.
         CHECK(pixel_is(nearest, 39, 7, 0xd0, 0xd0, 0xd0, 255) || pixel_is(nearest, 39, 7, 0x80, 0x80, 0x80, 255));
+    }
+
+    // The player's own colours. At their defaults nothing is done; brighter by a tenth, each pixel is, the borders
+    // stay black, whatever draws the picture; without saturation nothing has a colour, and greys stay as they are.
+    CHECK(!gfx::colours_of({}).own);
+    const gfx::Image brighter = look(gfx::Effect::none, false, true, {.brightness = 0.1f});
+    if (brighter.width == 80) {
+        CHECK(pixel_is(brighter, 0, 0, 0, 0, 0, 255));
+        for (int c = 0; c < 3; ++c) {
+            CHECK(std::abs(at(brighter, 8, 4, c) - (0xd0 + 26)) <= 1 && std::abs(at(brighter, 71, 51, c) - (0x80 + 26)) <= 1);
+            CHECK(std::abs(at(brighter, 8 + 4 * 6, 4 + 4 * 4, c) - (at(plain, 8 + 4 * 6, 4 + 4 * 4, c) + 26)) <= 1);
+        }
+    }
+    for (const auto effect : {gfx::Effect::none, gfx::Effect::pixel_art, gfx::Effect::crt}) {
+        const gfx::Image dull = look(effect, effect == gfx::Effect::none, true, {.saturation = 0});
+        // (The CRT's stripes are its own colours: taken too.)
+        for (uint32_t x = 0; x < dull.width; ++x) CHECK(std::abs(at(dull, x, 20, 0) - at(dull, x, 20, 1)) <= 1 && std::abs(at(dull, x, 20, 1) - at(dull, x, 20, 2)) <= 1);
+    }
+    for (const auto aid : {gfx::ColourAid::red, gfx::ColourAid::green, gfx::ColourAid::blue}) {
+        const gfx::Image aided = look(gfx::Effect::none, false, true, {.colour_aid = aid});
+        if (aided.width != 80) continue;
+        CHECK(std::abs(at(aided, 60, 30, 0) - 0x80) <= 1 && std::abs(at(aided, 60, 30, 1) - 0x80) <= 1 && std::abs(at(aided, 60, 30, 2) - 0x80) <= 1);
     }
 
     lost_on_a_card(cfg);

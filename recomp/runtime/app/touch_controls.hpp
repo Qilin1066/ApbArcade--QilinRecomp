@@ -16,7 +16,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <utility>
+#include <string>
 #include <vector>
+
+#include "touch_places.hpp"
 
 namespace qilin::app {
 
@@ -29,6 +32,8 @@ struct TouchSettings {
     TouchMode mode = TouchMode::automatic;
     int size = 100, opacity = 60, wheel = 100;
     bool left_handed = false;
+    std::string places;   // where the player moved them to (touch_places.hpp)
+    bool feel = false;    // Android: the phone's motor answers each press
     bool operator==(const TouchSettings&) const = default;
 };
 
@@ -50,6 +55,7 @@ struct TouchLayout {
     float unit = 1;       // a 160th of an inch, at 100%, in the window's units
     float middle = 0;     // the wheel's side of the window ends here
     bool left_handed = false;
+    bool wheel_moved = false;   // put somewhere by the player: taken hold of there, no longer anywhere on its side
     [[nodiscard]] const TouchSpot& at(TouchKey k) const { return spots[static_cast<std::size_t>(k)]; }
     bool operator==(const TouchLayout&) const = default;
 };
@@ -96,6 +102,34 @@ inline TouchLayout touch_layout(const TouchArea& safe, float unit, int size, boo
     return l;
 }
 
+// The middle and half the size of one of kTouchParts.
+inline TouchSpot touch_part(const TouchLayout& l, unsigned part) {
+    static constexpr TouchKey keys[] = {TouchKey::count, TouchKey::gas, TouchKey::siren, TouchKey::fire, TouchKey::coin, TouchKey::settings};
+    static_assert(std::size(keys) == kTouchPartCount);
+    return part == 0 ? l.wheel : l.at(keys[part]);
+}
+// The part under a point, kTouchPartCount for none (the small ones first: the wheel's corners are nobody's).
+inline unsigned touch_part_at(const TouchLayout& l, float x, float y) {
+    for (unsigned p = kTouchPartCount; p-- > 0;)
+        if (const TouchSpot s = touch_part(l, p); std::fabs(x - s.x) <= s.w && std::fabs(y - s.y) <= s.h) return p;
+    return kTouchPartCount;
+}
+// The parts the player moved, put where they are to be; none past the edge of what is free.
+inline void move_touch_parts(TouchLayout& l, const TouchArea& safe, std::string_view places) {
+    const auto inside = [](float at, float from, float length, float half) {
+        return length < 2 * half ? from + length / 2 : std::clamp(at, from + half, from + length - half);
+    };
+    TouchSpot* const spots[] = {&l.wheel, &l.spots[0], &l.spots[1], &l.spots[2], &l.spots[3], &l.spots[4]};
+    static_assert(std::size(spots) == kTouchPartCount && static_cast<unsigned>(TouchKey::settings) == 4);
+    for (unsigned p = 0; p < kTouchPartCount; ++p) {
+        float x = 0, y = 0;
+        if (!touch_place_of(places, kTouchParts[p], x, y)) continue;
+        TouchSpot& s = *spots[p];
+        s.x = inside(safe.x + x * safe.w, safe.x, safe.w, s.w), s.y = inside(safe.y + y * safe.h, safe.y, safe.h, s.h);
+        if (p == 0) l.wheel_moved = true;
+    }
+}
+
 class TouchControls {
 public:
     enum class Show : std::uint8_t { none, settings_only, all };
@@ -137,7 +171,7 @@ public:
             if (within(TouchKey::gas, x, y, 3) || buttons_under(x, y)) {
                 f.use = Use::buttons;
                 press_gas(f);
-            } else if ((x < layout_.middle) != layout_.left_handed &&
+            } else if (on_wheel_side(x, y) &&
                        std::none_of(fingers_.begin(), fingers_.end(), [](const Finger& o) { return o.use == Use::wheel; })) {
                 f.use = Use::wheel;   // (one finger: a second on that side is nobody's)
             }
@@ -210,6 +244,11 @@ private:
     [[nodiscard]] bool within(TouchKey k, float x, float y, float slack) const {
         const TouchSpot& s = layout_.at(k);
         return std::fabs(x - s.x) <= s.w + slack * layout_.unit && std::fabs(y - s.y) <= s.h + slack * layout_.unit;
+    }
+    [[nodiscard]] bool on_wheel_side(float x, float y) const {
+        const TouchSpot& w = layout_.wheel;
+        if (layout_.wheel_moved) return std::hypot(x - w.x, y - w.y) <= w.w * 1.4f;
+        return (x < layout_.middle) != layout_.left_handed;
     }
     // Pressed as far as the thumb is up the pedal: a quarter at its foot, all the way from two thirds up.
     void press_gas(Finger& f) const {

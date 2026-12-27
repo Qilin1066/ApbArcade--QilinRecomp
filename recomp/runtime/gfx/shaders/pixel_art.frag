@@ -43,7 +43,7 @@ void main() {
     const vec3 B = T(0, -1), C = T(1, -1), D = T(-1, 0), G = T(-1, 1);
     const vec3 F4 = T(2, 0), I4 = T(2, 1), H5 = T(0, 2), I5 = T(1, 2);
 #undef T
-    colour = vec4(E, 1.0);
+    colour = shown(E);
     if (same(E, F) || same(E, H)) return;   // E continues right or down: no corner to cut
 
     // An edge runs along H-F (across the corner) when the colours on each
@@ -59,5 +59,5 @@ void main() {
     if (shallow) a = max(a, beyond(q, vec2(0.5, 1.0), 1.0, px));  // from E's bottom-left corner to the middle of its right side
     if (steep) a = max(a, beyond(q, vec2(1.0, 0.5), 1.0, px));    // from E's top-right corner to the middle of its bottom
     const vec3 neighbour = diff(E, F) <= diff(E, H) ? F : H;
-    colour = vec4(mix(E, neighbour, a), 1.0);
+    colour = shown(mix(E, neighbour, a));
 }

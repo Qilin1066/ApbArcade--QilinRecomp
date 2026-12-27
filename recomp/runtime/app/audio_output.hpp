@@ -1,5 +1,6 @@
 #pragma once
 #include "../audio_band_limit.hpp"
+#include "../audio_shape.hpp"
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <cstdint>
@@ -122,6 +123,8 @@ public:
     void set_latency(int ms) { latency_ms_.store(std::clamp(ms, 0, 200)); }
     // Both sides the same, for one ear or one loudspeaker. From any thread; with the next sound.
     void set_mono(bool mono) { mono_.store(mono); }
+    // The night mode, and the balance: -100 (left only) to 100 (right only).
+    void set_shape(bool night, int balance) { night_.store(night), balance_.store(balance); }
     // The playback device by its name (empty: the system's default, followed
     // when it changes). From any thread; reopened on the worker's next sound.
     // A device by name that isn't there (unplugged) plays on the default.
@@ -173,7 +176,9 @@ private:
     std::atomic<std::uint64_t> open_attempts_{0}, starvations_{0}, submitted_frames_{0}, queue_peak_{0};
     std::atomic<int> last_queued_{0}, frequency_ppm_{1000000}, period_frames_{0}, target_frames_{0}, extra_frames_{0};
     std::atomic<int> volume_{100}, latency_ms_{0};
-    std::atomic<bool> mono_{false};
+    std::atomic<bool> mono_{false}, night_{false};
+    std::atomic<int> balance_{0};
+    host::AudioShaper shaper_;   // (push's thread)
     std::mutex device_mutex_;
     std::string device_;   // (device_mutex_)
     mutable std::mutex reason_mutex_;

@@ -100,7 +100,12 @@ public:
         frame_source_ = std::move(source);
     }
     void frame_shown(std::uint64_t presented_ns);
-    void pause_frame_times() { last_frame_ns_ = 0; }
+    void pause_frame_times() { last_frame_ns_ = 0, worked_ns_ = 0, worked_frames_ = 0; }
+    // How long the game worked on the frame about to be presented: F3 says what holds the frame rate back.
+    void frame_work(std::uint64_t ns) { worked_ns_ += ns, ++worked_frames_; }
+    // The menu is open and nobody has touched it for a moment: drawn every resting_ms.
+    [[nodiscard]] bool resting() const;
+    static constexpr std::uint64_t rest_after_ms = 700, resting_ms = 250;
 
     // The renderer's device was lost (gfx.hpp, Renderer::lost): what the menu has on it let go
     // before another is made, and made again on that one (false: it can't be).
@@ -133,6 +138,24 @@ private:
     void draw_touch(ImDrawList* to, const TouchLayout& l, bool whole) const;
     void touch_section();
     bool small_button(const char* label) const;
+    // The controls on the screen moved by a finger or the mouse, over the paused game.
+    [[nodiscard]] TouchArea touch_area() const;
+    void draw_arranging();
+    void move_part(float x, float y);
+    bool arranging_ = false;
+    unsigned moving_ = kTouchPartCount;   // the part held, and by which finger (0: the mouse)
+    std::uint64_t moving_by_ = 0;
+    float grab_x_ = 0, grab_y_ = 0;
+    TouchArea arranging_window_;
+    std::uint32_t felt_ = 0;              // the presses on the screen the phone's motor has answered
+    void live_input();
+    bool testing_ = false;                // its part of the Controls page is open: drawn all the time
+    std::uint64_t active_ms_ = 0;         // somebody was last at the open menu
+    void toggle_mute();
+    // F3: what holds the frame rate back, looked at once a second; null until there is one to tell.
+    const char* held_back();
+    std::uint64_t worked_ns_ = 0, worked_frames_ = 0, looked_ms_ = 0;
+    const char* held_back_ = nullptr;
     // What was last drawn while nothing but the controls was: the same again isn't.
     struct TouchPicture {
         TouchLayout layout;

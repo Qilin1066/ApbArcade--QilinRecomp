@@ -14,6 +14,8 @@
 #include <string>
 #include <vector>
 
+#include "colours.hpp"
+
 namespace qilin::gfx {
 
 inline constexpr uint32_t kMaxImageDimension = 16384;
@@ -56,6 +58,7 @@ struct Config {
     Effect effect = Effect::none;
     float scanlines = 0.75f;                       // CRT: how dark the gaps between scanlines are, 0..1
     float mask = 0.3f;                             // CRT: the phosphor stripes' strength, 0..1
+    PlayerColours colours;                         // over any effect, and over none
     bool upright_tube = false;                     // CRT: the frame was shown on a monitor turned upright (scanlines run down it)
     // With vsync and locked to the display: the fewest images, at most one
     // frame waiting (off: one more). Variable refresh: with vsync and not
@@ -146,6 +149,8 @@ public:
     virtual void set_scaling(Scaling scaling, bool smooth) = 0;
     // The shader the picture is drawn through, from the next present (scanlines and mask: the CRT's, 0..1).
     virtual void set_effect(Effect effect, float scanlines, float mask) = 0;
+    // The player's own colours, from the next present.
+    virtual void set_colours(const PlayerColours& colours) = 0;
     // Waits for the display's refresh or not, and locked to it or not (Config::vsync; the swapchain is rebuilt at the next present).
     virtual void set_vsync(bool vsync) = 0;
     virtual void set_lock_to_display(bool lock) = 0;

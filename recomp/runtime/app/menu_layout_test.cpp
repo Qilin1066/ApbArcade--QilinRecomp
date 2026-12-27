@@ -23,6 +23,7 @@ public:
     void resize_window(uint32_t, uint32_t) override {}
     void set_scaling(gfx::Scaling, bool) override {}
     void set_effect(gfx::Effect, float, float) override {}
+    void set_colours(const gfx::PlayerColours&) override {}
     void set_vsync(bool) override {}
     void set_lock_to_display(bool) override {}
     void set_present(bool, bool) override {}
@@ -93,7 +94,8 @@ struct MenuLayoutTest {
                 io.DeltaTime = 1.0f / 60;
                 ::ImGui::NewFrame();
                 if (frame == 1 && before) before();
-                menu.draw(away, hint, times);
+                if (menu.arranging_) menu.draw_arranging();
+                else menu.draw(away, hint, times);
                 ::ImGui::Render();
                 if (auto* textures = ::ImGui::GetDrawData()->Textures)
                     for (ImTextureData* t : *textures)
@@ -165,6 +167,11 @@ struct MenuLayoutTest {
         input.settings.display.gpu = "AMD Radeon RX 9070 XT", input.settings.display.match_display = true;
         input.settings.display.effect = gfx::Effect::crt;
         page("Display, a cabinet's screen", {});
+        page("Display, the colours", press_on(1, "Colours"));
+        menu.arranging_ = true;
+        menu.touch_.place(touch_layout({0, 0, screen.w, screen.h}, screen.dpi, 100, false));   // (without a window the menu can't)
+        page("The controls moved", {});
+        menu.arranging_ = false;
         page("Game", tab(2));
         menu.pending_restore_ = "a", menu.restore_note_ = "Nothing will be put back: the present high scores stay.";
         input.settings.sound.device = "Speakers (Realtek High Definition Audio)", input.settings.pause_unfocused = false;

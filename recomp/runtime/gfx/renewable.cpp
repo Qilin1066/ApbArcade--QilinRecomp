@@ -62,6 +62,10 @@ public:
             run([&] { r_->set_effect(effect, scanlines, mask); });
         }
     }
+    void set_colours(const PlayerColours& colours) override {
+        if (lost_) config_.colours = colours;
+        else run([&] { r_->set_colours(colours); });
+    }
     void set_vsync(bool vsync) override {
         if (lost_) config_.vsync = vsync;
         else run([&] { r_->set_vsync(vsync); });

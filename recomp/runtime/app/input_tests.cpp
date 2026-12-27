@@ -1091,6 +1091,17 @@ int main(int argc, char** argv) {
         tapped = idle;
         input.apply(tapped);
         CHECK(same(tapped, idle));
+        // The player's own key for the sound, told once a press; one held as play begins isn't a press.
+        input.settings.mute = app::Binding::parse("key:" + std::to_string(SDL_SCANCODE_M));
+        SDL_Event m{};
+        m.type = SDL_EVENT_KEY_DOWN, m.key.scancode = SDL_SCANCODE_M, m.key.down = true;
+        CHECK(!input.take_mute());
+        input.handle(m);
+        input.apply(tapped);
+        CHECK(input.take_mute() && !input.take_mute());
+        input.apply(tapped);
+        CHECK(!input.take_mute());
+        input.settings.mute = {};
         // One in the menu isn't the game's when play goes on.
         input.set_playing(false);
         e.type = SDL_EVENT_KEY_DOWN;
@@ -1117,6 +1128,10 @@ int main(int argc, char** argv) {
         s.display.window_maximized = true;
         s.display.menu_size = 150, s.display.menu_language = 3;
         s.sound.latency_ms = 60, s.sound.mono = true;
+        s.sound.muted = s.sound.night = true, s.sound.balance = -30;
+        s.display.brightness = 120, s.display.gamma = 80, s.display.saturation = 0, s.display.colour_aid = gfx::ColourAid::blue;
+        s.touch.places = "Gas=0.2500,0.5000;", s.touch.feel = true;
+        s.mute = app::Binding::parse("key:" + std::to_string(SDL_SCANCODE_M));
         CHECK(s.save(file));
         const auto stamp = fs::last_write_time(file) - std::chrono::hours(1);
         fs::last_write_time(file, stamp);
@@ -1132,6 +1147,10 @@ int main(int argc, char** argv) {
         CHECK(back.save(file) && fs::exists(file + ".edited"));
         CHECK(!fs::exists(file + ".edited.edited"));
         CHECK(back.display.menu_size == 150 && back.display.menu_language == 3 && back.sound.latency_ms == 60 && back.sound.mono);
+        CHECK(back.sound.muted && back.sound.night && back.sound.balance == -30 && back.mute.text() == s.mute.text());
+        CHECK(!app::built_in_key(back, SDL_SCANCODE_M) && app::built_in_key(app::Settings{}, SDL_SCANCODE_M));
+        CHECK(back.display.colours() == s.display.colours() && back.display.colours().saturation == 0 && back.touch == s.touch);
+        CHECK(back.display.colours(true) == gfx::PlayerColours{.colour_aid = gfx::ColourAid::blue} && app::DisplaySettings{}.colours() == gfx::PlayerColours{});
         // A file the power went over (zeros, or nothing): the last good start's instead, once there is one.
         CHECK(app::damaged_settings("") && app::damaged_settings(std::string(300, '\0')) && !app::damaged_settings("volume = 5\n") &&
               !app::damaged_settings("\xff\xfev"));
@@ -1143,6 +1162,14 @@ int main(int argc, char** argv) {
             app::Settings again;
             CHECK(again.load(file) && again.recovered && again.sound.volume == 40 && again.display.menu_size == 150);
             app::keep_good_settings(file);   // (the damaged one isn't kept as good)
+        }
+        {   // Cut short: a part of its settings, with the last good start's having them all.
+            const std::string whole = good.text();
+            { std::ofstream out(file, std::ios::binary | std::ios::trunc); out << whole.substr(0, whole.find("\nvolume = ")); }
+            app::Settings again;
+            CHECK(again.load(file) && again.recovered && again.sound.volume == 40);
+            CHECK(!app::settings_cut_short("volume = 5\n", whole) && !app::settings_cut_short(whole, whole));
+            fs::remove(file + ".damaged.2");
         }
         // (Each kept once, none over another; an empty one has nothing to keep.)
         CHECK(fs::file_size(file + ".damaged") == 500 && fs::file_size(file + ".damaged.1") == 400 && !fs::exists(file + ".damaged.2"));

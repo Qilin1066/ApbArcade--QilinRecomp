@@ -37,9 +37,12 @@ A static recompilation of **APB — All Points Bulletin** (Atari Games, Atari Sy
 - **High scores kept safe** — the cabinet's EEPROM saved atomically with a backup, and the last five starts' copies kept for the menu to put one back
 - **The cabinet's own switches** — coins, the self-test switch for the game's audits and settings, and the operator's DIP switches (coinage, difficulty, continues) on the Game page
 - **Windows, Linux and macOS** — on x86-64 and ARM64 (a Raspberry Pi 4 or 5 included), with a launcher that builds the game from your ROMs; Android phones and tablets (ARM64), with an app that builds it there; and the iPad or iPhone, built and installed from the Mac
+- **Your eyes and ears** — brightness, contrast, gamma, saturation and an aid for colour blindness; mute on a key of your choice, mono, balance and a night mode
 - **Bug reports in one key** — F9 captures the next pictures, the log and the settings into one file
 
 In F1, tick **Original** to compare the original picture with your current display settings. Untick it to restore your settings.
+
+**Something wrong?** [docs/troubleshooting.md](docs/troubleshooting.md) lists what the launcher and the game say, and what helps.
 
 ## Status
 

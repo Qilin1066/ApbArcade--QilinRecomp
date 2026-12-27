@@ -638,6 +638,7 @@ int main(int argc, char** argv) {
     config.effect = saved.display.effect;
     config.scanlines = saved.display.scanlines;
     config.mask = saved.display.mask;
+    config.colours = saved.display.colours();
     config.upright_tube = true;   // the cabinet's monitor is turned upright (ROT270)
     config.low_latency = saved.display.low_latency;
     config.variable_refresh = saved.display.variable_refresh;
@@ -722,9 +723,10 @@ int main(int argc, char** argv) {
     std::unique_ptr<sys2::AudioWorker> audio;
     if (!options.mute) {
         sound = std::make_unique<app::AudioOutput>(saved.sound.device);
-        sound->set_volume(saved.sound.volume);
+        sound->set_volume(saved.sound.muted ? 0 : saved.sound.volume);
         sound->set_latency(saved.sound.latency_ms);
         sound->set_mono(saved.sound.mono);
+        sound->set_shape(saved.sound.night, saved.sound.balance);
         audio = std::make_unique<sys2::AudioWorker>([&](std::span<const std::int16_t> pcm) {
             // (On the worker's thread: its crashes and uncaught exceptions are reported too.)
             thread_local const bool reporting = (app::report_crashes_on_this_thread(), true);
@@ -931,9 +933,10 @@ int main(int argc, char** argv) {
         if (input.focused() == background) input.set_focused(!background);
 #endif
         if (sound) {
-            sound->set_volume(input.settings.sound.volume);   // the menu's slider
+            sound->set_volume(input.settings.sound.muted ? 0 : input.settings.sound.volume);   // the menu's slider
             sound->set_latency(input.settings.sound.latency_ms);
             sound->set_mono(input.settings.sound.mono);
+            sound->set_shape(input.settings.sound.night, input.settings.sound.balance);
             sound->set_device(input.settings.sound.device);   // and its device (reopened with the next sound)
             if (SDL_GetTicks() >= audio_retry_at && !(SDL_WasInit(SDL_INIT_AUDIO) & SDL_INIT_AUDIO)) {
                 if (audio) audio->drain();
@@ -1014,6 +1017,7 @@ int main(int argc, char** argv) {
         else input.apply(machine.inputs);
         record_frame(frame);
     };
+    std::uint64_t worked_from = SDL_GetTicksNS();   // since when the game has worked on this frame (F3)
     scheduler.on_frame = [&](std::uint64_t frame) {
         profile::FrameMark frame_profile(profiler.get(), frame);
         events();
@@ -1061,17 +1065,21 @@ int main(int argc, char** argv) {
             if (!sound->pause()) app::log("apb: audio pause: %s", SDL_GetError());
         }
         const bool paused = menu.is_open() || away();
+        std::uint64_t menu_drawn = 0;
         while ((menu.is_open() || away()) && !quit) {
+            // An open menu nobody touches is drawn four times a second: its page stays as it is.
+            const bool still = !away() && menu.resting() && SDL_GetTicks() - menu_drawn < app::Menu::resting_ms;
             // Away from the window, the picture stays with a note that the
             // game is paused (nothing is drawn while it's minimised).
-            if (!background && !(SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED)) {
+            if (!still && !background && !(SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED)) {
+                menu_drawn = SDL_GetTicks();
                 renderer->write_back_buffer(pixels.data());
                 menu.frame(away());
                 if (renderer->present()) start_over();
                 if (renderer->lost()) graphics_anew(frame);
             }
             if (away()) SDL_Delay(50);
-            else if (!renderer->config().lock_to_display || !renderer->config().vsync) SDL_Delay(16);   // only a locked FIFO waits by itself
+            else if (still || !renderer->config().lock_to_display || !renderer->config().vsync) SDL_Delay(16);   // only a locked FIFO waits by itself
             events();
             app::rest_screen(true);
             // Keeps the menu's meters live. Into a copy: the board's inputs
@@ -1089,11 +1097,18 @@ int main(int argc, char** argv) {
             app::rest_screen(false);
             menu.pause_frame_times();
             lock_frames = -30;
+            worked_from = SDL_GetTicksNS();
             if (profiler) profiler->reset_interval();
         }
         if (quit) throw game::Stop{game::Stop::frames, "closed"};
         { profile::Scope measured(profiler.get(), profile::Stage::upload); renderer->write_back_buffer(pixels.data()); }
         { profile::Scope measured(profiler.get(), profile::Stage::ui); menu.frame(); }
+        menu.frame_work(SDL_GetTicksNS() - worked_from);
+        // (The next frame's work is counted from this one's end, however it is left.)
+        struct Ended {
+            std::uint64_t& at;
+            ~Ended() { at = SDL_GetTicksNS(); }
+        } const ended{worked_from};
         host::report_game_work(static_cast<std::int64_t>(frame_ns));   // (Android: what this frame took of its time)
         // Pace to the board's clock: frame n is due n frame-times after the
         // start. Falling more than a few frames behind restarts the count,
@@ -1188,6 +1203,26 @@ int main(int argc, char** argv) {
         report_save_failure();
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "APB: save failed", eeprom.error().c_str(), window);
     }
+#if !defined(QILIN_IOS)
+    // The window's size, for the next start (not a full-screen, maximised or minimised one's).
+    if (!(SDL_GetWindowFlags(window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED | SDL_WINDOW_MINIMIZED))) {
+        int window_w = 0, window_h = 0;
+        if (SDL_GetWindowSize(window, &window_w, &window_h) && window_w > 0 && window_h > 0) {
+            input.settings.display.window_width = window_w;
+            input.settings.display.window_height = window_h;
+        }
+        // Its place too. (Wayland doesn't tell programs where their windows are.)
+        const char* driver = SDL_GetCurrentVideoDriver();
+        int window_x = 0, window_y = 0;
+        if (!(driver && std::string_view(driver) == "wayland") && SDL_GetWindowPosition(window, &window_x, &window_y))
+            input.settings.display.window_place = {window_x, window_y};
+        input.settings.display.window_maximized = false;
+    } else if (!(SDL_GetWindowFlags(window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MINIMIZED))) {
+        input.settings.display.window_maximized = true;   // (the size and place kept are the window's from before)
+    }
+    // Gone at once: what is still to be written is written behind it.
+    SDL_HideWindow(window);
+#endif
     app_watch.keep = nullptr;   // (saved just now)
     machine.sound_sink = nullptr;
     audio.reset();   // join before destroying the playback stream
@@ -1224,24 +1259,6 @@ int main(int argc, char** argv) {
     machine.on_vblank = nullptr;
     menu.finish_pending_capture();
     menu_owner.reset();
-#if !defined(QILIN_IOS)
-    // The window's size, for the next start (not a full-screen, maximised or minimised one's).
-    if (!(SDL_GetWindowFlags(window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED | SDL_WINDOW_MINIMIZED))) {
-        int window_w = 0, window_h = 0;
-        if (SDL_GetWindowSize(window, &window_w, &window_h) && window_w > 0 && window_h > 0) {
-            input.settings.display.window_width = window_w;
-            input.settings.display.window_height = window_h;
-        }
-        // Its place too. (Wayland doesn't tell programs where their windows are.)
-        const char* driver = SDL_GetCurrentVideoDriver();
-        int window_x = 0, window_y = 0;
-        if (!(driver && std::string_view(driver) == "wayland") && SDL_GetWindowPosition(window, &window_x, &window_y))
-            input.settings.display.window_place = {window_x, window_y};
-        input.settings.display.window_maximized = false;
-    } else if (!(SDL_GetWindowFlags(window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MINIMIZED))) {
-        input.settings.display.window_maximized = true;   // (the size and place kept are the window's from before)
-    }
-#endif
     if (!input.settings.save(settings_path)) app::log("apb: couldn't write the settings to %s", settings_path.c_str());
     app::host_quit_done();   // (all is written: Windows signing out needn't wait for the rest)
     input_owner.reset();

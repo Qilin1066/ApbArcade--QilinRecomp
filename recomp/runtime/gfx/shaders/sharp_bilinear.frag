@@ -27,5 +27,5 @@ void main() {
     const vec2 t = q - floor(q);
     const vec3 top = mix(texel(i), texel(i + ivec2(1, 0)), t.x);
     const vec3 bottom = mix(texel(i + ivec2(0, 1)), texel(i + ivec2(1, 1)), t.x);
-    colour = vec4(mix(top, bottom, t.y), 1.0);
+    colour = shown(mix(top, bottom, t.y));
 }

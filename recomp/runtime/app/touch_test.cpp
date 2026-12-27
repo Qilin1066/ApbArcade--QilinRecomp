@@ -225,10 +225,42 @@ void menu_touch() {
     }
 }
 
+// The controls the player moved.
+void moved() {
+    const TouchArea safe{40, 0, 800, 400};
+    const TouchLayout usual = touch_layout(safe, 1, 100, false);
+    TouchLayout l = usual;
+    move_touch_parts(l, safe, "");
+    CHECK(l == usual);
+    CHECK(touch_part_at(l, l.at(TouchKey::gas).x, l.at(TouchKey::gas).y) == 1 && touch_part_at(l, l.wheel.x, l.wheel.y) == 0);
+    std::string places = touch_places_with("", "Wheel", 0.5f, 0.5f);
+    places = touch_places_with(places, "Gas", 0.25f, 0.5f);
+    places = touch_places_with(places, "Wheel", 0.7f, 0.5f);   // (moved again: one place each)
+    CHECK(places == "Gas=0.2500,0.5000;Wheel=0.7000,0.5000;" && good_touch_places(places) && !good_touch_places("Gas=0.5"));
+    move_touch_parts(l, safe, places);
+    CHECK(close_to(l.at(TouchKey::gas).x, 40 + 200) && close_to(l.at(TouchKey::gas).y, 200) && l.at(TouchKey::fire) == usual.at(TouchKey::fire));
+    CHECK(close_to(l.wheel.x, 40 + 560) && l.wheel_moved && !usual.wheel_moved);
+    // The wheel is taken hold of where it is now, and no longer anywhere on the side it was on.
+    TouchControls t;
+    t.place(l);
+    t.update(TouchMode::always, true, false, 1000);
+    t.down(1, 60, 390, 1000);
+    CHECK(!t.steering());
+    t.down(2, l.wheel.x, l.wheel.y - l.wheel.h * 0.8f, 1000);
+    t.move(2, l.wheel.x + l.wheel.w * 0.8f, l.wheel.y);
+    CHECK(t.steering() && close_to(static_cast<float>(t.take_turn()), 0.25f));
+    // None past the edge.
+    l = usual;
+    move_touch_parts(l, safe, "Coin=0,1;");
+    const TouchSpot& coin = l.at(TouchKey::coin);
+    CHECK(close_to(coin.x, 40 + coin.w) && close_to(coin.y, 400 - coin.h));
+}
+
 }  // namespace
 
 int main() {
     layouts();
+    moved();
     fingers();
     menu_touch();
     if (g_failures) std::printf("%d failed\n", g_failures);

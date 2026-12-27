@@ -261,6 +261,11 @@ bool damaged_settings(std::string_view text) {
     return text.find_first_not_of(" \t\r\n") == std::string_view::npos || text.find(std::string_view("\0\0\0\0", 4)) != std::string_view::npos;
 }
 
+bool settings_cut_short(std::string_view text, std::string_view last) {
+    constexpr std::string_view ending = "\ndsw1 = ";   // (what every version of this file has at its end)
+    return text.starts_with("# apb settings, written") && !text.contains(ending) && last.contains(ending);
+}
+
 void keep_good_settings(const std::string& path) {
     std::string text, kept;
     {
@@ -326,10 +331,10 @@ bool Settings::load(const std::string& path) {
     // setting was at its default, the controls and the ROM folder too: the file as the last good
     // start found it instead, the damaged one kept beside it. (After The Simpsons: Road Rage's.)
     recovered = false;
-    if (damaged_settings(text)) {
+    {
         std::string last;
         if (std::ifstream good(qilin::native_path(path + ".last"), std::ios::binary); good) last.assign(std::istreambuf_iterator<char>(good), {});
-        if (!damaged_settings(last)) {
+        if (!damaged_settings(last) && (damaged_settings(text) || settings_cut_short(text, last))) {
             if (!text.empty()) keep_damaged(path, text);
             text = std::move(last);
             recovered = true;
@@ -382,6 +387,7 @@ bool Settings::load(const std::string& path) {
     auto controls = [&](ControlSettings& c) {
         for (std::size_t i = 0; i < c.buttons.size(); ++i) c.buttons[i] = binding(button_keys[i]);
         for (std::size_t i = 0; i < c.drive.size(); ++i) c.drive[i] = binding(drive_keys[i]);
+        c.mute = binding("mute_sound");
         const auto steer = word("steering");
         c.steering = steer == "wheel" ? Steering::wheel : steer == "mouse" ? Steering::mouse : Steering::keys_and_pad;
         c.wheel_axis = binding("wheel_axis");
@@ -417,6 +423,13 @@ bool Settings::load(const std::string& path) {
     display.effect = effect == "pixel_art" ? gfx::Effect::pixel_art : effect == "crt" ? gfx::Effect::crt : gfx::Effect::none;
     display.scanlines = static_cast<float>(std::clamp(num("crt_scanlines", display.scanlines), 0.0, 1.0));
     display.mask = static_cast<float>(std::clamp(num("crt_mask", display.mask), 0.0, 1.0));
+    const auto percent = [&](std::string_view key, int least, int most) { return static_cast<int>(std::clamp(num(key, 100), double(least), double(most))); };
+    display.brightness = percent("brightness", DisplaySettings::brightness_least, DisplaySettings::brightness_most);
+    display.contrast = percent("contrast", DisplaySettings::brightness_least, DisplaySettings::brightness_most);
+    display.gamma = percent("gamma", DisplaySettings::gamma_least, DisplaySettings::gamma_most);
+    display.saturation = percent("saturation", 0, DisplaySettings::saturation_most);
+    const auto aid = word("colour_aid");
+    display.colour_aid = aid == "red" ? gfx::ColourAid::red : aid == "green" ? gfx::ColourAid::green : aid == "blue" ? gfx::ColourAid::blue : gfx::ColourAid::off;
     display.vsync = flag("vsync", true);
     display.low_latency = flag("low_latency", true);
     display.match_display = flag("match_display", false);
@@ -441,6 +454,9 @@ bool Settings::load(const std::string& path) {
     sound.device = std::string(get("sound_device"));
     sound.latency_ms = static_cast<int>(std::clamp(num("sound_latency", 0), 0.0, 200.0));
     sound.mono = flag("mono", false);
+    sound.muted = flag("muted", false);
+    sound.night = flag("night_mode", false);
+    sound.balance = static_cast<int>(std::clamp(num("balance", 0), -100.0, 100.0));
     rom_dir = std::string(get("rom_dir"));
     const auto shown = word("touch_controls");
     touch.mode = shown == "always" ? TouchMode::always : shown == "off" ? TouchMode::off : TouchMode::automatic;
@@ -448,6 +464,9 @@ bool Settings::load(const std::string& path) {
     touch.opacity = static_cast<int>(std::clamp(num("touch_opacity", 60), double(TouchSettings::opacity_least), 100.0));
     touch.wheel = static_cast<int>(std::clamp(num("touch_wheel", 100), double(TouchSettings::wheel_least), double(TouchSettings::wheel_most)));
     touch.left_handed = flag("touch_left_handed", false);
+    touch.places = std::string(get("touch_places"));
+    if (!good_touch_places(touch.places)) touch.places.clear();
+    touch.feel = flag("touch_feel", false);
     pause_unfocused = flag("pause_unfocused", true);
     pause_asleep = flag("pause_asleep", true);
     pause_controller_lost = flag("pause_controller_lost", false);
@@ -494,6 +513,7 @@ void write_controls(std::ostream& destination, const ControlSettings& c, const s
     };
     for (std::size_t i = 0; i < c.buttons.size(); ++i) binding(button_keys[i], c.buttons[i]);
     for (std::size_t i = 0; i < c.drive.size(); ++i) binding(drive_keys[i], c.drive[i]);
+    binding("mute_sound", c.mute);
     out << "steering = " << (c.steering == Steering::wheel ? "wheel" : c.steering == Steering::mouse ? "mouse" : "keys") << '\n';
     binding("wheel_axis", c.wheel_axis);
     out << "wheel_rotation = " << c.wheel.rotation << "\nwheel_counts_per_turn = " << c.wheel.counts_per_turn
@@ -538,7 +558,7 @@ bool built_in_key(const ControlSettings& c, int scancode, int button) {
     // A key bound to steer or accelerate is that control's alone too (Z bound to steer left no longer sounds the siren).
     for (const Binding& b : c.drive)
         if (b.kind == Binding::Kind::key && b.index == scancode) return false;
-    return true;
+    return !(c.mute.kind == Binding::Kind::key && c.mute.index == scancode);
 }
 
 bool Settings::save(const std::string& path) const {
@@ -605,6 +625,10 @@ std::string Settings::text() const {
                 display.vsync ? 1 : 0, display.match_display ? 1 : 0, display.fullscreen ? 1 : 0);
     const char* effect = display.effect == gfx::Effect::pixel_art ? "pixel_art" : display.effect == gfx::Effect::crt ? "crt" : "none";
     out << "effect = " << effect << "\ncrt_scanlines = " << display.scanlines << "\ncrt_mask = " << display.mask << '\n';
+    const char* aid = display.colour_aid == gfx::ColourAid::red ? "red" : display.colour_aid == gfx::ColourAid::green ? "green"
+                      : display.colour_aid == gfx::ColourAid::blue ? "blue" : "off";
+    out << strf("brightness = %d\ncontrast = %d\ngamma = %d\nsaturation = %d\ncolour_aid = %s\n", display.brightness, display.contrast,
+                display.gamma, display.saturation, aid);
     out << "monitor = " << display.monitor << "\ngpu = " << display.gpu << '\n';
     out << strf("low_latency = %d\nvariable_refresh = %d\n", display.low_latency ? 1 : 0, display.variable_refresh ? 1 : 0);
     out << "performance_overlay = " << (display.performance_overlay ? 1 : 0) << '\n';
@@ -618,10 +642,12 @@ std::string Settings::text() const {
                 ? menu_languages[static_cast<std::size_t>(display.menu_language - 1)] : "system") << '\n';
     out << "volume = " << sound.volume << "\nsound_device = " << sound.device << "\nsound_latency = " << sound.latency_ms
         << "\nmono = " << (sound.mono ? 1 : 0) << '\n';
+    out << strf("muted = %d\nnight_mode = %d\nbalance = %d\n", sound.muted ? 1 : 0, sound.night ? 1 : 0, sound.balance);
     out << "rom_dir = " << rom_dir << '\n';
     out << "touch_controls = " << (touch.mode == TouchMode::always ? "always" : touch.mode == TouchMode::off ? "off" : "auto") << '\n';
     out << strf("touch_size = %d\ntouch_opacity = %d\ntouch_wheel = %d\ntouch_left_handed = %d\n", touch.size, touch.opacity, touch.wheel,
                 touch.left_handed ? 1 : 0);
+    out << "touch_places = " << touch.places << "\ntouch_feel = " << (touch.feel ? 1 : 0) << '\n';
     out << "pause_unfocused = " << (pause_unfocused ? 1 : 0) << '\n';
     out << strf("pause_asleep = %d\npause_controller_lost = %d\n", pause_asleep ? 1 : 0, pause_controller_lost ? 1 : 0);
     out << strf("dsw0 = 0x%02x\ndsw1 = 0x%02x\n", static_cast<unsigned>(dsw0), static_cast<unsigned>(dsw1));
@@ -872,6 +898,8 @@ void Input::set_playing(bool value) {
     playing = effective;
     was_playing_ = effective;
     clear_quick();   // (a press in the menu or another window isn't the game's)
+    mute_held_ = true;
+    mute_pressed_ = false;
     if (effective) played_.clear();
     reset_motion();
     for (auto& d : devices_) start_force(d);
@@ -921,6 +949,20 @@ double Input::read(const Binding& b) const {
         return 0;
     default: return 0;
     }
+}
+
+bool Input::anything_held() const {
+    int count = 0;
+    const bool* const keys = SDL_GetKeyboardState(&count);
+    if (keys && std::any_of(keys, keys + count, [](bool down) { return down; })) return true;
+    return std::ranges::any_of(devices_, [](const Device& d) {
+        for (int b = 0; b < SDL_GetNumJoystickButtons(d.joystick); ++b)
+            if (SDL_GetJoystickButton(d.joystick, b)) return true;
+        for (int h = 0; h < SDL_GetNumJoystickHats(d.joystick); ++h)
+            if (SDL_GetJoystickHat(d.joystick, h) != SDL_HAT_CENTERED) return true;
+        return d.gamepad && (std::abs(int(SDL_GetGamepadAxis(d.gamepad, SDL_GAMEPAD_AXIS_LEFTX))) > 8000 ||
+                             std::abs(int(SDL_GetGamepadAxis(d.gamepad, SDL_GAMEPAD_AXIS_LEFTY))) > 8000);
+    });
 }
 
 void Input::handle(const SDL_Event& e) {
@@ -1091,9 +1133,23 @@ void Input::apply(sys2::Inputs& in) {
         if (playing && binding.kind != Binding::Kind::none && read(binding) > ((bound_held_ & bit) ? 0.35 : 0.5)) bound_now |= bit;
     }
     bound_held_ = bound_now;
+    const bool mute = !playing || (settings.mute.kind != Binding::Kind::none && read(settings.mute) > (mute_held_ ? 0.35 : 0.5));
+    if (playing && mute && !mute_held_) mute_pressed_ = true;
+    mute_held_ = mute;
     auto bound = [&](Button b) { return (bound_now & (1u << static_cast<int>(b))) != 0; };
     const bool live = playing;   // while the menu is open, the cabinet's controls rest
     const bool reading = live || focused_;   // the menu's meters: read while it's open, not while another window has the controls
+
+    // A pad without triggers (a single Joy-Con held sideways, a SNES-style pad) has the gas on its right shoulder
+    // button, and one without Back the coin on its left one.
+    auto shoulder_for = [&](SDL_GamepadButton shoulder, const auto& lacks) {
+        return std::ranges::any_of(devices_, [&](const Device& d) {
+            return d.gamepad && lacks(d) && (SDL_GetGamepadButton(d.gamepad, shoulder) ||
+                                 std::ranges::find(quick_pad_, std::pair{d.id, static_cast<int>(shoulder)}) != quick_pad_.end());
+        });
+    };
+    const bool shoulder_gas = shoulder_for(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, [](const Device& d) { return !SDL_GamepadHasAxis(d.gamepad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER); });
+    const bool shoulder_coin = shoulder_for(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, [](const Device& d) { return !SDL_GamepadHasButton(d.gamepad, SDL_GAMEPAD_BUTTON_BACK); });
 
     // Back (coin 1) and Start (siren/start), which together are the menu's.
     const bool back = pad(SDL_GAMEPAD_BUTTON_BACK), start = pad(SDL_GAMEPAD_BUTTON_START);
@@ -1114,7 +1170,7 @@ void Input::apply(sys2::Inputs& in) {
     const bool b1_raw = key_down(SDL_SCANCODE_LCTRL, 0) || key_down(SDL_SCANCODE_Z, 0) || pad(SDL_GAMEPAD_BUTTON_SOUTH) || bound(Button::one) || touch_.siren;
     const bool b2 = key_down(SDL_SCANCODE_LALT, 1) || key_down(SDL_SCANCODE_X, 1) || pad(SDL_GAMEPAD_BUTTON_EAST) || bound(Button::two) || touch_.fire;
     const bool b3 = key_down(SDL_SCANCODE_SPACE, 2) || key_down(SDL_SCANCODE_C, 2) || pad(SDL_GAMEPAD_BUTTON_WEST) || bound(Button::three);
-    const bool c1 = key_down(SDL_SCANCODE_5, 3) || bound(Button::coin_left) || touch_.coin;
+    const bool c1 = key_down(SDL_SCANCODE_5, 3) || bound(Button::coin_left) || touch_.coin || shoulder_coin;
     const bool c2 = key_down(SDL_SCANCODE_6, 4) || bound(Button::coin_right);
     const bool c3 = key_down(SDL_SCANCODE_9, 5) || bound(Button::service);
     // Held when play resumed: ignored until released (bit per control).
@@ -1143,7 +1199,7 @@ void Input::apply(sys2::Inputs& in) {
     // as a foot would.
     double travel = 0;
     if (pedal_device) travel = controls::pedal_travel(axis_of(pedal_device->joystick, settings.pedal_axis.index), settings.pedal);
-    int target = key_down(SDL_SCANCODE_UP) || pad(SDL_GAMEPAD_BUTTON_DPAD_UP) ? 0x3f : 0;
+    int target = key_down(SDL_SCANCODE_UP) || pad(SDL_GAMEPAD_BUTTON_DPAD_UP) || shoulder_gas ? 0x3f : 0;
     // A bound gas control: an axis gives its travel as it is, a key or button floors the pedal as Up does.
     if (const Binding& gas = settings.drive[static_cast<std::size_t>(Drive::gas)]; playing && !gas.empty()) {
         const double v = read(gas);

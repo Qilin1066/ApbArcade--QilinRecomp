@@ -55,6 +55,26 @@ constexpr const char* close_label = "Close (Esc)";
 constexpr std::uint64_t banner_ms = 6000;   // how long a capture's file name shows
 constexpr unsigned capture_frames = 4;      // F9: this many pictures in a row
 
+#if defined(__ANDROID__)
+// A touch of the phone's own motor, for a finger that pressed a control drawn on the screen.
+void tap() {
+    static SDL_Haptic* const motor = [] {   // (for as long as the program runs)
+        SDL_Haptic* found = nullptr;
+        int count = 0;
+        SDL_HapticID* const ids = SDL_InitSubSystem(SDL_INIT_HAPTIC) ? SDL_GetHaptics(&count) : nullptr;
+        for (int i = 0; ids && i < count && !found; ++i) {
+            found = SDL_OpenHaptic(ids[i]);
+            if (found && !SDL_InitHapticRumble(found)) SDL_CloseHaptic(found), found = nullptr;
+        }
+        SDL_free(ids);
+        return found;
+    }();
+    if (motor) SDL_PlayHapticRumble(motor, 0.5f, 20);
+}
+#else
+void tap() {}
+#endif
+
 // The window's format, which ImGui's pipeline info points at for as long as it lives.
 VkFormat window_format = VK_FORMAT_UNDEFINED;
 
@@ -313,7 +333,8 @@ void Menu::set_open(bool open) {
     listening_button_ = -1;
     finding_wheel_ = false;
     measuring_ = false;
-    peek_ = close_asked_ = false;
+    peek_ = close_asked_ = arranging_ = testing_ = false;
+    active_ms_ = SDL_GetTicks();
     paused_why_.clear();
     about_note_.clear();
     preview_input_.clear();
@@ -333,7 +354,7 @@ void Menu::pause_for(std::string why) {
 
 bool Menu::key_bound(int scancode) const {
     const auto is = [&](const Binding& b) { return b.kind == Binding::Kind::key && b.index == scancode; };
-    return std::ranges::any_of(input_.settings.buttons, is) || std::ranges::any_of(input_.settings.drive, is);
+    return std::ranges::any_of(input_.settings.buttons, is) || std::ranges::any_of(input_.settings.drive, is) || is(input_.settings.mute);
 }
 
 // "APB 2026-12-24 18-04-05.png", with " (2)" and on for more in one second. The game's own pixels
@@ -419,8 +440,27 @@ void Menu::take_written() {
     }
 }
 
+void Menu::toggle_mute() {
+    SoundSettings& sound = input_.settings.sound;
+    sound.muted = !sound.muted;
+    save();
+    notify(sound.muted ? "Sound off" : "Sound on");
+}
+
+bool Menu::resting() const {
+    if (!open_ || SDL_GetTicks() - active_ms_ < rest_after_ms) return false;
+    if (peek_ || arranging_ || testing_ || measuring_ || quit_ || close_asked_ || frames_wanted_ || listening_button_ >= 0 ||
+        input_.listening() != Input::Listen::none || touch_try_until_ != 0) return false;
+    return !menu_step_.pointer && !menu_step_.scrolls && !::ImGui::IsAnyMouseDown() && !input_.anything_held();
+}
+
 void Menu::handle(const SDL_Event& e) {
     idle_cursor_.event(e);
+    // (A stick or wheel that trembles where it rests isn't somebody at the menu.)
+    if (open_ && !(e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && std::abs(static_cast<int>(e.gaxis.value)) <= 8000) &&
+        !(e.type == SDL_EVENT_JOYSTICK_AXIS_MOTION && std::abs(static_cast<int>(e.jaxis.value)) <= 8000) && e.type != SDL_EVENT_JOYSTICK_UPDATE_COMPLETE &&
+        e.type != SDL_EVENT_GAMEPAD_UPDATE_COMPLETE)
+        active_ms_ = SDL_GetTicks();
     if (e.type == SDL_EVENT_LOCALE_CHANGED && input_.settings.display.menu_language == 0) qilin::text::choose_language(0);
     switch (e.type) {
     case SDL_EVENT_FINGER_DOWN:
@@ -555,14 +595,58 @@ void Menu::handle(const SDL_Event& e) {
     }
 }
 
-void Menu::place_touch() {
+TouchArea Menu::touch_area() const {
     int width = 0, height = 0;
-    if (!SDL_GetWindowSize(window_, &width, &height) || width <= 0 || height <= 0) return;
+    if (!SDL_GetWindowSize(window_, &width, &height) || width <= 0 || height <= 0) return {};
     SDL_Rect safe{};
     if (!SDL_GetWindowSafeArea(window_, &safe) || safe.w <= 0 || safe.h <= 0) safe = {0, 0, width, height};
+    return {static_cast<float>(safe.x), static_cast<float>(safe.y), static_cast<float>(safe.w), static_cast<float>(safe.h)};
+}
+
+void Menu::place_touch() {
+    const TouchArea safe = touch_area();
+    if (safe.w <= 0 || safe.h <= 0) return;
     const TouchSettings& s = input_.settings.touch;
-    touch_.place(touch_layout({static_cast<float>(safe.x), static_cast<float>(safe.y), static_cast<float>(safe.w), static_cast<float>(safe.h)},
-                              touch_unit(), s.size, s.left_handed));
+    TouchLayout layout = touch_layout(safe, touch_unit(), s.size, s.left_handed);
+    move_touch_parts(layout, safe, s.places);
+    touch_.place(layout);
+}
+
+void Menu::move_part(float x, float y) {
+    const TouchArea safe = touch_area();
+    if (moving_ >= kTouchPartCount || safe.w <= 0 || safe.h <= 0) return;
+    std::string& places = input_.settings.touch.places;
+    places = touch_places_with(places, kTouchParts[moving_], (x + grab_x_ - safe.x) / safe.w, (y + grab_y_ - safe.y) / safe.h);
+}
+
+void Menu::draw_arranging() {
+    place_touch();
+    draw_touch(ImGui::GetBackgroundDrawList(), touch_.layout(), true);
+    const Area at = safe_area(window_);
+    ImGui::SetNextWindowPos(ImVec2(at.WorkPos.x + at.WorkSize.x / 2, at.WorkPos.y + at.WorkSize.y * 0.42f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowBgAlpha(0.75f);
+    ImGui::Begin("##arranging", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+    ImGui::PushTextWrapPos(ImGui::GetFontSize() * 14.0f);
+    ImGui::TextUnformatted("Drag each control to where your thumb is.");
+    ImGui::PopTextWrapPos();
+    if (ImGui::Button("Done")) arranging_ = false;
+    ImGui::SetItemDefaultFocus();
+    if (ImGui::Button("All back to their places")) input_.settings.touch.places.clear();
+    const ImVec2 from = ImGui::GetWindowPos(), wide = ImGui::GetWindowSize();
+    arranging_window_ = {from.x, from.y, wide.x, wide.y};
+    ImGui::End();
+    // The mouse; a finger is taken where it lands (finger()).
+    if (moving_by_ != 0) return;
+    const ImGuiIO& io = ImGui::GetIO();
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) moving_ = kTouchPartCount;
+    else if (moving_ < kTouchPartCount) move_part(io.MousePos.x, io.MousePos.y);
+    if (!io.WantCaptureMouse && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        moving_ = touch_part_at(touch_.layout(), io.MousePos.x, io.MousePos.y);
+        if (moving_ < kTouchPartCount) {
+            const TouchSpot part = touch_part(touch_.layout(), moving_);
+            grab_x_ = part.x - io.MousePos.x, grab_y_ = part.y - io.MousePos.y;
+        }
+    }
 }
 
 void Menu::finger(const SDL_Event& e) {
@@ -580,6 +664,21 @@ void Menu::finger(const SDL_Event& e) {
         if (peek_) {   // a touch comes back from looking at the picture, and presses nothing in the menu
             if (down) peek_ = false;
             return;
+        }
+        if (arranging_) {   // the controls being moved: the finger holds the one it lands on
+            if (id == moving_by_ && !down) {
+                if (e.type == SDL_EVENT_FINGER_MOTION) move_part(x, y);
+                else moving_ = kTouchPartCount, moving_by_ = 0;
+                return;
+            }
+            const TouchArea& w = arranging_window_;
+            if (down && moving_by_ == 0 && !(x >= w.x && x < w.x + w.w && y >= w.y && y < w.y + w.h)) {
+                moving_ = touch_part_at(touch_.layout(), x, y);
+                if (moving_ == kTouchPartCount) return;
+                const TouchSpot part = touch_part(touch_.layout(), moving_);
+                moving_by_ = id, grab_x_ = part.x - x, grab_y_ = part.y - y;
+                return;
+            }
         }
         if (down && listening_button_ >= 0) {   // a control waits for a key or a button: a finger gives it up
             input_.stop_listening();
@@ -600,6 +699,7 @@ void Menu::finger(const SDL_Event& e) {
     } else {
         touch_.up(id, e.type == SDL_EVENT_FINGER_UP, now);
     }
+    if (const std::uint32_t pressed = touch_.pressed(); input_.settings.touch.feel && (pressed & ~std::exchange(felt_, pressed))) tap();
     if (touch_.take_settings()) toggle();
     else input_.set_touch(touch_.state(), touch_.take_turn());
 }
@@ -737,12 +837,18 @@ void Menu::touch_section() {
     slider("How solid they are", &s.opacity, TouchSettings::opacity_least, 100);
     ImGui::SliderInt(labelled("How quickly the wheel turns"), &s.wheel, TouchSettings::wheel_least, TouchSettings::wheel_most, "%d%%", ImGuiSliderFlags_AlwaysClamp);
     trying |= ImGui::Checkbox("Left-handed (steer on the right)", &s.left_handed);
+#if defined(__ANDROID__)
+    if (ImGui::Checkbox("Feel each press (the phone's motor)", &s.feel) && s.feel) tap();
+#endif
+    if (ImGui::Button("Move the controls...")) arranging_ = true, moving_ = kTouchPartCount, moving_by_ = 0;
     // Shown over the menu while they change.
     const std::uint64_t now = SDL_GetTicks();
     if (trying) touch_try_until_ = now + 1200;
     if (now < touch_try_until_) {
         place_touch();
         draw_touch(ImGui::GetForegroundDrawList(), touch_.layout(), true);
+    } else {
+        touch_try_until_ = 0;
     }
 }
 
@@ -758,6 +864,7 @@ void Menu::notify(std::string text) {
 void Menu::frame(bool away) {
     if (ok_) idle_cursor_.update(window_);
     take_written();
+    if (input_.take_mute() && ok_ && !open_) toggle_mute();
     const std::uint64_t now = SDL_GetTicks();
     std::erase_if(notices_, [&](const Notice& n) { return n.until <= now; });
     // Finish partial reports if the game pauses or no readable frame arrives for a second.
@@ -806,7 +913,7 @@ void Menu::frame(bool away) {
         picture = {touch_.layout(), touch_.show(), touch_.pressed(), touch_.state().gas, touch_.angle(), touch_.steering(), input_.settings.touch.opacity};
     if (picture.show != TouchControls::Show::none && picture == touch_drawn_) return;
     touch_drawn_ = picture;
-    if ((touch || touch_try_until_) && !touch_font_) {
+    if ((touch || touch_try_until_ || arranging_) && !touch_font_) {
         auto* const fonts = ImGui::GetIO().Fonts;
         if (fonts->Fonts.empty()) fonts->AddFontDefault();   // (the menu's stays the first)
         touch_font_ = fonts->AddFontDefaultVector();
@@ -834,7 +941,8 @@ void Menu::frame(bool away) {
     ImGui::NewFrame();
     menu_finger_scroll();
     if (touch) draw_touch(ImGui::GetBackgroundDrawList(), touch_.layout(), touch_.show() == TouchControls::Show::all);
-    if (!open_ || !peek_) draw(away, hint, times);
+    if (open_ && !peek_ && arranging_) draw_arranging();
+    else if (!open_ || !peek_) draw(away, hint, times);
     ImGui::Render();
     if (close_asked_) {
         close_asked_ = false;
@@ -1052,6 +1160,27 @@ void Menu::finish_capture(bool exiting) {
     });
 }
 
+// The game's own speed (and nothing is missing), the display, or the graphics card or the processor, told apart by how much
+// of its time the game worked on the frames. Looked at once a second.
+const char* Menu::held_back() {
+    const std::uint64_t now = SDL_GetTicks();
+    if (looked_ms_ && now - looked_ms_ < 1000) return held_back_;
+    looked_ms_ = now;
+    const std::uint64_t frames = std::exchange(worked_frames_, 0), worked = std::exchange(worked_ns_, 0);
+    std::array<float, 60> samples;
+    const auto recent = frame_times_.recent(samples);
+    float sum = 0;
+    for (const float ms : recent) sum += ms;
+    if (open_ || frames < 10 || recent.size() < samples.size() || sum <= 0) return held_back_ = nullptr;
+    const double fps = 1000.0 * static_cast<double>(recent.size()) / static_cast<double>(sum);
+    double hz = 0;
+    (void)display_repeats(window_, input_.settings.display, &hz, !no_vsync);
+    if (fps >= game_hz * 0.97) held_back_ = "full speed";
+    else if (input_.settings.display.vsync && !no_vsync && hz > 0 && hz < game_hz * 0.97 && fps >= hz * 0.97) held_back_ = "held by the display";
+    else held_back_ = static_cast<double>(worked) / 1e6 / static_cast<double>(frames) * fps > 500.0 ? "held by the processor" : "held by the graphics card";
+    return held_back_;
+}
+
 // F3: how evenly frames reach the screen, at the top left.
 void Menu::draw_frame_times() {
     const Area safe = safe_area(window_);
@@ -1067,6 +1196,7 @@ void Menu::draw_frame_times() {
         ::ImGui::Text("%.1f fps  %.2f ms", ft.fps, ft.average_ms);
         ImGui::Text("1%% low %.1f  0.1%% low %.1f", ft.low1_fps, ft.low01_fps);
         ImGui::Text("worst %.1f ms", ft.worst_ms);
+        if (const char* const by = held_back()) ImGui::TextUnformatted(by);
         // The game makes 60.1 frames a second, as the cabinet did; "match the
         // display" shows each one a whole number of times.
         double hz = 0;
@@ -1100,6 +1230,61 @@ bool Menu::asked_first(const char* title, const char* question, const char* keep
     return agreed;
 }
 
+// What the controllers do now: which of the cabinet's controls the player's own bindings press, and each one's sticks,
+// triggers, buttons and battery.
+void Menu::live_input() {
+    testing_ = ImGui::TreeNode("Test the controllers");
+    if (!testing_) return;
+    const float r = ImGui::GetFontSize() * 2.0f;
+    for (const auto& d : input_.devices()) {
+        ::ImGui::TextUnformatted(d.name.c_str());
+        int charge = -1;
+        if (const SDL_PowerState power = SDL_GetJoystickPowerInfo(d.joystick, &charge); charge >= 0 && power != SDL_POWERSTATE_NO_BATTERY)
+            ImGui::TextDisabled(power == SDL_POWERSTATE_ON_BATTERY ? "battery %d%%" : "battery %d%%, charging", charge);
+        // The buttons held, by the name SDL has for them on a gamepad and by number elsewhere.
+        std::string held;
+        const auto add = [&](const std::string& name) { held += (held.empty() ? "" : ", ") + name; };
+        if (d.gamepad) {
+            for (int b = 0; b < SDL_GAMEPAD_BUTTON_COUNT; ++b)
+                if (const auto button = static_cast<SDL_GamepadButton>(b); SDL_GetGamepadButton(d.gamepad, button))
+                    if (const char* const name = SDL_GetGamepadStringForButton(button)) add(name);
+        } else {
+            for (int b = 0; b < SDL_GetNumJoystickButtons(d.joystick); ++b)
+                if (SDL_GetJoystickButton(d.joystick, b)) add(std::to_string(b + 1));
+        }
+        ::ImGui::TextUnformatted(held.empty() ? "-" : held.c_str());
+        ImDrawList* const list = ImGui::GetWindowDrawList();
+        const ImU32 rim = ImGui::GetColorU32(ImGuiCol_TextDisabled), mark = ImGui::GetColorU32(ImGuiCol_CheckMark);
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        if (d.gamepad) {
+            const auto axis = [&](SDL_GamepadAxis a) { return static_cast<float>(SDL_GetGamepadAxis(d.gamepad, a)) / 32767.0f; };
+            const float xs[] = {axis(SDL_GAMEPAD_AXIS_LEFTX), axis(SDL_GAMEPAD_AXIS_RIGHTX)}, ys[] = {axis(SDL_GAMEPAD_AXIS_LEFTY), axis(SDL_GAMEPAD_AXIS_RIGHTY)},
+                        ts[] = {axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER), axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)};
+            for (int k = 0; k < 2; ++k) {
+                const ImVec2 centre(at.x + r + static_cast<float>(k) * r * 2.5f, at.y + r);
+                list->AddCircle(centre, r, rim);
+                list->AddCircle(centre, r * static_cast<float>(controls::Rate{}.deadzone), rim);
+                list->AddCircleFilled(ImVec2(centre.x + xs[k] * r, centre.y + ys[k] * r), r * 0.12f, mark);
+                const ImVec2 low(at.x + r * 5.2f + static_cast<float>(k) * r * 0.7f, at.y + 2 * r);
+                list->AddRectFilled(ImVec2(low.x, low.y - 2 * r * ts[k]), ImVec2(low.x + r * 0.45f, low.y), mark);
+                list->AddRect(ImVec2(low.x, at.y), ImVec2(low.x + r * 0.45f, low.y), rim);
+            }
+            ImGui::Dummy(ImVec2(r * 7.0f, 2 * r));
+        } else {
+            // A wheel's or pedals' axes, each a line with a mark on it.
+            const int axes = std::min(SDL_GetNumJoystickAxes(d.joystick), 8);
+            for (int a = 0; a < axes; ++a) {
+                const float y = at.y + r * (0.25f + 0.5f * static_cast<float>(a)), x = at.x + r * 3.5f * (1 + static_cast<float>(SDL_GetJoystickAxis(d.joystick, a)) / 32768.0f);
+                list->AddLine(ImVec2(at.x, y), ImVec2(at.x + r * 7.0f, y), rim);
+                list->AddCircleFilled(ImVec2(x, y), r * 0.12f, mark);
+            }
+            ImGui::Dummy(ImVec2(r * 7.0f, r * 0.5f * static_cast<float>(axes)));
+        }
+    }
+    ImGui::TextDisabled("A stick resting outside the inner ring drifts.");
+    ImGui::TreePop();
+}
+
 void Menu::controls_tab() {
     ImGui::SeparatorText("Controllers");
     if (input_.devices().empty()) ImGui::TextDisabled("%s", touch_device_ ? "None connected: touch the screen in the game to play with the controls drawn on it."
@@ -1112,6 +1297,8 @@ void Menu::controls_tab() {
         if (SDL_IsJoystickHaptic(d.joystick)) ImGui::BulletText("%s (%s; %d axes, %d buttons; force feedback)", d.name.c_str(), Input::type_name(d.type), axes, buttons);
         else ImGui::BulletText("%s (%s; %d axes, %d buttons)", d.name.c_str(), Input::type_name(d.type), axes, buttons);
     }
+    if (!input_.devices().empty()) live_input();
+    else testing_ = false;
     if (ImGui::Button("Save controller diagnostics")) {
         auto path = qilin::native_path(path_).parent_path() / "controllers.txt";
         const auto utf8 = path.u8string();
@@ -1355,11 +1542,12 @@ void Menu::buttons_section() {
                                     key(SDL_SCANCODE_5) + ", gamepad Back", key(SDL_SCANCODE_6), key(SDL_SCANCODE_9),
                                     key(SDL_SCANCODE_LEFT) + ", gamepad stick or d-pad left",
                                     key(SDL_SCANCODE_RIGHT) + ", gamepad stick or d-pad right",
-                                    key(SDL_SCANCODE_UP) + ", gamepad right trigger or d-pad up"};
-    constexpr int buttons = static_cast<int>(Button::count), rows = buttons + static_cast<int>(Drive::count);
+                                    key(SDL_SCANCODE_UP) + ", gamepad right trigger or d-pad up", "(none)"};
+    // (The last row isn't the cabinet's: the player's own key or button for the sound.)
+    constexpr int buttons = static_cast<int>(Button::count), mute = buttons + static_cast<int>(Drive::count), rows = mute + 1;
     // A row's binding: the buttons and coins, then the driving controls (a raw joystick's stick or buttons).
     const auto row = [&](int i) -> Binding& {
-        return i < buttons ? s.buttons[static_cast<std::size_t>(i)] : s.drive[static_cast<std::size_t>(i - buttons)];
+        return i == mute ? s.mute : i < buttons ? s.buttons[static_cast<std::size_t>(i)] : s.drive[static_cast<std::size_t>(i - buttons)];
     };
     if (ImGui::BeginTable("buttons", 4, ImGuiTableFlags_RowBg)) {
         // Set widths: with the page's text wrapping, a column sized by what's
@@ -1376,7 +1564,7 @@ void Menu::buttons_section() {
             ImGui::PushID(i);
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
-            ImGui::TextUnformatted(i < buttons ? button_names[static_cast<std::size_t>(i)] : drive_names[static_cast<std::size_t>(i - buttons)]);
+            ImGui::TextUnformatted(i == mute ? "Mute the sound" : i < buttons ? button_names[static_cast<std::size_t>(i)] : drive_names[static_cast<std::size_t>(i - buttons)]);
             ImGui::TableNextColumn();
             ImGui::TextDisabled("%s", defaults[i].c_str());
             ImGui::TableNextColumn();
@@ -1425,6 +1613,7 @@ void Menu::display_tab() {
     const auto apply = [&] {
         renderer_.set_scaling(original_display_ ? gfx::Scaling::integer : d.scaling, !original_display_ && d.smooth);
         renderer_.set_effect(original_display_ ? gfx::Effect::none : d.effect, d.scanlines, d.mask);
+        renderer_.set_colours(d.colours(original_display_));
         renderer_.set_vsync(d.vsync && !no_vsync);
         renderer_.set_present(d.low_latency, d.variable_refresh);
     };
@@ -1507,7 +1696,30 @@ void Menu::display_tab() {
             ImGui::TextDisabled("APB's monitor stood upright, so its scanlines run down the screen. They show best at Whole "
                                 "multiples, or a large window: they fade out below about two screen pixels per line.");
         }
+        if (ImGui::TreeNode("Colours")) {
+            const auto percent = [&](const char* label, int& value, int least, int most) {
+                changed |= ImGui::SliderInt(labelled(label), &value, least, most, "%d%%", ImGuiSliderFlags_AlwaysClamp);
+            };
+            percent("Brightness", d.brightness, DisplaySettings::brightness_least, DisplaySettings::brightness_most);
+            percent("Contrast", d.contrast, DisplaySettings::brightness_least, DisplaySettings::brightness_most);
+            percent("Gamma (higher: lighter shadows)", d.gamma, DisplaySettings::gamma_least, DisplaySettings::gamma_most);
+            percent("Saturation", d.saturation, 0, DisplaySettings::saturation_most);
+            static constexpr const char* aids[] = {"Off", "Red looks weak", "Green looks weak", "Blue looks weak"};
+            int aid = static_cast<int>(d.colour_aid);
+            if (ImGui::Combo(labelled("Aid for colour blindness"), &aid, aids, 4)) d.colour_aid = static_cast<gfx::ColourAid>(aid), changed = true;
+            if (ImGui::Button("The game's own colours")) {
+                d.brightness = d.contrast = d.gamma = d.saturation = 100, d.colour_aid = gfx::ColourAid::off;
+                changed = true;
+            }
+            ImGui::TreePop();
+        }
     }
+    if (ImGui::Button("Least delay")) {
+        d.vsync = false, d.low_latency = true;
+        input_.settings.sound.latency_ms = 0;
+        changed = true;
+    }
+    ImGui::TextDisabled("No vsync (the picture may tear) and no extra sound latency.");
     changed |= ImGui::Checkbox("Vsync (off: the lowest latency, may tear)", &d.vsync);
     if (no_vsync) ImGui::TextDisabled("Off for this run: apb was started with --no-vsync.");
     ImGui::BeginDisabled(!d.vsync);
@@ -1585,6 +1797,7 @@ void Menu::display_tab() {
                     "Keep mine", "Back to the defaults##yes")) {
         const DisplaySettings usual;
         d.scaling = usual.scaling, d.smooth = usual.smooth, d.effect = usual.effect, d.scanlines = usual.scanlines, d.mask = usual.mask;
+        d.brightness = usual.brightness, d.contrast = usual.contrast, d.gamma = usual.gamma, d.saturation = usual.saturation, d.colour_aid = usual.colour_aid;
         d.vsync = usual.vsync, d.match_display = usual.match_display, d.low_latency = usual.low_latency, d.variable_refresh = usual.variable_refresh;
         d.performance_overlay = usual.performance_overlay, d.menu_size = usual.menu_size;
         original_display_ = false;
@@ -1609,6 +1822,7 @@ void Menu::game_tab() {
     ImGui::SeparatorText("Sound");
     SoundSettings& sound = input_.settings.sound;
     ImGui::SliderInt(labelled("Volume"), &sound.volume, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::Checkbox("Mute (the volume stays as it is)", &sound.muted);
 #if !defined(QILIN_MENU_HANDHELD)
     // Off: the game and its sound go on behind another window (attract mode on a second
     // display, say); its controls rest until the window is in front again.
@@ -1639,6 +1853,9 @@ void Menu::game_tab() {
     ImGui::TextDisabled("0 is the quickest. More if the sound crackles (a Bluetooth headset, a busy PC); the game adds some by itself for a while when it does.");
 #endif
     ImGui::Checkbox("Mono (both sides the same)", &sound.mono);
+    ImGui::Checkbox("Night mode", &sound.night);
+    ImGui::TextDisabled("(loud moments quieter, quiet ones louder)");
+    ImGui::SliderInt(labelled("Balance (left, right)"), &sound.balance, -100, 100, "%d", ImGuiSliderFlags_AlwaysClamp);
 
     auto language = static_cast<unsigned>(input_.settings.display.menu_language);
     qilin::text::language_list(language);

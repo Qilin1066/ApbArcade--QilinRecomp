@@ -184,7 +184,8 @@ bool AudioOutput::queue(std::span<const std::int16_t> samples) {
     if (queued > sample_rate * frame_size * 2) { SDL_SetError("Audio device stopped consuming samples"); return false; }
     const bool mono = mono_.load();
     if (fade_left_ == fade_frames) band_limit_.restart();
-    if (fade_left_ > 0 || !volume_ramp_.plain() || mono) {
+    shaper_.set({.night = night_.load(), .balance = balance_.load()});
+    if (fade_left_ > 0 || !volume_ramp_.plain() || mono || !shaper_.idle()) {
         faded_.assign(samples.begin(), samples.end());
         for (std::size_t i = 0; i + 1 < faded_.size(); i += 2) {
             float gain = volume_ramp_.next();
@@ -193,6 +194,7 @@ bool AudioOutput::queue(std::span<const std::int16_t> samples) {
             faded_[i] = static_cast<std::int16_t>(faded_[i] * gain);
             faded_[i + 1] = static_cast<std::int16_t>(faded_[i + 1] * gain);
         }
+        shaper_.process(faded_.data(), faded_.size() / 2);
         samples = faded_;
     }
     band_limit_.follow(stream_, sample_rate);
