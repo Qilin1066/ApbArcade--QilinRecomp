@@ -40,6 +40,20 @@ namespace qilin::persist {
 namespace {
 enum class Publication { failed, written, exists };
 
+#if defined(_WIN32)
+std::filesystem::path storage_path(const std::filesystem::path& file) {
+    const auto& name = file.native();
+    if (name.starts_with(L"\\\\?\\") || name.starts_with(L"\\\\.\\")) return file;
+    std::error_code ec;
+    auto absolute = std::filesystem::absolute(file, ec).lexically_normal().make_preferred();
+    if (ec || absolute.native().size() < 248) return file;
+    const auto& full = absolute.native();
+    if (full.starts_with(L"\\\\")) return L"\\\\?\\UNC\\" + full.substr(2);
+    return L"\\\\?\\" + full;
+}
+
+#endif
+
 bool valid_path(std::string_view path) {
     return !path.empty() && path.find('\0') == std::string_view::npos;
 }
@@ -224,6 +238,9 @@ Publication publish_file(const std::filesystem::path& requested, const std::func
         if (error) *error = "Cannot resolve output path: " + status_error.message();
         return Publication::failed;
     }
+#if defined(_WIN32)
+    destination = storage_path(destination);
+#endif
     // A save over a symbolic link (apb.ini linked from a dotfiles folder, say) replaces what the link
     // points at, as an editor saves it: the rename put a plain file in the link's place, and the
     // linked file stopped changing.

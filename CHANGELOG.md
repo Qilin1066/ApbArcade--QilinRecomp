@@ -11,6 +11,8 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 ## [Unreleased]
 
+- Screenshots and other saved files can be written to long Windows paths.
+
 - Colours on the Display page: brightness, contrast, gamma and saturation, and an aid for eyes that see red, green or blue weakly.
 - Sound: mute, which keeps your volume, also on a key or controller button of your choice; the balance between left and right; and a night mode that makes loud moments quieter and quiet ones louder.
 - "Test the controllers" on the Controls page shows each controller's sticks, triggers, buttons, axes and battery as you move them.

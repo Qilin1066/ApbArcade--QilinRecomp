@@ -107,6 +107,25 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "multi-block PNG failed the memory or format check\n");
         failed = true;
     }
+#if defined(_WIN32)
+    {
+        const auto deep = root / std::wstring(180, L'a') / std::wstring(180, L'b');
+        auto native_dir = deep;
+        native_dir.make_preferred();
+        const fs::path extended(L"\\\\?\\" + native_dir.native());
+        const auto image = deep / fs::path("long.png");
+        std::error_code setup;
+        fs::create_directories(extended, setup);
+        const qilin::gfx::Image sample{1, 1, {17, 34, 51, 127}};
+        const bool wrote = !setup && qilin::gfx::write_png(image.string(), sample);
+        const auto bytes = fs::file_size(extended / image.filename(), setup);
+        if (!wrote || setup || bytes == 0) {
+            std::fprintf(stderr, "long PNG destination was not written\n");
+            failed = true;
+        }
+        fs::remove_all(extended.parent_path(), setup);
+    }
+#endif
     // (A mutex and a condition variable: std::barrier waits through the system's atomic wait, which needs macOS 11, and this is built for older.)
     std::mutex gate;
     std::condition_variable all_there;
