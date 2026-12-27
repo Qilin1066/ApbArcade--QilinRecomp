@@ -70,12 +70,20 @@ bool write_png(const std::string& path, const Image& image) {
             const size_t n = std::min(block_size, remaining);
             remaining -= n;
             block.insert(block.end(), {uint8_t(remaining == 0), uint8_t(n), uint8_t(n >> 8), uint8_t(~n), uint8_t(~n >> 8)});
-            for (size_t i = 0; i < n; ++i) {
-                const uint8_t byte = column == 0 ? 0 : image.rgba[pixel_byte++];
-                if (++column == stride) column = 0;
-                block.push_back(byte);
-                a = (a + byte) % 65521;
-                b = (b + a) % 65521;
+            // Adler-32 can accumulate 5,552 bytes in 32 bits between reductions,
+            // even if every byte is 255 and both sums start at 65,520.
+            constexpr size_t adler_batch = 5552;
+            for (size_t done = 0; done < n;) {
+                const size_t end = done + std::min(adler_batch, n - done);
+                for (; done < end; ++done) {
+                    const uint8_t byte = column == 0 ? 0 : image.rgba[pixel_byte++];
+                    if (++column == stride) column = 0;
+                    block.push_back(byte);
+                    a += byte;
+                    b += a;
+                }
+                a %= 65521;
+                b %= 65521;
             }
             if (remaining == 0) {
                 const auto checksum = be32((b << 16) | a);

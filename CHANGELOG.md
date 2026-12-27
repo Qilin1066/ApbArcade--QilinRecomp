@@ -11,6 +11,7 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 ## [Unreleased]
 
+- PNG frame captures spend less time calculating their checksum.
 - Screenshots and other saved files can be written to long Windows paths.
 
 - Colours on the Display page: brightness, contrast, gamma and saturation, and an aid for eyes that see red, green or blue weakly.
