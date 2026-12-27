@@ -317,6 +317,32 @@ void to_bgra(const Frame& frame, const PaletteRam& palette, std::uint32_t* out) 
     // whole column at a time wrote every pixel 1.5 KB from the last.
     constexpr unsigned block = 32;
     static_assert(W % block == 0 && H % block == 0);
+#if defined(__SSE2__) || defined(_M_X64)
+    // Gather four adjacent pixels from each row and transpose the 4 x 4 tile
+    // into contiguous rotated output. Keep the lookup and rotation identical.
+    for (unsigned y0 = 0; y0 < H; y0 += block)
+        for (unsigned x0 = 0; x0 < W; x0 += block)
+            for (unsigned x = x0; x < x0 + block; x += 4) {
+                uint32_t* column = &out[(W - 1 - x) * H + y0];
+                for (unsigned y = y0; y < y0 + block; y += 4) {
+                    const uint16_t* pens = &frame.pens[y * W + x];
+                    const auto row = [&](unsigned dy) {
+                        const uint16_t* src = pens + dy * W;
+                        return _mm_setr_epi32(
+                            std::bit_cast<int32_t>(lookup[src[0] & 0xff]), std::bit_cast<int32_t>(lookup[src[1] & 0xff]),
+                            std::bit_cast<int32_t>(lookup[src[2] & 0xff]), std::bit_cast<int32_t>(lookup[src[3] & 0xff]));
+                    };
+                    const __m128i a = row(0), b = row(1), c = row(2), d = row(3);
+                    const __m128i ab_low = _mm_unpacklo_epi32(a, b), cd_low = _mm_unpacklo_epi32(c, d);
+                    const __m128i ab_high = _mm_unpackhi_epi32(a, b), cd_high = _mm_unpackhi_epi32(c, d);
+                    _mm_storeu_si128(reinterpret_cast<__m128i*>(column), _mm_unpacklo_epi64(ab_low, cd_low));
+                    _mm_storeu_si128(reinterpret_cast<__m128i*>(column - H), _mm_unpackhi_epi64(ab_low, cd_low));
+                    _mm_storeu_si128(reinterpret_cast<__m128i*>(column - 2 * H), _mm_unpacklo_epi64(ab_high, cd_high));
+                    _mm_storeu_si128(reinterpret_cast<__m128i*>(column - 3 * H), _mm_unpackhi_epi64(ab_high, cd_high));
+                    column += 4;
+                }
+            }
+#else
     for (unsigned y0 = 0; y0 < H; y0 += block)
         for (unsigned x0 = 0; x0 < W; x0 += block)
             for (unsigned x = x0; x < x0 + block; ++x) {
@@ -324,6 +350,7 @@ void to_bgra(const Frame& frame, const PaletteRam& palette, std::uint32_t* out) 
                 const std::uint16_t* pens = &frame.pens[y0 * W + x];
                 for (unsigned i = 0; i < block; ++i) column[i] = lookup[pens[i * W] & 0xff];
             }
+#endif
 }
 
 } // namespace qilin::sys2
