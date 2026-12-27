@@ -183,11 +183,31 @@ void render(const RenderView& view, const Graphics& graphics, Frame& frame, int 
                 std::uint16_t* row = &mo[static_cast<std::size_t>(y) * W];
                 const std::uint8_t* src = pixels + py * 16;
                 bool any = false;
-                for (int px = px0; px < px1; ++px) {
-                    const auto pen = src[hflip ? 15 - px : px];
-                    if (pen != 15) {
-                        row[xpos + px] = static_cast<std::uint16_t>(pen + color);
-                        any = true;
+#if defined(__SSE2__) || defined(_M_X64)
+                if (!hflip && px0 == 0 && px1 == 16) {
+                    const __m128i pens = _mm_loadu_si128(reinterpret_cast<const __m128i*>(src));
+                    const __m128i holes = _mm_cmpeq_epi8(pens, _mm_set1_epi8(15));
+                    if (_mm_movemask_epi8(holes) == 0xffff) continue;
+                    const __m128i base = _mm_set1_epi16(static_cast<short>(color));
+                    const __m128i zero = _mm_setzero_si128();
+                    const auto store = [&](int offset, __m128i indices, __m128i keep) {
+                        auto* dst = reinterpret_cast<__m128i*>(row + xpos + offset);
+                        const __m128i prior = _mm_loadu_si128(dst);
+                        const __m128i next = _mm_add_epi16(indices, base);
+                        _mm_storeu_si128(dst, _mm_or_si128(_mm_and_si128(keep, prior), _mm_andnot_si128(keep, next)));
+                    };
+                    store(0, _mm_unpacklo_epi8(pens, zero), _mm_unpacklo_epi8(holes, holes));
+                    store(8, _mm_unpackhi_epi8(pens, zero), _mm_unpackhi_epi8(holes, holes));
+                    any = true;
+                } else
+#endif
+                {
+                    for (int px = px0; px < px1; ++px) {
+                        const auto pen = src[hflip ? 15 - px : px];
+                        if (pen != 15) {
+                            row[xpos + px] = static_cast<std::uint16_t>(pen + color);
+                            any = true;
+                        }
                     }
                 }
                 if (any) {
