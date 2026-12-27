@@ -134,7 +134,7 @@ int main(int argc, char** argv) {
     // The controls on the screen: written and read back, back to the defaults with the rest of the controls.
     {
         app::Settings settings;
-        settings.touch = {app::TouchMode::always, 120, 45, 150, true};
+        settings.touch = {app::TouchMode::always, 120, 45, 150, true, {}, false};
         CHECK(settings.text().find("touch_controls = always\ntouch_size = 120\ntouch_opacity = 45\ntouch_wheel = 150\ntouch_left_handed = 1\n") != std::string::npos);
         const auto file = (std::filesystem::temp_directory_path() / (std::to_string(std::random_device{}()) + "-apb_input_test_touch.ini")).string();
         CHECK(settings.save(file));
