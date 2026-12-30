@@ -16,7 +16,7 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 - Colours on the Display page: brightness, contrast, gamma and saturation, and an aid for eyes that see red, green or blue weakly.
 - Sound: mute, which keeps your volume, also on a key or controller button of your choice; the balance between left and right; and a night mode that makes loud moments quieter and quiet ones louder.
-- "Test the controllers" on the Controls page shows each controller's sticks, triggers, buttons, axes and battery as you move them.
+- "Test the controllers" on the Controls page shows each controller's sticks, triggers, buttons, axes and battery as you move them; their buttons don't move the menu meanwhile, and B held for a second ends it.
 - "Least delay" on the Display page sets everything for the shortest delay with one click.
 - The frame times (F3) say what holds the frame rate back: the graphics card, the processor or the display.
 - Phones and tablets: the controls drawn on the screen can be moved to where your thumbs are, and on Android the phone's motor can answer each press.
@@ -25,6 +25,7 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 - The window closes at once when you quit; what is still to be saved is saved behind it.
 - A settings file cut short by a power failure is taken from the last good copy, instead of leaving the missing settings at their defaults.
 - A short lack of graphics memory, as when another program starts, no longer ends the game while it starts or its graphics are made again.
+- Android: changing the text size or the system's language no longer ends the game, and Android offers to keep your scores when the app is uninstalled.
 - A page for when something is wrong: `docs/troubleshooting.md`.
 
 ## [0.29.0] - 2026-12-27
