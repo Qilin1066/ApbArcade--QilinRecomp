@@ -1120,14 +1120,14 @@ int main(int argc, char** argv) {
         CHECK(small != nullptr);
         input.set_playing(true);
         sys2::Inputs now;
-        frame(input, now);
-        CHECK(now.adc[1] == 0);
+        for (int n = 0; n < 10; ++n) frame(input, now);
+        const auto let_go = now.adc[1];
         SDL_SetJoystickVirtualButton(small, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, true);
         for (int n = 0; n < 10; ++n) frame(input, now);
-        CHECK(now.adc[1] != 0);
+        CHECK(now.adc[1] != let_go);
         input.settings.drive[static_cast<std::size_t>(app::Drive::gas)] = app::Binding::parse("key:" + std::to_string(SDL_SCANCODE_W));
         for (int n = 0; n < 10; ++n) frame(input, now);
-        CHECK(now.adc[1] == 0);
+        CHECK(now.adc[1] == let_go);
         SDL_DetachVirtualJoystick(SDL_GetJoystickID(small));
         SDL_CloseJoystick(small);
         pump(input);

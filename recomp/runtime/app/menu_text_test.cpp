@@ -213,6 +213,7 @@ void test_code(const std::filesystem::path& folder, const std::vector<std::files
     // What of the menus' texts nobody reads on screen: files' names, ImGui's names, a report's text (it
     // stays English).
     const std::set<std::string_view> unseen = {
+        "Back", "Guide", "LB", "RB",   // (as they are printed on the controller)
         "file://", "file:///", "APB ", "%d ms", "screenshots", "captures", "pages", "buttons", "control", "built in", "yours", "set", "none",
         "\nSystem: ", ", %d threads, %d MB of memory", "\nGraphics: ", ", driver ", "\nNot used: ", "\nWindow: %dx%d%s, %.0f Hz\nControllers: ", ", full screen",
         "graphics device: ", "internal resolution: 1x (%u x %u, the board's own)\n",
