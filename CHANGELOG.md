@@ -11,9 +11,11 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 ## [Unreleased]
 
-- PNG frame captures spend less time calculating their checksum.
-- Screenshots and other saved files can be written to long Windows paths.
-
+- Windows: in a data folder with a very long path, high scores are saved, and found again at the next start; so are the earlier ones on the Game page, and screenshots are written.
+- High scores on a drive that was away when the game started are kept among the earlier ones once it is back.
+- A settings file cut short by a power failure is taken from the last good copy, instead of leaving the missing settings at their defaults.
+- A short lack of graphics memory, as when another program starts, no longer ends the game while it starts or its graphics are made again.
+- Android: changing the text size or the system's language no longer ends the game, and Android offers to keep your scores when the app is uninstalled.
 - Colours on the Display page: brightness, contrast, gamma and saturation, and an aid for eyes that see red, green or blue weakly.
 - Sound: mute, which keeps your volume, also on a key or controller button of your choice; the balance between left and right; and a night mode that makes loud moments quieter and quiet ones louder.
 - "Test the controllers" on the Controls page shows each controller's sticks, triggers, buttons, axes and battery as you move them; their buttons don't move the menu meanwhile, and B held for a second ends it.
@@ -23,11 +25,7 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 - A controller without triggers, such as a single Joy-Con held sideways, has the gas on its right shoulder button; one without a Back button has the coin on its left one. Set those controls yourself, and your own hold.
 - The settings menu, open and left alone, is drawn only a few times a second.
 - The window closes at once when you quit; what is still to be saved is saved behind it.
-- A settings file cut short by a power failure is taken from the last good copy, instead of leaving the missing settings at their defaults.
-- Windows: in a data folder with a very long name, high scores are saved, and found again at the next start; so are the earlier ones on the Game page.
-- High scores on a drive that was away when the game started are kept among the earlier ones once it is back.
-- A short lack of graphics memory, as when another program starts, no longer ends the game while it starts or its graphics are made again.
-- Android: changing the text size or the system's language no longer ends the game, and Android offers to keep your scores when the app is uninstalled.
+- Screenshots are written faster.
 - A page for when something is wrong: `docs/troubleshooting.md`.
 
 ## [0.29.0] - 2026-12-27
