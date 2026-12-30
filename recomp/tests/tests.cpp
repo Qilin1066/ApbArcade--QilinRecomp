@@ -2061,6 +2061,42 @@ void test_saves_and_dial() {
     CHECK(fs::file_size(path + ".damaged") == 3 && fs::file_size(path + ".bak.damaged") == 5);
     CHECK(store.save(later));
     CHECK(Eeprom(path).load(loaded) == Eeprom::Loaded::primary && loaded == later);
+    // High scores that weren't there at the start (their drive was away) and turn up later join the history before
+    // the new ones replace them.
+    {
+        const auto away = (dir / "away.bin").string();
+        Eeprom late(away);
+        CHECK(late.load(loaded) == Eeprom::Loaded::fresh);
+        CHECK(qilin::persist::replace(away, good));
+        CHECK(late.save(later) && Eeprom(away).load(loaded) == Eeprom::Loaded::primary && loaded == later);
+        const auto kept = qilin::persist::eeprom_copies(away);
+        CHECK(kept.size() == 1 && qilin::persist::request_eeprom_restore(away, kept[0].file) &&
+              qilin::persist::apply_eeprom_restore(away) == qilin::persist::Restore::done);
+        CHECK(Eeprom(away).load(loaded) == Eeprom::Loaded::primary && loaded == good);
+    }
+    // In a data folder with a very long name, as the game names it (long_folder), they are read again too, and their history.
+    {
+        fs::path deep = fs::absolute(dir).make_preferred();
+        while (deep.native().size() < 260) deep /= std::string(40, 'd');
+        const fs::path folder = qilin::long_folder(deep);
+        CHECK(qilin::usual_name(folder) == deep && qilin::long_folder(folder) == folder && qilin::long_folder("short") == "short");
+        fs::create_directories(folder);
+        const auto scores = qilin::utf8_path(folder / "eeprom.bin");
+        Eeprom deep_store(scores);
+        CHECK(deep_store.load(loaded) == Eeprom::Loaded::fresh && deep_store.save(good));
+        CHECK(Eeprom(scores).load(loaded) == Eeprom::Loaded::primary && loaded == good);
+        CHECK(qilin::persist::keep_eeprom_copy(scores, good) && qilin::persist::eeprom_copies(scores).size() == 1);
+        CHECK(deep_store.save(later));
+        CHECK(qilin::persist::request_eeprom_restore(scores, qilin::persist::eeprom_copies(scores)[0].file) &&
+              qilin::persist::apply_eeprom_restore(scores) == qilin::persist::Restore::done);
+        CHECK(Eeprom(scores).load(loaded) == Eeprom::Loaded::primary && loaded == good);
+        // (Taken away by the unlimited form of its first folder: the test's own clean-up uses the short one.)
+        fs::path top = folder;
+        while (top.parent_path().filename() != dir.filename()) top = top.parent_path();
+        std::error_code gone;
+        fs::remove_all(top, gone);
+        CHECK(!gone);
+    }
     // An F9 capture's staging file left by a crash goes at the next start; other files stay.
     fs::create_directories(dir / "captures");
     { std::ofstream(dir / "captures" / ".qilin-capture-123-4.part") << "x"; }

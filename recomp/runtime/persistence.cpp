@@ -421,6 +421,7 @@ Eeprom::Loaded Eeprom::load(Bytes& bytes) {
                 }
             }
             writable_ = !exists;
+            unread_ = !exists;   // (one that turns up later, its drive away at the start, joins the history before it is replaced)
             if (exists) error_ = "EEPROM files are incomplete or unreadable; saves disabled to preserve them. Repair or move them aside, then restart";
             return exists ? Loaded::invalid : Loaded::fresh;
         }

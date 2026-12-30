@@ -371,9 +371,17 @@ const std::string& data_folder() {
             // nothing, the settings and high scores included, could be saved in it.
             while (managed.size() > 1 && (managed.back() == '/' || managed.back() == '\\')) managed.pop_back();
             std::error_code ec;
+#if defined(_WIN32)
+            // (A long one in the form without Windows' limit, which takes no "/": high scores saved deep in folders
+            // couldn't be read at the next start, and were begun anew.)
+            if (const auto whole = std::filesystem::absolute(qilin::native_path(managed), ec); !ec) managed = qilin::utf8_path(qilin::long_folder(whole));
+            const char* const end = "\\";
+#else
+            const char* const end = "/";
+#endif
             std::filesystem::create_directories(qilin::native_path(managed), ec);
             if (ec) app::log("apb: can't create QILIN_SAVE_DIR %s (%s)", managed.c_str(), ec.message().c_str());
-            return managed + "/";
+            return managed + end;
         }
         const auto sdl_folder = [] {   // SDL's own choice, when there's nothing better
             char* pref = SDL_GetPrefPath("Qilin", "apb");

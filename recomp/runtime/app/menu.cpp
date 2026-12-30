@@ -120,7 +120,7 @@ void meter(const char* label, double value, bool centred) {
 std::string folder_url(const std::filesystem::path& folder) {
     std::error_code ec;
     const std::filesystem::path whole = std::filesystem::absolute(folder, ec);
-    const std::u8string path = (ec ? folder : whole).generic_u8string();
+    const std::u8string path = qilin::usual_name(ec ? folder : whole).generic_u8string();
     std::string url = path.starts_with(u8'/') ? "file://" : "file:///";
     for (const char8_t ch : path) {
         const auto c = static_cast<unsigned char>(ch);
@@ -383,7 +383,7 @@ void Menu::screenshot() {
             const auto file = dir / qilin::native_path(base + (n > 1 ? strf(" (%d)", n) : std::string()) + ".png");
             if (std::filesystem::exists(file, ec)) continue;
             std::string error;
-            said = persist::replace(qilin::utf8_path(file), host::png_rgb(*rgba, w, h), &error) ? "Screenshot: " + qilin::utf8_path(file)
+            said = persist::replace(qilin::utf8_path(file), host::png_rgb(*rgba, w, h), &error) ? "Screenshot: " + qilin::utf8_path(qilin::usual_name(file))
                                                                                               : "The screenshot couldn't be written: " + error;
             break;
         }
@@ -1265,6 +1265,15 @@ static std::string pad_button_name(SDL_Gamepad* pad, SDL_GamepadButton button) {
     }
 }
 
+// The button marked B or Circle, which ends the controllers' test: a Nintendo pad has its B where an Xbox pad has A.
+static bool end_button_held(SDL_Gamepad* pad) {
+    for (const SDL_GamepadButton button : {SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_BUTTON_NORTH}) {
+        const SDL_GamepadButtonLabel label = SDL_GetGamepadButtonLabel(pad, button);
+        if (label == SDL_GAMEPAD_BUTTON_LABEL_B || label == SDL_GAMEPAD_BUTTON_LABEL_CIRCLE) return SDL_GetGamepadButton(pad, button);
+    }
+    return SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_EAST);
+}
+
 // What the controllers do now: which of the cabinet's controls the player's own bindings press, and each one's sticks,
 // triggers, buttons and battery.
 void Menu::live_input() {
@@ -1289,7 +1298,7 @@ void Menu::live_input() {
             for (int b = 0; b < SDL_GAMEPAD_BUTTON_COUNT; ++b)
                 if (const auto button = static_cast<SDL_GamepadButton>(b); SDL_GetGamepadButton(d.gamepad, button))
                     add(pad_button_name(d.gamepad, button));
-            ending = ending || SDL_GetGamepadButton(d.gamepad, SDL_GAMEPAD_BUTTON_EAST);
+            ending = ending || end_button_held(d.gamepad);
         } else {
             for (int b = 0; b < SDL_GetNumJoystickButtons(d.joystick); ++b)
                 if (SDL_GetJoystickButton(d.joystick, b)) add(std::to_string(b + 1));
@@ -1975,8 +1984,8 @@ void Menu::game_tab() {
     ImGui::TextWrapped("APB QilinRecomp %s: a static recompilation, the game's own code compiled for this computer.", QILIN_APP_VERSION);
 #endif
     ImGui::TextWrapped("APB: Atari Games, 1987. Graphics: Vulkan. Window, sound and input: SDL3 (zlib). Menu: Dear ImGui (MIT).");
-    ImGui::TextWrapped("Settings file: %s", path_.c_str());
-    const auto folder = qilin::native_path(path_).parent_path().u8string();
+    ImGui::TextWrapped("Settings file: %s", qilin::utf8_path(qilin::usual_name(qilin::native_path(path_))).c_str());
+    const auto folder = qilin::usual_name(qilin::native_path(path_).parent_path()).u8string();
     ImGui::TextWrapped("Saves (high scores and audits): %s", std::string(folder.begin(), folder.end()).c_str());
 #if !defined(QILIN_MENU_HANDHELD)
     if (ImGui::Button("Open the data folder")) {

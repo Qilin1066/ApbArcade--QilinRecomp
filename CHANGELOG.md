@@ -24,6 +24,8 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 - The settings menu, open and left alone, is drawn only a few times a second.
 - The window closes at once when you quit; what is still to be saved is saved behind it.
 - A settings file cut short by a power failure is taken from the last good copy, instead of leaving the missing settings at their defaults.
+- Windows: in a data folder with a very long name, high scores are saved, and found again at the next start; so are the earlier ones on the Game page.
+- High scores on a drive that was away when the game started are kept among the earlier ones once it is back.
 - A short lack of graphics memory, as when another program starts, no longer ends the game while it starts or its graphics are made again.
 - Android: changing the text size or the system's language no longer ends the game, and Android offers to keep your scores when the app is uninstalled.
 - A page for when something is wrong: `docs/troubleshooting.md`.

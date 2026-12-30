@@ -49,4 +49,27 @@ namespace qilin {
 #endif
 }
 
+// A whole path to a folder of files, once its own name is long, in Windows' form without the limit of 260 characters
+// (\\?\ before it): the names in it (the high scores' history, captures) add up to a hundred, and what was written there
+// couldn't be read again. Shorter paths, and other systems', stay as they are.
+[[nodiscard]] inline std::filesystem::path long_folder(const std::filesystem::path& folder) {
+#if defined(_WIN32)
+    if (!folder.is_absolute() || folder.native().starts_with(L"\\\\?\\") || folder.native().starts_with(L"\\\\.\\")) return folder;
+    const std::wstring text = folder.lexically_normal().make_preferred().native();
+    if (text.size() < 150) return folder;
+    return std::filesystem::path(text.starts_with(L"\\\\") ? L"\\\\?\\UNC\\" + text.substr(2) : L"\\\\?\\" + text);
+#else
+    return folder;
+#endif
+}
+// The same place by its usual name, for the player and the file manager, which don't know that form.
+[[nodiscard]] inline std::filesystem::path usual_name(const std::filesystem::path& path) {
+#if defined(_WIN32)
+    const std::wstring& text = path.native();
+    if (text.starts_with(L"\\\\?\\UNC\\")) return std::filesystem::path(L"\\\\" + text.substr(8));
+    if (text.starts_with(L"\\\\?\\") && text.size() >= 6 && text[5] == L':') return std::filesystem::path(text.substr(4));
+#endif
+    return path;
+}
+
 } // namespace qilin
