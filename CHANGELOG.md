@@ -20,7 +20,7 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 - "Least delay" on the Display page sets everything for the shortest delay with one click.
 - The frame times (F3) say what holds the frame rate back: the graphics card, the processor or the display.
 - Phones and tablets: the controls drawn on the screen can be moved to where your thumbs are, and on Android the phone's motor can answer each press.
-- A controller without triggers, such as a single Joy-Con held sideways, has the gas on its right shoulder button; one without a Back button has the coin on its left one.
+- A controller without triggers, such as a single Joy-Con held sideways, has the gas on its right shoulder button; one without a Back button has the coin on its left one. Set those controls yourself, and your own hold.
 - The settings menu, open and left alone, is drawn only a few times a second.
 - The window closes at once when you quit; what is still to be saved is saved behind it.
 - A settings file cut short by a power failure is taken from the last good copy, instead of leaving the missing settings at their defaults.

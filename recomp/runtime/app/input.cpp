@@ -1141,15 +1141,18 @@ void Input::apply(sys2::Inputs& in) {
     const bool reading = live || focused_;   // the menu's meters: read while it's open, not while another window has the controls
 
     // A pad without triggers (a single Joy-Con held sideways, a SNES-style pad) has the gas on its right shoulder
-    // button, and one without Back the coin on its left one.
+    // button, and one without Back the coin on its left one, unless the player has set these controls: the button may
+    // be another's by now. (A wheel's paddles are its shoulder buttons: no gas on them.)
     auto shoulder_for = [&](SDL_GamepadButton shoulder, const auto& lacks) {
         return std::ranges::any_of(devices_, [&](const Device& d) {
             return d.gamepad && lacks(d) && (SDL_GetGamepadButton(d.gamepad, shoulder) ||
                                  std::ranges::find(quick_pad_, std::pair{d.id, static_cast<int>(shoulder)}) != quick_pad_.end());
         });
     };
-    const bool shoulder_gas = shoulder_for(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, [](const Device& d) { return !SDL_GamepadHasAxis(d.gamepad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER); });
-    const bool shoulder_coin = shoulder_for(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, [](const Device& d) { return !SDL_GamepadHasButton(d.gamepad, SDL_GAMEPAD_BUTTON_BACK); });
+    const bool own_gas = !settings.drive[static_cast<std::size_t>(Drive::gas)].empty();
+    const bool own_coin = !settings.buttons[static_cast<std::size_t>(Button::coin_left)].empty();
+    const bool shoulder_gas = !own_gas && shoulder_for(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, [&](const Device& d) { return trigger_from(d) && d.type != SDL_JOYSTICK_TYPE_WHEEL && !SDL_GamepadHasAxis(d.gamepad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER); });
+    const bool shoulder_coin = !own_coin && shoulder_for(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, [](const Device& d) { return d.type != SDL_JOYSTICK_TYPE_WHEEL && !SDL_GamepadHasButton(d.gamepad, SDL_GAMEPAD_BUTTON_BACK); });
 
     // Back (coin 1) and Start (siren/start), which together are the menu's.
     const bool back = pad(SDL_GAMEPAD_BUTTON_BACK), start = pad(SDL_GAMEPAD_BUTTON_START);

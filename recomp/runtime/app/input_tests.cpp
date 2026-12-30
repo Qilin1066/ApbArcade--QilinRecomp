@@ -1112,6 +1112,27 @@ int main(int argc, char** argv) {
         CHECK(same(tapped, idle));
         input.settings = kept;
     }
+    // A pad without triggers: its right shoulder button is the gas, until the player has set the gas themselves (that button
+    // may be another control's by now).
+    {
+        const app::Settings kept = std::exchange(input.settings, app::Settings{});
+        SDL_Joystick* const small = attach("Small gamepad", SDL_JOYSTICK_TYPE_GAMEPAD, 2, SDL_GAMEPAD_BUTTON_COUNT);
+        CHECK(small != nullptr);
+        input.set_playing(true);
+        sys2::Inputs now;
+        frame(input, now);
+        CHECK(now.adc[1] == 0);
+        SDL_SetJoystickVirtualButton(small, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, true);
+        for (int n = 0; n < 10; ++n) frame(input, now);
+        CHECK(now.adc[1] != 0);
+        input.settings.drive[static_cast<std::size_t>(app::Drive::gas)] = app::Binding::parse("key:" + std::to_string(SDL_SCANCODE_W));
+        for (int n = 0; n < 10; ++n) frame(input, now);
+        CHECK(now.adc[1] == 0);
+        SDL_DetachVirtualJoystick(SDL_GetJoystickID(small));
+        SDL_CloseJoystick(small);
+        pump(input);
+        input.settings = kept;
+    }
     // The settings file: the same text isn't written again; one edited meanwhile is kept beside it.
     {
         namespace fs = std::filesystem;

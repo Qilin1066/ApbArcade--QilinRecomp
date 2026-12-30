@@ -450,7 +450,7 @@ void Menu::toggle_mute() {
 bool Menu::resting() const {
     if (!open_ || SDL_GetTicks() - active_ms_ < rest_after_ms) return false;
     if (peek_ || arranging_ || testing_ || measuring_ || quit_ || close_asked_ || frames_wanted_ || listening_button_ >= 0 ||
-        input_.listening() != Input::Listen::none || touch_try_until_ != 0) return false;
+        input_.listening() != Input::Listen::none || SDL_GetTicks() < touch_try_until_) return false;
     return !menu_step_.pointer && !menu_step_.scrolls && !::ImGui::IsAnyMouseDown() && !input_.anything_held();
 }
 
@@ -941,6 +941,7 @@ void Menu::frame(bool away) {
     ImGui::NewFrame();
     menu_finger_scroll();
     if (touch) draw_touch(ImGui::GetBackgroundDrawList(), touch_.layout(), touch_.show() == TouchControls::Show::all);
+    testing_ = false;   // (live_input says so again: not once another page is shown)
     if (open_ && !peek_ && arranging_) draw_arranging();
     else if (!open_ || !peek_) draw(away, hint, times);
     ImGui::Render();
