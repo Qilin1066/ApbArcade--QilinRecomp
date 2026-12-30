@@ -150,6 +150,9 @@ private:
     std::uint32_t felt_ = 0;              // the presses on the screen the phone's motor has answered
     void live_input();
     bool testing_ = false;                // its part of the Controls page is open: drawn all the time
+    bool was_testing_ = false;   // and was when the menu was last drawn: the controller is the test's, and moves nothing here
+    bool test_over_ = false;     // B held for a second: ended
+    std::uint64_t ending_ms_ = 0;     // since when B is held
     std::uint64_t active_ms_ = 0;         // somebody was last at the open menu
     void toggle_mute();
     // F3: what holds the frame rate back, looked at once a second; null until there is one to tell.

@@ -502,7 +502,7 @@ void Menu::handle(const SDL_Event& e) {
         (e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK || e.gbutton.button == SDL_GAMEPAD_BUTTON_START)) {
         pad_shortcut = menu_shortcut_.button(e.gbutton.which, e.gbutton.button == SDL_GAMEPAD_BUTTON_START,
                                              e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN, open_,
-                                             ok_ && !peek_ && !preview_input_.waiting() && input_.focused() &&
+                                             ok_ && !peek_ && !(open_ && testing_) && !preview_input_.waiting() && input_.focused() &&
                                           (!open_ || (listening_button_ < 0 && input_.listening() != Input::Listen::button)));
     }
     if (ok_) {
@@ -581,7 +581,7 @@ void Menu::handle(const SDL_Event& e) {
         // other is pressed with it); with the menu open, Start alone closes
         // it too. Not while a control is being set: the press is that control.
         if (!input_.focused()) break;   // a pad used in another window isn't APB's
-        if (open_ && listening_button_ < 0 && input_.listening() != Input::Listen::button &&
+        if (open_ && !testing_ && listening_button_ < 0 && input_.listening() != Input::Listen::button &&
             (e.gbutton.button == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER || e.gbutton.button == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)) {
             select_page_ = (page_ + (e.gbutton.button == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER ? 1 : 2)) % 3;
             break;
@@ -926,7 +926,8 @@ void Menu::frame(bool away) {
         const bool setting = open_ && (input_.listening() == Input::Listen::button || listening_button_ >= 0);
         const ImGuiConfigFlags nav = ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
         io.ConfigFlags = setting ? (io.ConfigFlags & ~nav) : (io.ConfigFlags | nav);
-        if (!input_.focused()) io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad;   // nor while another window has the pad
+        // Nor while another window has the pad, or the controllers' test shows what is pressed.
+        if (!input_.focused() || (open_ && testing_)) io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad;
     }
     if (!menu_size_shown_) apply_scale();   // (its size set in the menu; between frames, once the slider is let go)
     qilin::text::name_buttons();
@@ -941,7 +942,7 @@ void Menu::frame(bool away) {
     ImGui::NewFrame();
     menu_finger_scroll();
     if (touch) draw_touch(ImGui::GetBackgroundDrawList(), touch_.layout(), touch_.show() == TouchControls::Show::all);
-    testing_ = false;   // (live_input says so again: not once another page is shown)
+    was_testing_ = std::exchange(testing_, false);   // (live_input says so again: not once another page is shown)
     if (open_ && !peek_ && arranging_) draw_arranging();
     else if (!open_ || !peek_) draw(away, hint, times);
     ImGui::Render();
@@ -1231,24 +1232,64 @@ bool Menu::asked_first(const char* title, const char* question, const char* keep
     return agreed;
 }
 
+// A gamepad's button as the player knows it: the face buttons as they are marked, the others as on an Xbox pad.
+static std::string pad_button_name(SDL_Gamepad* pad, SDL_GamepadButton button) {
+    switch (SDL_GetGamepadButtonLabel(pad, button)) {
+    case SDL_GAMEPAD_BUTTON_LABEL_A: return "A";
+    case SDL_GAMEPAD_BUTTON_LABEL_B: return "B";
+    case SDL_GAMEPAD_BUTTON_LABEL_X: return "X";
+    case SDL_GAMEPAD_BUTTON_LABEL_Y: return "Y";
+    case SDL_GAMEPAD_BUTTON_LABEL_CROSS: return qilin::text::say("Cross");
+    case SDL_GAMEPAD_BUTTON_LABEL_CIRCLE: return qilin::text::say("Circle");
+    case SDL_GAMEPAD_BUTTON_LABEL_SQUARE: return qilin::text::say("Square");
+    case SDL_GAMEPAD_BUTTON_LABEL_TRIANGLE: return qilin::text::say("Triangle");
+    default: break;
+    }
+    switch (button) {
+    case SDL_GAMEPAD_BUTTON_SOUTH: return "A";
+    case SDL_GAMEPAD_BUTTON_EAST: return "B";
+    case SDL_GAMEPAD_BUTTON_WEST: return "X";
+    case SDL_GAMEPAD_BUTTON_NORTH: return "Y";
+    case SDL_GAMEPAD_BUTTON_BACK: return "Back";
+    case SDL_GAMEPAD_BUTTON_GUIDE: return "Guide";
+    case SDL_GAMEPAD_BUTTON_START: return "Start";
+    case SDL_GAMEPAD_BUTTON_LEFT_STICK: return "L3";
+    case SDL_GAMEPAD_BUTTON_RIGHT_STICK: return "R3";
+    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return "LB";
+    case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return "RB";
+    case SDL_GAMEPAD_BUTTON_DPAD_UP: return qilin::text::say("D-pad up");
+    case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return qilin::text::say("D-pad down");
+    case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return qilin::text::say("D-pad left");
+    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: return qilin::text::say("D-pad right");
+    default: return std::to_string(static_cast<int>(button) + 1);   // (paddles, a touchpad's press: by number)
+    }
+}
+
 // What the controllers do now: which of the cabinet's controls the player's own bindings press, and each one's sticks,
 // triggers, buttons and battery.
 void Menu::live_input() {
+    // (Shut when it wasn't on show a moment ago, or B was held: found open by the menu's next opening or a return to this
+    // page, it would have the controller at once.)
+    if (!was_testing_ || test_over_) ::ImGui::SetNextItemOpen(false);
     testing_ = ImGui::TreeNode("Test the controllers");
+    if (!testing_ || !was_testing_) ending_ms_ = 0, test_over_ = false;
     if (!testing_) return;
+    ImGui::TextDisabled("Hold B (Circle) for a second to end the test. Until then the controller doesn't move the menu.");
+    bool ending = false;
     const float r = ImGui::GetFontSize() * 2.0f;
     for (const auto& d : input_.devices()) {
         ::ImGui::TextUnformatted(d.name.c_str());
         int charge = -1;
         if (const SDL_PowerState power = SDL_GetJoystickPowerInfo(d.joystick, &charge); charge >= 0 && power != SDL_POWERSTATE_NO_BATTERY)
-            ImGui::TextDisabled(power == SDL_POWERSTATE_ON_BATTERY ? "battery %d%%" : "battery %d%%, charging", charge);
-        // The buttons held, by the name SDL has for them on a gamepad and by number elsewhere.
+            ImGui::TextDisabled(power == SDL_POWERSTATE_CHARGING ? "battery %d%%, charging" : "battery %d%%", charge);
+        // The buttons held, by name on a gamepad and by number elsewhere.
         std::string held;
         const auto add = [&](const std::string& name) { held += (held.empty() ? "" : ", ") + name; };
         if (d.gamepad) {
             for (int b = 0; b < SDL_GAMEPAD_BUTTON_COUNT; ++b)
                 if (const auto button = static_cast<SDL_GamepadButton>(b); SDL_GetGamepadButton(d.gamepad, button))
-                    if (const char* const name = SDL_GetGamepadStringForButton(button)) add(name);
+                    add(pad_button_name(d.gamepad, button));
+            ending = ending || SDL_GetGamepadButton(d.gamepad, SDL_GAMEPAD_BUTTON_EAST);
         } else {
             for (int b = 0; b < SDL_GetNumJoystickButtons(d.joystick); ++b)
                 if (SDL_GetJoystickButton(d.joystick, b)) add(std::to_string(b + 1));
@@ -1282,6 +1323,9 @@ void Menu::live_input() {
             ImGui::Dummy(ImVec2(r * 7.0f, r * 0.5f * static_cast<float>(axes)));
         }
     }
+    if (!ending) ending_ms_ = 0;
+    else if (ending_ms_ == 0) ending_ms_ = SDL_GetTicks();
+    else if (SDL_GetTicks() - ending_ms_ >= 1000) test_over_ = true;
     ImGui::TextDisabled("A stick resting outside the inner ring drifts.");
     ImGui::TreePop();
 }
