@@ -518,7 +518,10 @@ void Menu::handle(const SDL_Event& e) {
         if (preview_event.consume) return;
     }
     const bool gamepads_changed = e.type == SDL_EVENT_GAMEPAD_ADDED || e.type == SDL_EVENT_GAMEPAD_REMOVED;
-    if (ok_ && !sync_backend && (open_ || gamepads_changed || SDL_GetTicks() < hint_until_ || !notices_.empty()))
+    // (A key held since before the menu or a question came up only repeats: ImGui would take that for a new press, and
+    // answer. It makes its own repeats of the keys it has seen pressed.)
+    const bool repeated = e.type == SDL_EVENT_KEY_DOWN && e.key.repeat;
+    if (!repeated && ok_ && !sync_backend && (open_ || gamepads_changed || SDL_GetTicks() < hint_until_ || !notices_.empty()))
         ImGui_ImplSDL3_ProcessEvent(&e);
     switch (e.type) {
     case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
@@ -1010,7 +1013,10 @@ void Menu::draw(bool away, bool hint, bool times) {
         // set_open(false) clears ImGui's focus, and ImGui focuses a window by itself only when it is new or missed
         // a frame: with no frames between visits the window would open unfocused, and a controller or the keyboard
         // can't move in it (ToyCommander issue 11). So it is focused at the first frame of every visit.
-        if (std::exchange(focus_next_, false)) ImGui::SetNextWindowFocus();
+        if (std::exchange(focus_next_, false)) {
+            ImGui::SetNextWindowFocus();
+            ImGui::SetNavCursorVisible(true);  // (the first press of a controller's A or Enter counts: a hidden highlight takes none)
+        }
         ImGui::Begin("Settings", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
         constexpr const char* title = "APB - settings (the game is paused)";
         ImGui::TextUnformatted(title);
