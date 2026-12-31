@@ -291,16 +291,19 @@ struct MenuLayoutTest {
                 e.key.key = SDLK_RETURN, e.key.scancode = SDL_SCANCODE_RETURN, e.key.mod = mod, e.key.down = down, e.key.repeat = repeat;
                 menu.handle(e), frames(2);
             };
-            const auto closes = [&](const char* what, bool expected, SDL_Keymod mod, bool repeat) {
+            const auto press = [&](const char* what, bool expected, SDL_Keymod mod, bool repeat) {
                 visit(), frames(4);
                 key(true, mod, repeat), key(false, mod, false);
-                if (menu.close_asked_ != expected || menu.quit_) std::printf("FAIL %s in the menu just opened: %s\n", what, expected ? "it presses nothing" : "it presses a button"), ++failures;
+                // (The button highlighted is the one last used: Close, or Quit, which asks.)
+                const bool pressed = menu.close_asked_ || menu.quit_ || g.OpenPopupStack.Size;
+                if (g.OpenPopupStack.Size) ::ImGui::ClosePopupToLevel(0, false);
+                if (pressed != expected) std::printf("FAIL %s in the menu just opened: %s\n", what, expected ? "it presses nothing" : "it presses a button"), ++failures;
             };
             const bool whole = input.settings.display.fullscreen;
-            closes("Alt+Enter", false, SDL_KMOD_LALT, false);
+            press("Alt+Enter", false, SDL_KMOD_LALT, false);
             if (input.settings.display.fullscreen == whole && !whole_screen_always()) std::printf("FAIL Alt+Enter doesn't change the full screen\n"), ++failures;
-            closes("Enter held since before", false, SDL_KMOD_NONE, true);
-            closes("Enter", true, SDL_KMOD_NONE, false);
+            press("Enter held since before", false, SDL_KMOD_NONE, true);
+            press("Enter", true, SDL_KMOD_NONE, false);
             menu.ok_ = false, menu.window_ = nullptr;
             ImGui_ImplSDL3_Shutdown();
         } else std::printf("FAIL no window to send keys to: %s\n", SDL_GetError()), ++failures;
