@@ -27,6 +27,7 @@ find "$work/stubs" "$sdl/android-project/app/src/main/java/org" "$app/src/main/j
 case $(uname -s) in MINGW*|MSYS*) separator=';' ;; *) separator=: ;; esac
 run() { "${JAVA_HOME:+$JAVA_HOME/bin/}java" -Dfile.encoding=UTF-8 -cp "$work/classes$separator$android" "$package.$@"; }
 run LostSourceTest
+run FocusTest
 run SaveBackupTest "$work/saves"
 run DeviceBuildTest
 run ObjectCacheTest

@@ -16,6 +16,12 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 - A settings file cut short by a power failure is taken from the last good copy, instead of leaving the missing settings at their defaults.
 - A short lack of graphics memory, as when another program starts, no longer ends the game while it starts or its graphics are made again.
 - Android: changing the text size or the system's language no longer ends the game, and Android offers to keep your scores when the app is uninstalled.
+- Android: when another app's window (a floating panel, a chat bubble, the other half of a split screen) keeps the focus, a touch on the picture goes on with the game.
+- A display that is unplugged or a graphics driver being changed, so that the window can't be drawn into for a moment, no longer ends the game.
+- Steam Deck: playing in game mode no longer switches the settings to full screen for the desktop.
+- When the graphics card stops answering, the log says why where the driver tells.
+- Sound and speed: on a display of 50, 48 or 30 Hz whose graphics driver makes the game wait for it, the game keeps its own speed and the sound no longer breaks up all the time. Pictures that come a frame late are left out instead.
+- Sound: on a computer too slow for the game, the sound plays as slowly as the game runs, without the gaps.
 - Colours on the Display page: brightness, contrast, gamma and saturation, and an aid for eyes that see red, green or blue weakly.
 - Sound: mute, which keeps your volume, also on a key or controller button of your choice; the balance between left and right; and a night mode that makes loud moments quieter and quiet ones louder.
 - "Test the controllers" on the Controls page shows each controller's sticks, triggers, buttons, axes and battery as you move them; their buttons don't move the menu meanwhile, and B held for a second ends it.
