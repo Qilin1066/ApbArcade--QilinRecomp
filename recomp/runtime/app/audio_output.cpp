@@ -15,6 +15,7 @@ constexpr int frame_size = 4;   // bytes: 16-bit stereo
 // SDL keeps a few frames back for its resampler while it waits for more (7
 // at most), so a queue the device ran dry still holds them.
 constexpr int dry_frames = 16;
+constexpr Uint64 held_ms = 250;   // a device that has asked for nothing for this long is held or gone
 }
 AudioOutput::AudioOutput(std::string device) : device_(std::move(device)) { open(); }
 std::mutex& AudioOutput::subsystem_mutex() {
@@ -172,6 +173,7 @@ void AudioOutput::read_period() {
 // for the device's period waits for the device, and SDL holds the old one for as long as it opens a new
 // default: up to seconds for a Bluetooth headset, with the game standing still behind the sound's worker.)
 void SDLCALL AudioOutput::device_takes(void* self, SDL_AudioStream* stream, int, int total) {
+    ++static_cast<AudioOutput*>(self)->takes_;
     const float ratio = SDL_GetAudioStreamFrequencyRatio(stream);
     if (ratio <= 0 || total <= 0) return;
     const int frames = static_cast<int>(static_cast<float>(total / frame_size) * chip_ratio / ratio);
@@ -188,7 +190,7 @@ bool AudioOutput::queue(std::span<const std::int16_t> samples) {
     if (!stream_) return false;
     volume_ramp_.towards(static_cast<float>(volume_.load()) / 100.0f);
     pacer_.set_more(latency_ms_.load() * static_cast<double>(sample_rate) / 1000);   // (changed in the menu, with playback paused: refilled to it)
-    const int queued = SDL_GetAudioStreamQueued(stream_);
+    int queued = SDL_GetAudioStreamQueued(stream_);
     if (queued < 0) return false;
     last_queued_ = queued;
     queue_peak_ = std::max(queue_peak_.load(), static_cast<std::uint64_t>(queued));
@@ -208,7 +210,18 @@ bool AudioOutput::queue(std::span<const std::int16_t> samples) {
     }
     // A disconnected/stalled device must not accumulate unlimited memory.
     // Report failure to the player instead of silently dropping game audio.
-    if (queued > sample_rate * frame_size * 2) { SDL_SetError("Audio device stopped consuming samples"); return false; }
+    const std::uint32_t takes = takes_.load();
+    if (std::exchange(takes_seen_, takes) != takes || stalled || !started_) still_since_ = now;
+    if (now - still_since_ > 2000 || queued > sample_rate * frame_size * 2) { SDL_SetError("Audio device stopped consuming samples"); return false; }
+    // It takes nothing for a while: SDL holds it while a new default one opens (a headset connected). Kept, all that
+    // came meanwhile was played as late as that took, a minute and more at two percent: only the newest is kept.
+    if (now - still_since_ >= held_ms && queued > static_cast<int>(pacer_.target()) * frame_size) {
+        const std::vector<std::int16_t> silence(static_cast<std::size_t>(pacer_.target()) * 2);
+        queued = static_cast<int>(silence.size() * sizeof(std::int16_t));
+        if (!SDL_ClearAudioStream(stream_) || !SDL_PutAudioStreamData(stream_, silence.data(), queued)) return false;
+        pacer_.restart();
+        fade_left_ = fade_frames;
+    }
     const bool mono = mono_.load();
     if (fade_left_ == fade_frames) band_limit_.restart();
     shaper_.set({.night = night_.load(), .balance = balance_.load()});

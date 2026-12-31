@@ -211,6 +211,9 @@ private:
     void read_period();
     static void SDLCALL device_takes(void* self, SDL_AudioStream* stream, int additional, int total);
     void follow_period();
+    std::atomic<std::uint32_t> takes_{0};   // how often the device asked
+    std::uint32_t takes_seen_ = 0;
+    Uint64 still_since_ = 0;                // since when it hasn't
     std::atomic<int> taken_{0};   // the most the device took at once since last looked, in the board's frames
     std::atomic<State> state_{State::unavailable};
     std::atomic<bool> reopen_{false}, standing_in_{false};

@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -327,6 +328,17 @@ int main(int argc, char** argv) {
             CHECK(held.load());
             if (longest > 200) {
                 std::fprintf(stderr, "a push waited %d ms for a device that was held\n", static_cast<int>(longest));
+                ++failures;
+            }
+            // What came meanwhile isn't played late.
+            push_for(400);
+            const std::string said = sound.diagnostics();
+            const char* const label = "Audio last/peak queued source bytes: ";
+            const std::size_t at = said.find(label);
+            CHECK(at != std::string::npos);
+            const int left = at == std::string::npos ? 0 : std::atoi(said.c_str() + at + std::strlen(label)) / 4;
+            if (left > 931 * 12) {
+                std::fprintf(stderr, "%d ms of sound queued after a device was held for a second\n", left * 1000 / 55930);
                 ++failures;
             }
             SDL_DestroyAudioStream(other);
