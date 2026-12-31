@@ -277,6 +277,35 @@ struct MenuLayoutTest {
             io.AddKeyEvent(press, false), frames(2);
             if (!g.NavCursorVisible || !g.NavId) fail("the menu opened", "nothing is highlighted");
         }
+        // The same through the window's events: Enter presses the highlighted button; a held key's repeats and Alt+Enter,
+        // which changes the full screen, press nothing.
+        input.settings.keep_file = true;  // (nothing is written)
+        const bool video = SDL_InitSubSystem(SDL_INIT_VIDEO);
+        SDL_Window* window = video ? SDL_CreateWindow("menu", 1280, 800, SDL_WINDOW_HIDDEN) : nullptr;
+        if (window && ImGui_ImplSDL3_InitForOther(window)) {
+            menu.window_ = window, menu.ok_ = true;
+            const auto key = [&](bool down, SDL_Keymod mod, bool repeat) {
+                SDL_Event e{};
+                e.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+                e.key.windowID = SDL_GetWindowID(window);
+                e.key.key = SDLK_RETURN, e.key.scancode = SDL_SCANCODE_RETURN, e.key.mod = mod, e.key.down = down, e.key.repeat = repeat;
+                menu.handle(e), frames(2);
+            };
+            const auto closes = [&](const char* what, bool expected, SDL_Keymod mod, bool repeat) {
+                visit(), frames(4);
+                key(true, mod, repeat), key(false, mod, false);
+                if (menu.close_asked_ != expected || menu.quit_) std::printf("FAIL %s in the menu just opened: %s\n", what, expected ? "it presses nothing" : "it presses a button"), ++failures;
+            };
+            const bool whole = input.settings.display.fullscreen;
+            closes("Alt+Enter", false, SDL_KMOD_LALT, false);
+            if (input.settings.display.fullscreen == whole && !whole_screen_always()) std::printf("FAIL Alt+Enter doesn't change the full screen\n"), ++failures;
+            closes("Enter held since before", false, SDL_KMOD_NONE, true);
+            closes("Enter", true, SDL_KMOD_NONE, false);
+            menu.ok_ = false, menu.window_ = nullptr;
+            ImGui_ImplSDL3_Shutdown();
+        } else std::printf("FAIL no window to send keys to: %s\n", SDL_GetError()), ++failures;
+        if (window) SDL_DestroyWindow(window);
+        if (video) SDL_QuitSubSystem(SDL_INIT_VIDEO);
         ++drawn;
     }
 };

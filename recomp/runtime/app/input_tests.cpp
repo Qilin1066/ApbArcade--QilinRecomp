@@ -315,6 +315,8 @@ int main(int argc, char** argv) {
                 return longest;
             };
             push_for(400);
+            // (On a busy computer the queue takes longer to fill, and a device may be waited for until it plays.)
+            for (int i = 0; i < 50 && sound.state() != app::AudioOutput::State::playing; ++i) push_for(100);
             CHECK(sound.state() == app::AudioOutput::State::playing);
             // (A second stream on the same device whose mix takes a second: SDL holds the device meanwhile.)
             static std::atomic<bool> held{false};
