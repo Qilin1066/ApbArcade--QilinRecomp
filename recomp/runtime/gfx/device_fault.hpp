@@ -25,8 +25,11 @@ inline Watched& watched() {
 }
 // Whether the device offers it: `features` then is what to enable (with VK_EXT_DEVICE_FAULT_EXTENSION_NAME).
 inline bool offered(VkPhysicalDevice physical, VkPhysicalDeviceFaultFeaturesEXT& features) {
-    features = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT};
-    VkPhysicalDeviceFeatures2 q{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &features};
+    features = {};
+    features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT;
+    VkPhysicalDeviceFeatures2 q{};
+    q.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    q.pNext = &features;
     vkGetPhysicalDeviceFeatures2(physical, &q);
     features.pNext = nullptr;
     features.deviceFaultVendorBinary = VK_FALSE;  // (not read)
@@ -36,7 +39,8 @@ inline bool offered(VkPhysicalDevice physical, VkPhysicalDeviceFaultFeaturesEXT&
 inline void watch(VkDevice device) {
     Watched& w = watched();
     const std::lock_guard l(w.lock);
-    const VkFenceCreateInfo info{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    VkFenceCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
     if (vkGetDeviceFaultInfoEXT && vkCreateFence(device, &info, nullptr, &w.fence) == VK_SUCCESS) w.device = device;
 }
 inline void forget(VkDevice device) {
@@ -52,13 +56,15 @@ inline std::string report() {
     Watched& w = watched();
     const std::lock_guard l(w.lock);
     if (!w.device || !vkGetDeviceFaultInfoEXT || vkGetFenceStatus(w.device, w.fence) != VK_ERROR_DEVICE_LOST) return {};
-    VkDeviceFaultCountsEXT counts{VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT};
+    VkDeviceFaultCountsEXT counts{};
+    counts.sType = VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT;
     if (vkGetDeviceFaultInfoEXT(w.device, &counts, nullptr) != VK_SUCCESS) return {};
     counts.addressInfoCount = std::min(counts.addressInfoCount, 4u), counts.vendorInfoCount = std::min(counts.vendorInfoCount, 4u);
     counts.vendorBinarySize = 0;
     std::vector<VkDeviceFaultAddressInfoEXT> addresses(counts.addressInfoCount);
     std::vector<VkDeviceFaultVendorInfoEXT> vendor(counts.vendorInfoCount);
-    VkDeviceFaultInfoEXT info{VK_STRUCTURE_TYPE_DEVICE_FAULT_INFO_EXT};
+    VkDeviceFaultInfoEXT info{};
+    info.sType = VK_STRUCTURE_TYPE_DEVICE_FAULT_INFO_EXT;
     info.pAddressInfos = addresses.empty() ? nullptr : addresses.data();
     info.pVendorInfos = vendor.empty() ? nullptr : vendor.data();
     const VkResult got = vkGetDeviceFaultInfoEXT(w.device, &counts, &info);
