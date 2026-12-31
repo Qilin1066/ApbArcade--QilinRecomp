@@ -521,7 +521,9 @@ void Menu::handle(const SDL_Event& e) {
     // (A key held since before the menu or a question came up only repeats: ImGui would take that for a new press, and
     // answer. It makes its own repeats of the keys it has seen pressed.)
     const bool repeated = e.type == SDL_EVENT_KEY_DOWN && e.key.repeat;
-    if (!repeated && ok_ && !sync_backend && (open_ || gamepads_changed || SDL_GetTicks() < hint_until_ || !notices_.empty()))
+    // (Alt+Enter is the window's: ImGui would take it for Enter too, and press the highlighted button with it.)
+    const bool alt_enter = e.type == SDL_EVENT_KEY_DOWN && (e.key.key == SDLK_RETURN || e.key.key == SDLK_KP_ENTER) && (e.key.mod & SDL_KMOD_ALT);
+    if (!repeated && !alt_enter && ok_ && !sync_backend && (open_ || gamepads_changed || SDL_GetTicks() < hint_until_ || !notices_.empty()))
         ImGui_ImplSDL3_ProcessEvent(&e);
     switch (e.type) {
     case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
