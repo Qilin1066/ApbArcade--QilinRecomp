@@ -13,7 +13,7 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 
 - This update builds the whole game once more, as at the first start; your saves and settings stay as they are.
 - The launcher says where the compiled files go as you choose your ROM set, and lets you pick another folder there.
-- Linux and Steam Deck: the downloads read Nintendo's Switch 2 controllers by USB cable (they need the system's libusb).
+- Linux and Steam Deck: the downloads read Nintendo's Switch 2 controllers by USB cable (they need the system's libusb, and leave to open the controller, which the `steam-devices` rules give).
 - Setting the game up with `--setup` says at once that Vulkan 1.3 or room on the drive is missing. It built the game all the same. A folder with too long a path is named as the reason when a build fails.
 - Linux: started by a program that is an AppImage, the launcher no longer takes that program's libraries for a missing graphics driver.
 - Reports leave out your account name in Windows' short form (`ALICES~1`), where the home folder is reached by a link, and where the name has accents, too.
@@ -31,7 +31,6 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 - Android: when another app's window (a floating panel, a chat bubble, the other half of a split screen) keeps the focus, a touch on the picture goes on with the game.
 - Android: after a quick switch to another app and back, the picture goes to the new surface the system gives the game.
 - A display that is unplugged or a graphics driver being changed, so that the window can't be drawn into for a moment, no longer ends the game.
-- Steam Deck: playing in game mode no longer switches the settings to full screen for the desktop.
 - When the graphics card stops answering, the log says why where the driver tells.
 - Sound and speed: on a display of 50, 48 or 30 Hz whose graphics driver makes the game wait for it, the game keeps its own speed and the sound no longer breaks up all the time. Pictures that come a frame late are left out instead.
 - Sound: on a computer too slow for the game, the sound plays as slowly as the game runs, without the gaps.
@@ -47,7 +46,7 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 - The window closes at once when you quit; what is still to be saved is saved behind it.
 - Screenshots are written faster.
 - A page for when something is wrong: `docs/troubleshooting.md`.
-- Steam Deck: in game mode the full screen box in the menu is the desktop's setting only, and F11 leaves the game over the whole screen.
+- Steam Deck: in game mode F11 leaves the game over the whole screen. The menu's full screen box is the desktop's setting only, and playing in game mode no longer switches it on.
 
 ## [0.29.0] - 2026-12-27
 
