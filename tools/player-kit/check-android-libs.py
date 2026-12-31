@@ -42,7 +42,7 @@ def check(readelf, library, machine, soname):
         words = line.split()
         if len(words) == 8 and re.fullmatch(r"\d+:", words[0]) and words[6] != "UND":
             symbols.add(words[7])
-    for name in ("SDL_main", "JNI_OnLoad"):
+    for name in ("SDL_main", "JNI_OnLoad", "Java_io_github_qilin1066_apb_GameActivity_nativeSurface"):
         want(name in symbols, f"has no {name}")
     return problems
 

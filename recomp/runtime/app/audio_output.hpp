@@ -209,6 +209,9 @@ private:
     void unavailable();
     bool queue(std::span<const std::int16_t> samples);
     void read_period();
+    static void SDLCALL device_takes(void* self, SDL_AudioStream* stream, int additional, int total);
+    void follow_period();
+    std::atomic<int> taken_{0};   // the most the device took at once since last looked, in the board's frames
     std::atomic<State> state_{State::unavailable};
     std::atomic<bool> reopen_{false}, standing_in_{false};
     std::atomic<std::uint64_t> open_attempts_{0}, starvations_{0}, submitted_frames_{0}, queue_peak_{0};

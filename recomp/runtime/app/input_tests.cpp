@@ -276,9 +276,63 @@ int main(int argc, char** argv) {
         app::LateFrames late;
         int shown = 0;
         for (int n = 0; n < 50; ++n) shown += !late.leave_out(50'000'000, 16'640'000);
-        CHECK(shown == 10 && late.left_out() == 40);   // (too slow all the same: every fifth is shown)
+        CHECK(late.left_out() == 2 * app::LateFrames::most && shown == 50 - 2 * app::LateFrames::most);   // (it gains nothing: tried twice)
         CHECK(!late.leave_out(1'000'000'000, 16'640'000));   // (after a stall)
         CHECK(!late.leave_out(16'000'000, 16'640'000) && !late.leave_out(-1, 16'640'000));
+    }
+    // The game's own work takes too long, not the pictures: leaving them out gains nothing, and nearly all are shown.
+    {
+        app::LateFrames late;
+        const double frame_ms = app::AudioPacer::game_frame_ms;
+        double now = 0, from = 0;
+        int shown = 0;
+        for (int n = 0, first = 0; n < 6000; ++n) {
+            now += frame_ms * 1.05;   // the work
+            const double due = from + (n - first) * frame_ms;
+            if (late.leave_out(static_cast<std::int64_t>((now - due) * 1e6), static_cast<std::int64_t>(frame_ms * 1e6))) continue;
+            if (now - due > app::LateFrames::most_late * frame_ms) from = now, first = n;
+            now = std::max(now, from + (n - first) * frame_ms) + 0.3;
+            ++shown;
+        }
+        CHECK(shown > 6000 * 0.97);   // (it was three in ten)
+    }
+    // SDL opens a new default device with the old one held, for as long as that takes (a Bluetooth headset): the
+    // sound's worker, and the game behind it, mustn't wait for it.
+    {
+        SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
+        CHECK(SDL_Init(SDL_INIT_AUDIO));
+        {
+            app::AudioOutput sound;
+            const std::vector<std::int16_t> frame_of_sound(2 * 931);
+            const auto push_for = [&](Uint64 ms) {   // the longest push
+                Uint64 longest = 0;
+                for (const Uint64 end = SDL_GetTicks() + ms; SDL_GetTicks() < end; SDL_DelayPrecise(16'640'000)) {
+                    const Uint64 from = SDL_GetTicks();
+                    CHECK(sound.push(frame_of_sound));
+                    longest = std::max(longest, SDL_GetTicks() - from);
+                }
+                return longest;
+            };
+            push_for(400);
+            CHECK(sound.state() == app::AudioOutput::State::playing);
+            // (A second stream on the same device whose mix takes a second: SDL holds the device meanwhile.)
+            static std::atomic<bool> held{false};
+            SDL_AudioStream* other = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, nullptr, nullptr, nullptr);
+            CHECK(other != nullptr);
+            CHECK(SDL_SetAudioPostmixCallback(SDL_GetAudioStreamDevice(other), [](void*, const SDL_AudioSpec*, float*, int) {
+                if (!held.exchange(true)) SDL_Delay(1000);
+            }, nullptr));
+            CHECK(SDL_ResumeAudioStreamDevice(other));
+            const Uint64 longest = push_for(900);
+            CHECK(held.load());
+            if (longest > 200) {
+                std::fprintf(stderr, "a push waited %d ms for a device that was held\n", static_cast<int>(longest));
+                ++failures;
+            }
+            SDL_DestroyAudioStream(other);
+        }
+        SDL_QuitSubSystem(SDL_INIT_AUDIO);
+        SDL_ResetHint(SDL_HINT_AUDIO_DRIVER);
     }
     if (!SDL_Init(SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD | SDL_INIT_EVENTS)) {
         std::fprintf(stderr, "SDL: %s\n", SDL_GetError());
