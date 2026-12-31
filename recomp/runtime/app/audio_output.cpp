@@ -78,7 +78,7 @@ void AudioOutput::take(Opened opened) {
     }
     volume_ramp_.set(static_cast<float>(volume_.load()) / 100.0f);
     pacer_.reset();
-    started_ = false; ratio_ = chip_ratio; frequency_ppm_ = static_cast<int>(ratio_ * 1000000);
+    started_ = running_ = false; waiting_.clear(); ratio_ = chip_ratio; frequency_ppm_ = static_cast<int>(ratio_ * 1000000);
     last_queued_ = 0;
     period_frames_ = target_frames_ = extra_frames_ = 0;
     fade_left_ = fade_frames;
@@ -92,7 +92,7 @@ void AudioOutput::unavailable() {
     using_named_ = false;
     standing_in_.store(false);
     if (stream_) SDL_DestroyAudioStream(stream_);
-    stream_ = nullptr; started_ = false; ratio_ = chip_ratio; frequency_ppm_ = static_cast<int>(ratio_ * 1000000);
+    stream_ = nullptr; started_ = running_ = false; waiting_.clear(); ratio_ = chip_ratio; frequency_ppm_ = static_cast<int>(ratio_ * 1000000);
     last_queued_ = 0;
     period_frames_ = target_frames_ = extra_frames_ = 0;
     pacer_.reset();
@@ -192,6 +192,7 @@ bool AudioOutput::queue(std::span<const std::int16_t> samples) {
     pacer_.set_more(latency_ms_.load() * static_cast<double>(sample_rate) / 1000);   // (changed in the menu, with playback paused: refilled to it)
     int queued = SDL_GetAudioStreamQueued(stream_);
     if (queued < 0) return false;
+    queued += static_cast<int>(waiting_.size() * sizeof(std::int16_t));
     last_queued_ = queued;
     queue_peak_ = std::max(queue_peak_.load(), static_cast<std::uint64_t>(queued));
     const Uint64 now = SDL_GetTicks();
@@ -202,7 +203,8 @@ bool AudioOutput::queue(std::span<const std::int16_t> samples) {
         ++starvations_;
         if (stalled) ++stalls_;
         // Refill, to a higher level (unless nothing came for a while: a stall), rather than starving on single frames.
-        if (!SDL_PauseAudioStreamDevice(stream_)) return false;
+        // The device plays on, silence, while the new sound gathers here (waiting_): pausing it waits for as long as
+        // SDL holds it, the game standing still meanwhile.
         pacer_.starved(stalled);
         started_ = false;
         fade_left_ = fade_frames;
@@ -245,20 +247,23 @@ bool AudioOutput::queue(std::span<const std::int16_t> samples) {
         band_limit_.process(faded_.data(), faded_.size() / 2, 2);
         samples = faded_;
     }
-    if (!SDL_PutAudioStreamData(stream_, samples.data(), static_cast<int>(samples.size_bytes()))) return false;
+    if (!started_) waiting_.insert(waiting_.end(), samples.begin(), samples.end());
+    else if (!SDL_PutAudioStreamData(stream_, samples.data(), static_cast<int>(samples.size_bytes()))) return false;
     submitted_frames_ += samples.size() / 2;
     if (!started_) {
         // (The device may have changed since the last start: a new default one.)
-        read_period();
-        taken_ = 0;
+        if (running_) follow_period();
+        else read_period(), taken_ = 0;
         period_look_ = now + 500;
         pacer_.restart();
         ratio_ = chip_ratio * static_cast<float>(pacer_.resting_rate());
         if (!SDL_SetAudioStreamFrequencyRatio(stream_, ratio_)) return false;
         // Play once the target is queued before a push, as it is kept from then on.
         if (queued >= pacer_.target() * frame_size) {
-            if (!SDL_ResumeAudioStreamDevice(stream_)) return false;
-            started_ = true;
+            if (!SDL_PutAudioStreamData(stream_, waiting_.data(), static_cast<int>(waiting_.size() * sizeof(std::int16_t)))) return false;
+            waiting_.clear();
+            if (!running_ && !SDL_ResumeAudioStreamDevice(stream_)) return false;
+            started_ = running_ = true;
             if (!playing_since_) playing_since_ = SDL_GetTicks();
             state_.store(State::playing);
         }
@@ -279,7 +284,7 @@ bool AudioOutput::queue(std::span<const std::int16_t> samples) {
 }
 bool AudioOutput::pause() {
     if (!stream_) return true;
-    started_ = false; ratio_ = chip_ratio * static_cast<float>(pacer_.resting_rate()); frequency_ppm_ = static_cast<int>(ratio_ * 1000000);
+    started_ = running_ = false; waiting_.clear(); ratio_ = chip_ratio * static_cast<float>(pacer_.resting_rate()); frequency_ppm_ = static_cast<int>(ratio_ * 1000000);
     if (!SDL_PauseAudioStreamDevice(stream_) || !SDL_ClearAudioStream(stream_) || !SDL_SetAudioStreamFrequencyRatio(stream_, ratio_)) {
         unavailable(); return false;
     }

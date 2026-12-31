@@ -241,7 +241,8 @@ private:
     std::atomic<std::uint64_t> stalls_{0};
     SDL_AudioStream* stream_ = nullptr;
     bool using_named_ = false, fallback_ = false;
-    bool started_ = false;
+    bool started_ = false;   // the sound plays (else it gathers)
+    bool running_ = false;   // the device runs: it does so while the sound gathers again after it ran dry
     float ratio_ = 1;
     Uint64 period_look_ = 0;   // when the device's period is next read while playing
     AudioPacer pacer_;
@@ -249,6 +250,7 @@ private:
     // dry) fades in over its first frames: begun mid-waveform, it clicked.
     static constexpr int fade_frames = 256;   // 4.6 ms at the board's rate
     int fade_left_ = 0;
+    std::vector<std::int16_t> waiting_;   // what gathers until there is enough to play
     std::vector<std::int16_t> faded_;   // the samples with the fade, the volume and the mix to one channel in them
     AudioBandLimit band_limit_;         // for a device of a low rate, on the samples as they are queued
 };

@@ -332,6 +332,17 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr, "a push waited %d ms for a device that was held\n", static_cast<int>(longest));
                 ++failures;
             }
+            // Held just as the sound has run dry: refilling it doesn't wait either.
+            push_for(1500);
+            SDL_Delay(400);
+            held = false;
+            for (int i = 0; i < 400 && !held.load(); ++i) SDL_Delay(5);
+            CHECK(held.load());
+            if (const Uint64 dry = push_for(700); dry > 200) {
+                std::fprintf(stderr, "a push waited %d ms for a device that was held as the sound ran dry\n", static_cast<int>(dry));
+                ++failures;
+            }
+            CHECK(sound.state() == app::AudioOutput::State::playing);
             // What came meanwhile isn't played late.
             push_for(400);
             const std::string said = sound.diagnostics();
