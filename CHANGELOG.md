@@ -17,6 +17,7 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 - A short lack of graphics memory, as when another program starts, no longer ends the game while it starts or its graphics are made again.
 - Android: changing the text size or the system's language no longer ends the game, and Android offers to keep your scores when the app is uninstalled.
 - Android: when another app's window (a floating panel, a chat bubble, the other half of a split screen) keeps the focus, a touch on the picture goes on with the game.
+- Android: after a quick switch to another app and back, the picture goes to the new surface the system gives the game.
 - A display that is unplugged or a graphics driver being changed, so that the window can't be drawn into for a moment, no longer ends the game.
 - Steam Deck: playing in game mode no longer switches the settings to full screen for the desktop.
 - When the graphics card stops answering, the log says why where the driver tells.
