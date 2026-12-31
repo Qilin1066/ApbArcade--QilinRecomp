@@ -47,6 +47,7 @@ Each release is a git tag (`vX.Y.Z`). The version is set once, in `project(... V
 - The window closes at once when you quit; what is still to be saved is saved behind it.
 - Screenshots are written faster.
 - A page for when something is wrong: `docs/troubleshooting.md`.
+- Steam Deck: in game mode the full screen box in the menu is the desktop's setting only, and F11 leaves the game over the whole screen.
 
 ## [0.29.0] - 2026-12-27
 

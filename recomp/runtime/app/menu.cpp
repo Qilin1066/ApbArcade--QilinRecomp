@@ -559,7 +559,8 @@ void Menu::handle(const SDL_Event& e) {
         if (open_ && ok_ && (e.key.key == SDLK_PAGEUP || e.key.key == SDLK_PAGEDOWN) && listening_button_ < 0 && !ImGui::GetIO().WantTextInput)
             select_page_ = (page_ + (e.key.key == SDLK_PAGEDOWN ? 1 : 2)) % 3;
 #if !defined(QILIN_IOS)   // iPadOS: the whole screen, always
-        if (e.key.key == SDLK_F11 || ((e.key.key == SDLK_RETURN || e.key.key == SDLK_KP_ENTER) && (e.key.mod & SDL_KMOD_ALT))) {
+        if (!whole_screen_always() &&
+            (e.key.key == SDLK_F11 || ((e.key.key == SDLK_RETURN || e.key.key == SDLK_KP_ENTER) && (e.key.mod & SDL_KMOD_ALT)))) {
             set_fullscreen(!input_.settings.display.fullscreen);
             save();
         }
@@ -1648,6 +1649,10 @@ void Menu::buttons_section() {
 }
 
 void Menu::set_fullscreen(bool fullscreen) {
+    if (whole_screen_always()) {   // (the desktop's choice alone: a smaller window would be shown enlarged, blurred)
+        input_.settings.display.fullscreen = fullscreen;
+        return;
+    }
     // Kept only once the system takes it: a switch refused (no display mode, a window
     // manager that won't) left the settings saying full screen, and the next start tried again.
     if (!SDL_SetWindowFullscreen(window_, fullscreen)) {
@@ -1658,7 +1663,7 @@ void Menu::set_fullscreen(bool fullscreen) {
 }
 
 void Menu::move_to_display(SDL_DisplayID display) {
-    const bool fullscreen = input_.settings.display.fullscreen;
+    const bool fullscreen = input_.settings.display.fullscreen && !whole_screen_always();
     if (fullscreen) SDL_SetWindowFullscreen(window_, false);
     SDL_SetWindowPosition(window_, static_cast<int>(SDL_WINDOWPOS_CENTERED_DISPLAY(display)),
                           static_cast<int>(SDL_WINDOWPOS_CENTERED_DISPLAY(display)));
