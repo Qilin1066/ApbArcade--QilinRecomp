@@ -116,7 +116,7 @@ It needs CMake 3.25 or newer, git (CMake fetches SDL3 with it when the system ha
 ```sh
 sudo apt install g++-14 cmake git libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev \
   libxtst-dev libxfixes-dev libxkbcommon-dev libwayland-dev libdecor-0-dev libegl-dev libdrm-dev libgbm-dev \
-  libasound2-dev libpulse-dev libudev-dev libdbus-1-dev libvulkan1
+  libasound2-dev libpulse-dev libudev-dev libdbus-1-dev libusb-1.0-0-dev libvulkan1
 ```
 
 On a Mac the game draws through MoltenVK, which the build doesn't bring: install it first (`brew install molten-vk`), or the game builds and then can't start.
