@@ -1,4 +1,5 @@
 #include "menu.hpp"
+#include "whole_screen.hpp"
 #include "audio_output.hpp"
 #include "capture.hpp"
 #include "crash.hpp"
@@ -536,8 +537,12 @@ void Menu::handle(const SDL_Event& e) {
             input_.settings.display.monitor = name;
         break;
 #endif
-    case SDL_EVENT_WINDOW_ENTER_FULLSCREEN: input_.settings.display.fullscreen = true; break;
-    case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN: input_.settings.display.fullscreen = false; break;
+    case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
+        if (!whole_screen_always()) input_.settings.display.fullscreen = true;
+        break;
+    case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
+        if (!whole_screen_always()) input_.settings.display.fullscreen = false;
+        break;
     case SDL_EVENT_KEY_DOWN:
         if (e.key.repeat) break;
         if (e.key.key == SDLK_F3) {   // the frame-time readout, kept in the settings

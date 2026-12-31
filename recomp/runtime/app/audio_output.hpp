@@ -25,11 +25,19 @@ namespace qilin::app {
 // difference between the game's clock and the device's (the game locked to a
 // 60 Hz display runs 0.16% slow), so the level settles on the target instead
 // of below it. Within 2% either way.
+//
+// A game that runs slower than that (a computer too slow for it) ran the queue
+// dry again and again however high its level: a gap every second or less, for
+// good. Found so twice in a row, a second or more apart (pushed measures it),
+// the sound is played as slowly as it comes, unbroken, and at its own speed
+// again as the game is back at its own.
 class AudioPacer {
 public:
     static constexpr double game_frame = 14318181.0 / 256 * 166400 / 10000000;   // 930.7 frames
+    static constexpr double game_frame_ms = 166400 / 10000.0;                    // of 16.64 ms
     static constexpr int max_extra = 4;
     static constexpr double max_correction = 0.02;
+    static constexpr double max_slowing = 0.6;   // (slower still is no game any more)
     // A new device: nothing learned.
     void reset() {
         const double more = more_;
@@ -50,9 +58,18 @@ public:
     // ran out because nothing came at all, and a higher level wouldn't have held it,
     // only added latency for the next minute. Refilled to the same level then.
     void starved(bool stalled = false) {
-        if (!stalled) { extra_ = std::min(extra_ + 1, max_extra); calm_ = 0; }
+        if (!stalled) { extra_ = std::min(extra_ + 1, max_extra); calm_ = 0; learn_speed(); }
         level_ = -1;
     }
+    // Each time sound comes, playing or not: when (ms, any clock), and how much. How fast the game
+    // makes it, against the time it stands for.
+    void pushed(double now_ms, double frames) {
+        if (from_ms_ < 0 || now_ms - last_ms_ > static_cast<double>(stall_ms)) from_ms_ = now_ms, made_ = 0, slow_ = false;
+        else made_ += frames;
+        last_ms_ = now_ms;
+    }
+    // Paused: the time until the next sound isn't the game's.
+    void paused() { from_ms_ = -1, slow_ = false; }
     // Longer than this between two pushes is a stall (starved): a quarter of a second,
     // fifteen game frames, past any frame merely late.
     static constexpr std::uint64_t stall_ms = 250;
@@ -66,15 +83,35 @@ public:
     double update(double queued) {
         level_ = level_ < 0 ? queued : level_ + (queued - level_) * smoothing;
         const double error = (level_ - target()) / game_frame;
-        integral_ = std::clamp(integral_ + error * ki, -max_correction, max_correction);
+        integral_ = std::clamp(integral_ + error * ki, -slowing_, max_correction);
+        if (slowing_ > max_correction) {   // (a slow game's: given up as the queue fills by more than a large period moves it, the game being faster again)
+            if (error > 2) integral_ = std::min(integral_ + error * ki_faster, 0.0);
+            if (integral_ > -max_correction) slowing_ = max_correction;
+        }
         if (extra_ > 0 && ++calm_ >= calm_pushes) { --extra_; calm_ = 0; }
-        return 1 + std::clamp(error * kp + integral_, -max_correction, max_correction);
+        return 1 + std::clamp(error * kp + integral_, -slowing_, max_correction);
     }
 private:
-    static constexpr double kp = 0.01, ki = kp * kp / 4, smoothing = 0.05;
+    static constexpr double kp = 0.01, ki = kp * kp / 4, ki_faster = 0.002, smoothing = 0.05;
+    static constexpr double least_measured_ms = 1000;
+    void learn_speed() {
+        const double ms = last_ms_ - from_ms_;
+        if (from_ms_ < 0 || ms < least_measured_ms) return;
+        const double speed = made_ / (ms * game_frame / game_frame_ms);
+        from_ms_ = last_ms_, made_ = 0;
+        const bool slow = speed < 1 - max_correction;
+        if (slow && slow_) {
+            slowing_ = std::clamp(1 - speed + max_correction, max_correction, max_slowing);
+            integral_ = std::max(speed - 1, -slowing_);
+        }
+        slow_ = slow;
+    }
     static constexpr int calm_pushes = 3600;   // a minute of game frames
     double period_ = 0, level_ = -1, integral_ = 0, more_ = 0;
     int extra_ = 0, calm_ = 0;
+    double from_ms_ = -1, last_ms_ = 0, made_ = 0;   // (pushed)
+    double slowing_ = max_correction;                // how far below its own speed the sound may be played
+    bool slow_ = false;                              // the last measurement found the game slow
 };
 
 // The player's volume on the samples: a change takes 10 ms from the old level to the new one. The
@@ -171,6 +208,7 @@ private:
     std::unique_ptr<Opening> opening_;
     void unavailable();
     bool queue(std::span<const std::int16_t> samples);
+    void read_period();
     std::atomic<State> state_{State::unavailable};
     std::atomic<bool> reopen_{false}, standing_in_{false};
     std::atomic<std::uint64_t> open_attempts_{0}, starvations_{0}, submitted_frames_{0}, queue_peak_{0};
@@ -199,6 +237,7 @@ private:
     bool using_named_ = false, fallback_ = false;
     bool started_ = false;
     float ratio_ = 1;
+    Uint64 period_look_ = 0;   // when the device's period is next read while playing
     AudioPacer pacer_;
     // Playback that starts again (a new device, the menu closed, a refill after the queue ran
     // dry) fades in over its first frames: begun mid-waveform, it clicked.

@@ -35,6 +35,7 @@
 #include <utility>
 
 #include "card_choice.hpp"
+#include "device_fault.hpp"
 #include "device_lost.hpp"
 #include "gfx.hpp"
 #include "show_watch.hpp"
@@ -177,6 +178,8 @@ bool on_lost_device() { return g_device && g_ask_fence && vkGetFenceStatus(g_dev
 
 [[noreturn]] void fatal(const char* what, VkResult r) {
     const bool lost = r == VK_ERROR_DEVICE_LOST || on_lost_device();
+    if (lost)
+        if (const std::string why = device_fault::report(); !why.empty()) say("qilin: Vulkan: the device was lost (%s): %s", what, why.c_str());
     if (t_catches == Catches::any_failure || (lost && t_catches == Catches::loss))
         throw DeviceLost{std::string(lost ? "The graphics driver stopped responding (the device was lost)." : "A graphics call failed.") + " (" + what +
                          ": " + result_name(r) + ", VkResult " + std::to_string(int(r)) + ")"};
@@ -446,6 +449,7 @@ private:
     bool windowed_ = false;
     VkSurfaceKHR surface_ = VK_NULL_HANDLE;
     VkSwapchainKHR swapchain_ = VK_NULL_HANDLE;
+    bool device_fault_ = false;   // the device offers VK_EXT_device_fault
     VkFormat swapchain_format_ = VK_FORMAT_UNDEFINED;
     VkExtent2D swapchain_extent_{};
     std::vector<VkImage> swapchain_images_;
@@ -726,6 +730,7 @@ bool VulkanRenderer::pick_device(std::span<const VkPhysicalDevice> broken, std::
     vkEnumerateDeviceExtensionProperties(gpu_, nullptr, &e, extensions.data());
     extensions.resize(e);
     portability_subset_ = has(extensions, "VK_KHR_portability_subset");  // must be enabled where it's offered (MoltenVK)
+    device_fault_ = has(extensions, VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
     const char* no_wait = std::getenv("QILIN_NO_PRESENT_WAIT");
     present_wait_ = surface_ && !(no_wait && *no_wait == '1') && has(extensions, VK_KHR_PRESENT_ID_EXTENSION_NAME) &&
                     has(extensions, VK_KHR_PRESENT_WAIT_EXTENSION_NAME);
@@ -762,6 +767,14 @@ VkResult VulkanRenderer::create_device() {
         waits.pNext = &ids;
         f13.pNext = &waits;
     }
+    // Optional: the driver's reason for a lost device, for the log (device_fault.hpp).
+    VkPhysicalDeviceFaultFeaturesEXT faults{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT};
+    const bool tells_faults = device_fault_ && device_fault::offered(gpu_, faults);
+    if (tells_faults) {
+        extensions.push_back(VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
+        faults.pNext = f13.pNext;
+        f13.pNext = &faults;
+    }
     VkDeviceCreateInfo info{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     info.pNext = &f13;
     info.queueCreateInfoCount = 1;
@@ -773,6 +786,7 @@ VkResult VulkanRenderer::create_device() {
         return made;
     }
     volkLoadDevice(device_);
+    if (tells_faults) device_fault::watch(device_);
     vkGetDeviceQueue(device_, queue_family_, 0, &queue_);
 
     VkCommandPoolCreateInfo pool{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
@@ -900,12 +914,22 @@ void VulkanRenderer::create_swapchain() {
     const VkResult asked = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(gpu_, surface_, &caps);
     if (asked == VK_ERROR_SURFACE_LOST_KHR) return lose_surface();   // (a later present asks again)
     check(asked, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
-    if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) fatal("a window that can be blitted to", VK_ERROR_FEATURE_NOT_PRESENT);
+    // Nothing offered for a window that was drawn in before: its display was unplugged, or the driver is being
+    // changed. Asked again as for a lost surface, for half a minute; it ended the game.
+    const bool shown_before = swapchain_format_ != VK_FORMAT_UNDEFINED;
+    if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
+        if (shown_before) return lose_surface(VK_ERROR_FEATURE_NOT_PRESENT);
+        fatal("a window that can be blitted to", VK_ERROR_FEATURE_NOT_PRESENT);
+    }
     // Colour attachment is always supported by a swapchain (the Vulkan spec requires it).
     uint32_t n = 0;
-    if (vkGetPhysicalDeviceSurfaceFormatsKHR(gpu_, surface_, &n, nullptr) == VK_ERROR_SURFACE_LOST_KHR) return lose_surface();
+    VkResult listed = vkGetPhysicalDeviceSurfaceFormatsKHR(gpu_, surface_, &n, nullptr);
+    if (listed == VK_ERROR_SURFACE_LOST_KHR) return lose_surface();
+    check(listed, "vkGetPhysicalDeviceSurfaceFormatsKHR");
     std::vector<VkSurfaceFormatKHR> formats(n);
-    vkGetPhysicalDeviceSurfaceFormatsKHR(gpu_, surface_, &n, formats.data());
+    listed = vkGetPhysicalDeviceSurfaceFormatsKHR(gpu_, surface_, &n, formats.data());
+    if (listed == VK_ERROR_SURFACE_LOST_KHR) return lose_surface();
+    if (listed != VK_INCOMPLETE) check(listed, "vkGetPhysicalDeviceSurfaceFormatsKHR");
     formats.resize(n);
     // The frame's own format where offered (a straight copy of its values),
     // else the first format a blit can write.
@@ -923,6 +947,7 @@ void VulkanRenderer::create_swapchain() {
             f.format == VK_FORMAT_B8G8R8A8_UNORM || f.format == VK_FORMAT_R8G8B8A8_UNORM) chosen = f;
         if (f.format == VK_FORMAT_B8G8R8A8_UNORM) break;
     }
+    if (chosen.format == VK_FORMAT_UNDEFINED && shown_before) return lose_surface(VK_ERROR_FORMAT_NOT_SUPPORTED);
     if (chosen.format == VK_FORMAT_UNDEFINED) fatal("finding a window format a blit can write", VK_ERROR_FORMAT_NOT_SUPPORTED);
 
     vkGetPhysicalDeviceSurfacePresentModesKHR(gpu_, surface_, &n, nullptr);
@@ -1241,6 +1266,12 @@ void VulkanRenderer::last_shown() {
 }
 
 bool VulkanRenderer::show(Target& frame) {
+    if (config_.surface_replaced && config_.surface_replaced() && surface_) {
+        say("qilin: Vulkan: the window has a new surface");
+        destroy_swapchain();   // waits for the device first
+        vkDestroySurfaceKHR(instance_, surface_, nullptr);
+        surface_ = VK_NULL_HANDLE;
+    }
     if (!surface_ && !make_surface()) {
         not_shown("its surface was lost");
         return false;
@@ -1522,7 +1553,7 @@ void VulkanRenderer::destroy() {
         if (fence_) vkDestroyFence(device_, fence_, nullptr);
         if (ask_fence_) vkDestroyFence(device_, ask_fence_, nullptr);
         if (pool_) vkDestroyCommandPool(device_, pool_, nullptr);
-        if (!keep_device) vkDestroyDevice(device_, nullptr);
+        if (!keep_device) device_fault::forget(device_), vkDestroyDevice(device_, nullptr);
         device_ = VK_NULL_HANDLE;
     }
     if (surface_) vkDestroySurfaceKHR(instance_, surface_, nullptr);

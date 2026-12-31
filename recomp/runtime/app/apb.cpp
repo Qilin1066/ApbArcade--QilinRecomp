@@ -71,6 +71,8 @@
 #include "romset.hpp"
 #include "audio_worker.hpp"
 #include "audio_output.hpp"
+#include "late_frames.hpp"
+#include "whole_screen.hpp"
 #include "system2_machine.hpp"
 #include "system2_video.hpp"
 #include "qilin/host/thread_priority.hpp"
@@ -79,6 +81,7 @@
 #include <SDL3/SDL_vulkan.h>
 #if defined(__ANDROID__)
 #include <SDL3/SDL_main.h>
+#include <jni.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -164,6 +167,12 @@ private:
     }
     bool watching_ = false;
 };
+
+#if defined(__ANDROID__)
+// The window has another surface to draw on: from GameActivity's surfaceCreated, on Android's own thread. (SDL's
+// events don't say it for sure: a pause and its end within one of the game's frames cancel each other out.)
+std::atomic<bool> g_surface_replaced{false};
+#endif
 
 struct Options {
     const char* rom_dir = nullptr;
@@ -613,18 +622,13 @@ int main(int argc, char** argv) {
     }
     if (placed) SDL_SetWindowPosition(window, saved.display.window_place->first, saved.display.window_place->second);
     else SDL_SetWindowPosition(window, static_cast<int>(SDL_WINDOWPOS_CENTERED_DISPLAY(display)), static_cast<int>(SDL_WINDOWPOS_CENTERED_DISPLAY(display)));
-#if defined(__linux__) && !defined(__ANDROID__)
-    // Steam's game mode (gamescope) shows every window over the whole screen: a smaller one was drawn
-    // small and enlarged, blurred.
-    const char* const desktop = SDL_getenv("XDG_CURRENT_DESKTOP");
-    const char* const gamescope = SDL_getenv("GAMESCOPE_WAYLAND_DISPLAY");
-    if ((desktop && std::string_view(desktop) == "gamescope") || (gamescope && *gamescope)) saved.display.fullscreen = true;
-#endif
-    if (saved.display.fullscreen && !SDL_SetWindowFullscreen(window, true)) {
+    if (app::whole_screen_always()) {   // (the settings' own choice stays as it is)
+        if (!SDL_SetWindowFullscreen(window, true)) app::log("apb: full screen: %s", SDL_GetError());
+    } else if (saved.display.fullscreen && !SDL_SetWindowFullscreen(window, true)) {
         app::log("apb: full screen: %s", SDL_GetError());
         saved.display.fullscreen = false;   // (as the window is: the menu's box and the next start say so)
     }
-    if (saved.display.window_maximized && !saved.display.fullscreen && options.scale <= 0) SDL_MaximizeWindow(window);
+    if (saved.display.window_maximized && !app::whole_screen_always() && !saved.display.fullscreen && options.scale <= 0) SDL_MaximizeWindow(window);
     SDL_ShowWindow(window);
     SDL_SyncWindow(window);
     // Started minimised (a shortcut set to Run: Minimized): the renderer and the menu need a window with a size.
@@ -659,9 +663,15 @@ int main(int argc, char** argv) {
     for (Uint32 i = 0; i < count; ++i) config.instance_extensions.emplace_back(extensions[i]);
     config.create_surface = [window](void* instance) -> std::uint64_t {
         VkSurfaceKHR surface{};
+#if defined(__ANDROID__)
+        g_surface_replaced.store(false);   // (the one it is made on)
+#endif
         if (!SDL_Vulkan_CreateSurface(window, static_cast<VkInstance>(instance), nullptr, &surface)) return 0;
         return reinterpret_cast<std::uint64_t>(surface);
     };
+#endif
+#if defined(__ANDROID__)
+    config.surface_replaced = [] { return g_surface_replaced.exchange(false); };
 #endif
     int pw = 0, ph = 0;
     SDL_GetWindowSizeInPixels(window, &pw, &ph);
@@ -848,6 +858,7 @@ int main(int argc, char** argv) {
     int lock_repeats = 0, lock_frames = 0;
     double lock_refresh = 0;
     std::uint64_t lock_since = 0;
+    app::LateFrames late_frames;   // (not locked) pictures left out to keep the game's speed
     bool lock_failed = false;
     bool quit = false;
     // iPadOS and Android: the app isn't in front (the home screen, Control
@@ -1064,7 +1075,8 @@ int main(int argc, char** argv) {
 #if defined(QILIN_IOS)
             return !input.focused();
 #else
-            return background || (!input.focused() && input.settings.pause_unfocused);
+            // (Not before the first picture: it would stand on a black screen.)
+            return background || (!input.focused() && input.settings.pause_unfocused && renderer->frames_presented() > 0);
 #endif
         };
         if (options.replay.empty() && (menu.is_open() || away()) && !eeprom.save(machine.eeprom())) report_save_failure();
@@ -1109,6 +1121,16 @@ int main(int argc, char** argv) {
             if (profiler) profiler->reset_interval();
         }
         if (quit) throw game::Stop{game::Stop::frames, "closed"};
+        // Not locked: a picture that comes a frame late, the one before having taken too long to show, is left
+        // out. (A replay shows every frame, and the first picture is never left out.)
+        const bool locked = repeats > 0 && renderer->config().lock_to_display && renderer->config().vsync;
+        if (!locked && options.replay.empty() && renderer->frames_presented() > 0) {
+            const auto due = static_cast<std::int64_t>(start) + static_cast<std::int64_t>(static_cast<double>(frame - paced_from) * frame_ns);
+            if (late_frames.leave_out(static_cast<std::int64_t>(SDL_GetTicksNS()) - due, static_cast<std::int64_t>(frame_ns))) {
+                worked_from = SDL_GetTicksNS();
+                return;
+            }
+        }
         { profile::Scope measured(profiler.get(), profile::Stage::upload); renderer->write_back_buffer(pixels.data()); }
         { profile::Scope measured(profiler.get(), profile::Stage::ui); menu.frame(); }
         menu.frame_work(SDL_GetTicksNS() - worked_from);
@@ -1121,7 +1143,7 @@ int main(int argc, char** argv) {
         // Pace to the board's clock: frame n is due n frame-times after the
         // start. Falling more than a few frames behind restarts the count,
         // rather than racing to catch up.
-        if (repeats > 0 && renderer->config().lock_to_display && renderer->config().vsync) {
+        if (locked) {
             std::uint64_t presented_at = 0;
             const auto presenting_from = SDL_GetTicksNS();
             {
@@ -1174,7 +1196,7 @@ int main(int argc, char** argv) {
         const auto due = start + static_cast<std::uint64_t>(static_cast<double>(frame - paced_from) * frame_ns);
         const auto now = SDL_GetTicksNS();
         if (now < due) { profile::Scope measured(profiler.get(), profile::Stage::pacing); SDL_DelayPrecise(due - now); }
-        else if (now - due > 5 * static_cast<std::uint64_t>(frame_ns)) {
+        else if (now - due > app::LateFrames::most_late * static_cast<std::uint64_t>(frame_ns)) {
             start = now;
             paced_from = frame;
         }
@@ -1249,6 +1271,7 @@ int main(int argc, char** argv) {
             << "\nEffect / scaling: " << static_cast<int>(actual.effect) << " / " << static_cast<int>(actual.scaling)
             << "\nGame frames / presents: " << machine.frames() << " / " << renderer->frames_presented()
             << "\nFrames the window didn't take (no image free): " << renderer->frames_dropped()
+            << "\nPictures left out to keep the game's speed: " << late_frames.left_out()
             << "\nVulkan validation errors: " << renderer->validation_errors()
             << "\nRecording enabled: " << !options.record.empty() << "\n";
     if (sound) context << sound->diagnostics();
@@ -1374,4 +1397,8 @@ int main(int argc, char** argv) {
         }
     }, nullptr, 16u << 20);
 }
+#endif
+
+#if defined(__ANDROID__)
+extern "C" JNIEXPORT void JNICALL Java_io_github_qilin1066_apb_GameActivity_nativeSurface(JNIEnv*, jclass) { g_surface_replaced.store(true); }
 #endif

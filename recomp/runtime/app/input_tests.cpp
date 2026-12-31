@@ -4,6 +4,7 @@
 
 #include "input.hpp"
 #include "audio_output.hpp"
+#include "late_frames.hpp"
 #include "linux_pads.hpp"
 #include "menu.hpp"
 #include "pause_rest.hpp"
@@ -69,14 +70,15 @@ void frame(qilin::app::Input& input, qilin::sys2::Inputs& in) {
 // A playback device fed by AudioPacer, as AudioOutput feeds one: a game
 // frame of sound pushed each game frame (every seventh one `late` ms late), the
 // device taking `period` frames at a time at its own clock, `fast` faster
-// than the game's. Counts the times it found too little.
+// than the game's. Counts the times it found too little. The game runs at
+// `speed` of its own until `well_at` seconds, then at its own.
 struct PacedDevice {
     int short_pulls = 0, refills = 0, late_short_pulls = 0;
     double level_sum = 0, rate_sum = 0;
     int measured = 0;
     double min_after_settling = 1e9;
 };
-PacedDevice run_paced(double period, double fast, double seconds, double late = 12) {
+PacedDevice run_paced(double period, double fast, double seconds, double late = 12, double speed = 1, double well_at = 1e9) {
     using qilin::app::AudioPacer;
     AudioPacer pacer;
     pacer.set_period(period);
@@ -84,15 +86,16 @@ PacedDevice run_paced(double period, double fast, double seconds, double late = 
     const double frame_ms = 166400 / 10e6 * 1000, pull_ms = period / (14318181.0 / 256) * 1000 / (1 + fast);
     double queued = 0, rate = 1, next_pull = 0;
     bool playing = false;
-    const int pushes = static_cast<int>(seconds * 1000 / frame_ms);
-    for (int n = 0; n < pushes; ++n) {
-        const double at = n * frame_ms + (n % 7 == 3 ? late : 0.0);
+    double due = 0;
+    for (int n = 0; due < seconds * 1000; ++n, due += due < well_at * 1000 ? frame_ms / speed : frame_ms) {
+        const double at = due + (n % 7 == 3 ? late : 0.0);
         while (playing && next_pull <= at) {
             const double want = period * rate;
-            if (queued < want) { ++d.short_pulls; d.late_short_pulls += n * frame_ms > seconds * 500; queued = 0; }
+            if (queued < want) { ++d.short_pulls; d.late_short_pulls += due > seconds * 500; queued = 0; }
             else queued -= want;
             next_pull += pull_ms;
         }
+        pacer.pushed(at, AudioPacer::game_frame);
         if (playing && queued < 16) { ++d.refills; pacer.starved(); playing = false; }
         const double before = queued;
         queued += AudioPacer::game_frame;
@@ -103,7 +106,7 @@ PacedDevice run_paced(double period, double fast, double seconds, double late = 
             continue;
         }
         rate = pacer.update(before);
-        if (n * frame_ms > seconds * 500) {   // the second half
+        if (due > seconds * 500) {   // the second half
             d.level_sum += before; d.rate_sum += rate; ++d.measured;
             d.min_after_settling = std::min(d.min_after_settling, before);
         }
@@ -215,6 +218,67 @@ int main(int argc, char** argv) {
     {
         const auto d = run_paced(1024, 0.0016, 50, 45);
         CHECK(d.refills >= 1 && d.refills <= app::AudioPacer::max_extra && d.late_short_pulls == 0);
+    }
+    // A game slower than its own speed (a slow computer): its sound had a gap every
+    // second or less for good. Played as slowly as it comes, it has none.
+    for (const double period : {559.3, 1024.0, 2048.0})
+        for (const double speed : {0.95, 50 / 60.096, 0.7, 30 / 60.096}) {
+            const auto d = run_paced(period, 0, 60, 6, speed);
+            const double rate = d.rate_sum / d.measured;
+            if (d.late_short_pulls != 0 || std::abs(rate - speed) > 0.005 || d.refills > 14) {
+                std::fprintf(stderr, "a game at %.2f of its speed, %.0f frames a period: %d short (%d late), %d refills, rate %.4f\n", speed,
+                             period, d.short_pulls, d.late_short_pulls, d.refills, rate);
+                ++failures;
+            }
+            // Its own speed again after 20 of 80 s: the sound's too, and no more queued than before.
+            const auto well = run_paced(period, 0, 80, 6, speed, 20);
+            app::AudioPacer pacer;
+            pacer.set_period(period);
+            const double level = well.level_sum / well.measured;
+            if (well.late_short_pulls != 0 || std::abs(well.rate_sum / well.measured - 1) > 0.002 ||
+                level > pacer.target() + (app::AudioPacer::max_extra + 0.5) * app::AudioPacer::game_frame) {
+                std::fprintf(stderr, "after a slow stretch (%.2f, %.0f frames a period): %d late, rate %.4f, level %.0f\n", speed, period,
+                             well.late_short_pulls, well.rate_sum / well.measured, level);
+                ++failures;
+            }
+        }
+    // A hitch every ten seconds, never slows the sound beyond the 2%.
+    {
+        app::AudioPacer pacer;
+        double at = 0;
+        for (int hitch = 0; hitch < 6; ++hitch) {
+            for (int n = 0; n < 600; ++n) pacer.pushed(at += app::AudioPacer::game_frame_ms, app::AudioPacer::game_frame);
+            pacer.pushed(at += 120, app::AudioPacer::game_frame);
+            pacer.starved();
+        }
+        CHECK(pacer.resting_rate() >= 0.98);
+    }
+    // Pictures left out (LateFrames): where each takes longer to show than a frame of the game, the
+    // game keeps its speed. Every picture is shown where there is time for them.
+    for (const double refresh : {144.0, 60.0, 59.94, 50.0, 48.0, 40.0, 30.0, 24.0}) {
+        app::LateFrames late;
+        const double frame_ms = app::AudioPacer::game_frame_ms;
+        double now = 0, worst = 0;
+        int shown = 0;
+        for (int n = 0; n < 6000; ++n) {
+            const double due = n * frame_ms;
+            now += 1;   // the game's own work
+            worst = std::max(worst, now - due);
+            if (late.leave_out(static_cast<std::int64_t>((now - due) * 1e6), static_cast<std::int64_t>(frame_ms * 1e6))) continue;
+            now = std::max(now, due);
+            now = std::ceil(now * refresh / 1000 + 1e-9) * 1000 / refresh;   // the queue is full: until the display takes one
+            ++shown;
+        }
+        CHECK(now < 6000 * frame_ms + 3 * frame_ms && worst < 4 * frame_ms);   // (without it 20 s behind at 50 Hz)
+        CHECK(shown > 6000 * frame_ms / 1000 * std::min(refresh, 60.0) * 0.8);
+    }
+    {
+        app::LateFrames late;
+        int shown = 0;
+        for (int n = 0; n < 50; ++n) shown += !late.leave_out(50'000'000, 16'640'000);
+        CHECK(shown == 10 && late.left_out() == 40);   // (too slow all the same: every fifth is shown)
+        CHECK(!late.leave_out(1'000'000'000, 16'640'000));   // (after a stall)
+        CHECK(!late.leave_out(16'000'000, 16'640'000) && !late.leave_out(-1, 16'640'000));
     }
     if (!SDL_Init(SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD | SDL_INIT_EVENTS)) {
         std::fprintf(stderr, "SDL: %s\n", SDL_GetError());

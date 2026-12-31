@@ -158,6 +158,13 @@ bool AudioOutput::push(std::span<const std::int16_t> samples) {
     // current gameplay rather than seconds of stale buffered sound.
     return true;
 }
+// The device's period, in the board's frames.
+void AudioOutput::read_period() {
+    SDL_AudioSpec device{};
+    int device_frames = 0;
+    if (SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(stream_), &device, &device_frames) && device.freq > 0 && device_frames > 0)
+        pacer_.set_period(device_frames * sys2::Audio::sample_rate / device.freq);
+}
 bool AudioOutput::queue(std::span<const std::int16_t> samples) {
     if (!stream_) return false;
     volume_ramp_.towards(static_cast<float>(volume_.load()) / 100.0f);
@@ -169,6 +176,7 @@ bool AudioOutput::queue(std::span<const std::int16_t> samples) {
     const Uint64 now = SDL_GetTicks();
     const bool stalled = last_push_ && now - last_push_ > AudioPacer::stall_ms;
     last_push_ = now;
+    pacer_.pushed(static_cast<double>(now), static_cast<double>(samples.size() / 2));
     if (started_ && queued < dry_frames * frame_size) {
         ++starvations_;
         if (stalled) ++stalls_;
@@ -208,12 +216,9 @@ bool AudioOutput::queue(std::span<const std::int16_t> samples) {
     if (!SDL_PutAudioStreamData(stream_, samples.data(), static_cast<int>(samples.size_bytes()))) return false;
     submitted_frames_ += samples.size() / 2;
     if (!started_) {
-        // The device's period, in the board's frames (the device may have
-        // changed since the last start: a new default one).
-        SDL_AudioSpec device{};
-        int device_frames = 0;
-        if (SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(stream_), &device, &device_frames) && device.freq > 0 && device_frames > 0)
-            pacer_.set_period(device_frames * sys2::Audio::sample_rate / device.freq);
+        // (The device may have changed since the last start: a new default one.)
+        read_period();
+        period_look_ = now + 500;
         pacer_.restart();
         ratio_ = chip_ratio * static_cast<float>(pacer_.resting_rate());
         if (!SDL_SetAudioStreamFrequencyRatio(stream_, ratio_)) return false;
@@ -225,6 +230,9 @@ bool AudioOutput::queue(std::span<const std::int16_t> samples) {
             state_.store(State::playing);
         }
     } else {
+        // SDL moves a stream on the system's default device to the new default as that changes (a
+        // headset connected), and that one can take more at a time than the queue was kept for.
+        if (now >= period_look_) read_period(), period_look_ = now + 500;
         // Correct device/display clock drift smoothly instead of discarding
         // complete frames of PCM. The exact chip mix remains unchanged.
         ratio_ = chip_ratio * static_cast<float>(pacer_.update(static_cast<double>(queued) / frame_size));
@@ -243,6 +251,7 @@ bool AudioOutput::pause() {
         unavailable(); return false;
     }
     last_queued_ = 0;
+    pacer_.paused();
     fade_left_ = fade_frames;
     state_.store(State::buffering);
     return true;

@@ -42,6 +42,9 @@ struct Config {
     // with the VkInstance, it returns a VkSurfaceKHR, or 0 if it can't.
     std::vector<std::string> instance_extensions;
     std::function<uint64_t(void* instance)> create_surface;
+    // Whether the window has got another surface to draw on since the last call (Android, back in front): the old
+    // one isn't asked again. Asked before each picture shown.
+    std::function<bool()> surface_replaced;
     uint32_t window_width = 0, window_height = 0;  // the window's size in pixels
     // vsync: no tearing. Then either the newest finished frame is shown at
     // each refresh (mailbox, where offered, else FIFO): the caller paces
